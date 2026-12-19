@@ -1,12 +1,26 @@
 #!/usr/bin/env bash
-# Assemble an APK from a .laghu file, manually (local Gradle cannot run here).
+# Assemble an APK (or, with --aab, an Android App Bundle) from a
+# .laghu file, manually (local Gradle cannot run here).
 # Usage: ./build.sh [examples/weather.laghu] [out.apk]
+#        ./build.sh --aab [examples/hello.laghu] [out.aab]
+#        LAGHU_AAB=1 ./build.sh [examples/hello.laghu] [out.aab]
+# An output name ending in .aab also selects bundle output. The
+# bundle is assembled from aapt2 proto-format output plus a minimal
+# BundleConfig.pb and signed with the debug key; uploading it to
+# Play has not been tested, so treat Play acceptance as unverified
+# until a real upload proves it.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SRC="${1:-examples/weather.laghu}"
+AAB=0; [ "${LAGHU_AAB:-}" = "1" ] && AAB=1
+ARGS=()
+for a in "$@"; do
+    if [ "$a" = "--aab" ]; then AAB=1; else ARGS+=("$a"); fi
+done
+SRC="${ARGS[0]:-examples/weather.laghu}"
 NAME="$(basename "$SRC" .laghu)"
-OUT="${2:-build/${NAME}.apk}"
+if [ "$AAB" = "1" ]; then OUT="${ARGS[1]:-build/${NAME}.aab}"; else OUT="${ARGS[1]:-build/${NAME}.apk}"; fi
+case "$OUT" in *.aab) AAB=1 ;; esac
 GEN="build/${NAME}-gen"
 WORK="build/${NAME}-work"
 
@@ -19,7 +33,9 @@ BT="$(ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -V | tail -1)"
 BT="${BT%/}"
 NDK="$(ls -d "$SDK"/ndk/*/ 2>/dev/null | sort -V | tail -1)"
 NDK="${NDK%/}"
-ANDROID_JAR="$(ls "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)"
+# targetSdk is 36; compile against android-36 when present.
+ANDROID_JAR="$SDK/platforms/android-36/android.jar"
+[ -f "$ANDROID_JAR" ] || ANDROID_JAR="$(ls "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)"
 KOTLINC="${KOTLINC:-$(command -v kotlinc || echo "$HOME/workspace/tools/kotlinc/bin/kotlinc")}"
 KOTLIN_STDLIB="${KOTLIN_STDLIB:-$(dirname "$(dirname "$KOTLINC")")/lib/kotlin-stdlib.jar}"
 if [ -z "$BT" ] || [ -z "$NDK" ] || [ -z "$ANDROID_JAR" ]; then
@@ -89,8 +105,26 @@ for rs in "$GEN"/*.rs; do
         "$rs" -o "$WORK/lib${base}.a"
     NATIVE_SRCS+=("$WORK/lib${base}.a")
 done
-"$CLANG" -shared -fPIC -O2 -o "$WORK/lib/arm64-v8a/liblaghuapp.so" "${NATIVE_SRCS[@]}" -ldl
+# 16 KB page-size readiness: LOAD segments aligned to 16 KB so the
+# library loads on 16 KB-page devices (Play requirement for
+# targetSdk 35+ native code). Rust FFI staticlibs link through this
+# same command, so they inherit the alignment. Prebuilt engine
+# libraries (GeckoView) are Mozilla's and are not covered here.
+"$CLANG" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
+    -o "$WORK/lib/arm64-v8a/liblaghuapp.so" "${NATIVE_SRCS[@]}" -ldl
 "$STRIP" "$WORK/lib/arm64-v8a/liblaghuapp.so"
+READELF="$(dirname "$CLANG")/llvm-readelf"
+if [ -x "$READELF" ]; then
+    align_line="$("$READELF" -lW "$WORK/lib/arm64-v8a/liblaghuapp.so" | awk '$1=="LOAD" {print $NF}' | sort -u | tr '\n' ' ')"
+    echo "elfAlign: liblaghuapp.so LOAD alignments: ${align_line}(need >= 0x4000)"
+    for a in $align_line; do
+        if [ $((a)) -lt 16384 ]; then
+            echo "error: liblaghuapp.so LOAD segment alignment $a is under 16 KB" >&2; exit 1
+        fi
+    done
+else
+    echo "elfAlign: llvm-readelf not found beside clang; alignment unverified" >&2
+fi
 
 # GeckoView facade host (0.23.0 spike, 0.23.1 deps fix): pinned
 # Mozilla AAR + its full runtime dependency set (AndroidX core/
@@ -350,6 +384,11 @@ if [ -f "$GEN/engine.txt" ]; then
     done
     echo "engine deps guard: androidx/core+lifecycle+media3, fido, snakeyaml defined in dex"
 fi
+if [ "$AAB" = "1" ]; then
+    # Proto-format resources for the bundle: same manifest and res
+    # inputs as base.apk, emitted as protobuf for bundletool/Play.
+    "$BT/aapt2" link --proto-format -o "$WORK/base-proto.apk" -I "$ANDROID_JAR" --manifest "$GEN/AndroidManifest.xml" "${AAPT_EXTRA[@]}" "${RES_ARGS[@]}"
+fi
 cp "$WORK/base.apk" "$WORK/unsigned.apk"
 (cd "$WORK" && zip -q unsigned.apk -j dex/classes*.dex && zip -q unsigned.apk lib/arm64-v8a/liblaghuapp.so)
 if [ -f "$GEN/engine.txt" ]; then
@@ -372,15 +411,59 @@ zout.close(); zin.close(); os.replace(tmp,apk)
 PYEOF
     echo "engine: geckoview-arm64-v8a 162.0.20261214154921 aarBytes=94069353 (pinned, Mozilla Maven)"
 fi
-"$BT/zipalign" -f -p 16 "$WORK/unsigned.apk" "$WORK/aligned.apk"
+"$BT/zipalign" -f -P 16 16 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 
 if [ ! -f build/debug.keystore ]; then
     keytool -genkeypair -keystore build/debug.keystore -storepass android -keypass android \
         -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
         -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
-"$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android \
-    --out "$OUT" "$WORK/aligned.apk"
+if [ "$AAB" = "1" ]; then
+    # Assemble the bundle by hand (no bundletool in this toolchain):
+    # base module from the proto-format link, dex, native libs, and
+    # a minimal BundleConfig.pb naming the bundletool version field.
+    # Signed with jarsigner and the debug key. Play upload is not
+    # tested; that ceiling is stated in the build output too.
+    python3 - "$WORK" "$GEN" <<'PYEOF'
+import zipfile, sys, os, glob
+work, gen = sys.argv[1], sys.argv[2]
+proto = zipfile.ZipFile(os.path.join(work, "base-proto.apk"))
+out = zipfile.ZipFile(os.path.join(work, "unsigned.aab"), "w", zipfile.ZIP_DEFLATED)
+for n in proto.namelist():
+    if n == "AndroidManifest.xml":
+        out.writestr("base/manifest/AndroidManifest.xml", proto.read(n))
+    elif n == "resources.pb":
+        out.writestr("base/resources.pb", proto.read(n))
+    elif n.startswith("res/"):
+        out.writestr("base/" + n, proto.read(n))
+    elif n.startswith("assets/"):
+        out.writestr("base/" + n, proto.read(n))
+for dex in sorted(glob.glob(os.path.join(work, "dex", "classes*.dex"))):
+    out.write(dex, "base/dex/" + os.path.basename(dex))
+for so in sorted(glob.glob(os.path.join(work, "lib", "arm64-v8a", "*.so"))):
+    out.write(so, "base/lib/arm64-v8a/" + os.path.basename(so), zipfile.ZIP_STORED)
+if os.path.exists(os.path.join(gen, "engine.txt")):
+    gecko = os.path.expanduser("~/workspace/tools/geckoview/x")
+    for so in sorted(glob.glob(gecko + "/jni/arm64-v8a/*.so")):
+        out.write(so, "base/lib/arm64-v8a/" + os.path.basename(so), zipfile.ZIP_STORED)
+    out.write(gecko + "/assets/omni.ja", "base/assets/omni.ja", zipfile.ZIP_STORED)
+# BundleConfig.pb: field 1 (bundletool) { field 1 (version) = "1.18.0" }
+ver = b"1.18.0"
+inner = bytes([0x0A, len(ver)]) + ver
+out.writestr("BundleConfig.pb", bytes([0x0A, len(inner)]) + inner)
+out.close()
+print("bundle: base module assembled (proto manifest/resources, dex, lib/arm64-v8a)")
+PYEOF
+    mkdir -p "$(dirname "$OUT")"
+    jarsigner -keystore build/debug.keystore -storepass android -keypass android \
+        -sigalg SHA256withRSA -digestalg SHA-256 \
+        -signedjar "$OUT" "$WORK/unsigned.aab" androiddebugkey >/dev/null
+    echo "aab: signed with debug key; Play upload not tested (unverified ceiling)"
+else
+    mkdir -p "$(dirname "$OUT")"
+    "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android \
+        --out "$OUT" "$WORK/aligned.apk"
+fi
 echo "built $OUT ($(stat -c%s "$OUT") bytes)"
 sha256sum "$OUT"
 
@@ -403,7 +486,7 @@ host_classes="$(grep -c 'Class descriptor' "$WORK/dexdump.txt" || true)"
 kotlin_classes="$(grep -c "Class descriptor.*'Lkotlin/" "$WORK/dexdump.txt" || true)"
 proto_classes="$(grep -c "Class descriptor.*'Lapp/laghu/proto/" "$WORK/dexdump.txt" || true)"
 stdlib_classes="$(unzip -l "$KOTLIN_STDLIB" | grep -c '\.class' || true)"
-echo "size: apkBytes=$(stat -c%s "$OUT") dexBytes=$(cat "$WORK"/dex/classes*.dex | wc -c) nativeLibBytes=$(stat -c%s "$WORK/lib/arm64-v8a/liblaghuapp.so") manifestResBytes=$manifest_res_bytes signingBytes=$signing_bytes hostClasses=$host_classes kotlinClassesRetained=$kotlin_classes protoClasses=$proto_classes kotlinStdlibJarBytes=$(stat -c%s "$KOTLIN_STDLIB") kotlinStdlibClasses=$stdlib_classes hostShrink=r8(no-obfuscation,keep=app.laghu.proto.**+native,minApi=29,source=$R8_SOURCE)"
+echo "size: format=$([ "$AAB" = "1" ] && echo aab || echo apk) apkBytes=$(stat -c%s "$OUT") dexBytes=$(cat "$WORK"/dex/classes*.dex | wc -c) nativeLibBytes=$(stat -c%s "$WORK/lib/arm64-v8a/liblaghuapp.so") manifestResBytes=$manifest_res_bytes signingBytes=$signing_bytes hostClasses=$host_classes kotlinClassesRetained=$kotlin_classes protoClasses=$proto_classes kotlinStdlibJarBytes=$(stat -c%s "$KOTLIN_STDLIB") kotlinStdlibClasses=$stdlib_classes hostShrink=r8(no-obfuscation,keep=app.laghu.proto.**+native,minApi=29,source=$R8_SOURCE)"
 
 # Phase 1.7 size budgets: declared apkCapKb/nativeLibCapKb in source
 # checked against signed APK + native lib, labelled pass/fail/none.

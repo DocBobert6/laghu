@@ -29,6 +29,8 @@ expect_ok examples/weather.laghu
 expect_ok examples/lab.laghu
 expect_ok examples/library.laghu
 expect_ok examples/matched.laghu
+expect_ok examples/material.laghu
+expect_code examples/bad-theme.laghu E3903
 expect_code examples/bad-draw-io.laghu E2001
 expect_code examples/bad-canvas-io.laghu E2001
 expect_code examples/bad-missing-label.laghu E1001
@@ -101,7 +103,7 @@ expect_code examples/bad-set-shape.laghu E3101
 expect_code examples/bad-set-arg.laghu E3104
 expect_code examples/bad-set-method.laghu E3102
 expect_code examples/bad-generic-set-dict.laghu E3402
-# Phase 3 library surface E3301/E3302 (gallery 83 codes).
+# Phase 3 library surface E3301/E3302 (gallery 84 codes).
 expect_code examples/bad-library-shape.laghu E3301
 expect_code examples/bad-list-select.laghu E3302
 expect_code examples/bad-cover.laghu E3302
@@ -542,7 +544,7 @@ if grep -q 'rMigration: String = "not run yet"' examples/lab.laghu \
    && grep -q 'migration: ${state.rMigration}' examples/lab.laghu \
    && grep -q 'migrationType: ${state.rMigrationType}' examples/lab.laghu \
    && grep -q 'migrationNav: ${state.rMigrationNav}' examples/lab.laghu \
-   && grep -q '83 codes total' examples/lab.laghu \
+   && grep -q '84 codes total' examples/lab.laghu \
    && grep -q 'laghu_builtin_labMigration(void)' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'migration(simulated old->new)' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'foreignHeaderWithDescriptor->preservedByNameType=' "$mig_tmp/lab-gen/native.c" \
@@ -594,7 +596,7 @@ if echo "$fix_out" | grep -q "now checks clean" \
    && echo "$reload_out" | grep -q "deviceHotReload=not-built" \
    && echo "$reload_out" | grep -q "currentDeviceRule=descriptor-migration-by-name+type" \
    && grep -q "toolchain: checkColdMs=" "$tool_tmp/build-report.txt" \
-   && grep -q "galleryCodes=83" "$tool_tmp/build-report.txt" \
+   && grep -q "galleryCodes=84" "$tool_tmp/build-report.txt" \
    && grep -q "toolchainVerdict" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "galleryVerdict" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "PARTIAL hotReload" "$tool_tmp/lab-gen/MainActivity.kt" \
@@ -646,7 +648,7 @@ if grep -q 'facade fun labDeviceInfo() -> String into rFacade effects \[\]' exam
    && echo "$facade_effects" | grep -q 'facade labVibrate into=rFacadeVibrate permission=android.permission.VIBRATE \[facade, io\]' \
    && echo "$facade_effects" | grep -q 'screen.handler InteropSection \[facade, ffi, io\]' \
    && echo "$facade_effects" | grep -q 'screen.draw InteropSection \[\]' \
-   && grep -q 'galleryCodes=83' "$facade_tmp/build-report.txt" \
+   && grep -q 'galleryCodes=84' "$facade_tmp/build-report.txt" \
    && grep -q 'versionCode="46"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
    && grep -q 'versionName="0.28.0"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q 'LaghuFacade' "$facade_tmp/hello-gen/MainActivity.kt" \
@@ -837,7 +839,7 @@ if grep -q 'versionName="0.28.0"' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && grep -Fq '"\x02" "cover:%s"' "$p3_tmp/library-gen/native.c" \
    && ! grep -Fq '"\x02cover:' "$p3_tmp/library-gen/native.c" \
    && grep -q 'PASS library surface' "$p3_tmp/lab-dev/MainActivity.kt" \
-   && grep -q 'galleryCodes=83' "$p3_tmp/lab-dev/MainActivity.kt"; then
+   && grep -q 'galleryCodes=84' "$p3_tmp/lab-dev/MainActivity.kt"; then
     echo "ok   phase 3 library wiring (SAF/Atomic/grid/cover/interning)"
 else
     echo "FAIL phase 3 library wiring"; fail=1

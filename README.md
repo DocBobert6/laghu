@@ -4,9 +4,30 @@ Laghu is a small language for Android apps. It compiles to native ARM64 code. Th
 
 Some numbers first, because they are the reason this exists. All of them were measured on a Pixel 10a, and the raw reports are in `evidence/`.
 
+Source size is the number people quote, so here it is with its
+limits attached. In a cold run on 2026-12-18, ten fresh model
+sessions wrote the same five unseen briefs. Laghu contestants got
+only the cookbook, the error-code reference, and the hello example.
+They wrote 10,247 bytes in 5 files. Kotlin/Compose contestants,
+working from the brief alone, wrote 76,356 bytes in 33 files. That
+is 7.45x less source. The other half matters just as much: Laghu
+attempts took 4 to 8 checker runs per brief to get clean, where
+Kotlin mostly passed first try, because models know Kotlin from
+training and the Laghu cookbook was thin. A re-run of the Laghu side
+with the dense `llms.txt` reference produced 12,738 bytes in 5
+files, which is 5.99x against the first run's Kotlin figure, and it
+took 6 checker runs in total across all five briefs. The source got
+somewhat bigger and the fix loops mostly vanished. Both runs used
+the same model family, token counts are chars/4 estimates of source
+written rather than platform counts of a whole session, the Kotlin
+side was not re-run the second time, and completeness was judged
+from source, not on a device. The method and the limits are in
+`evidence/TOKEN-COLD-RUN.md` and `evidence/TOKEN-COLD-RERUN.md`.
+Quote the ratio with the iteration counts or not at all.
+
 The UI-state workload we use as a gate (10,000 items, snapshot, mutate about 1%, diff, layout, 1,000 iterations) runs in 48.0ms in Laghu. Idiomatic Kotlin on ART took 348.1ms for the same work, so about 7.3x slower. A hand-optimised Kotlin version using a shallow snapshot and identity diff got to 46.4ms warm, which is parity. We are not claiming Kotlin can't be fast. The claim is narrower: in Laghu the fast shape is the default, and the compiler keeps you in it.
 
-A hello-world APK is 62KB. The full conformance app, Laghu Lab, is 263KB. It has ten screens and tests its own claims on the device. The latest saved run, version 0.28.0, is 53 PASS and 0 FAIL. Earlier saved runs are in the evidence folder too, twelve reports in all, none with a FAIL.
+A hello-world APK is 74KB (74,253 bytes in the current build, target SDK 36, 16 KB aligned native library). The full conformance app, Laghu Lab, is 263KB. It has ten screens and tests its own claims on the device. The latest saved run, version 0.28.0, is 53 PASS and 0 FAIL. Earlier saved runs are in the evidence folder too, twelve reports in all, none with a FAIL.
 
 The canvas renderer is ours, OpenGL ES, and it held 120.1fps with p99 frame time 8.35ms and zero jank in the frame test. A 10 second sustained run stayed at 120.0fps with thermal status 0 at both ends. Those are point samples from one phone, not a promise about yours.
 
@@ -14,7 +35,7 @@ Memory, matched app against matched app with the same screens and data: 92.6MB P
 
 Collections got a matched comparison too, same counts and checksums both sides. Adding 5,000 strings to a Set took 1.927ms in Laghu and a 2.0ms median in Kotlin's HashSet. That win is narrow, and it comes with structural sharing, which HashSet does not offer. The previous Laghu version took 81.3ms for the same adds because dedup was a linear scan. Map lookup over 10,000 entries averaged 1.19 probes per get, 0.921ms for 10,100 gets, checksum 149,985,000 on both sides. Generic records over 10,000 items checksum to 49,995,000 on both sides. Kotlin's erased generics were faster on that one workload, 0.8ms median against 3ms, and the report says so.
 
-Source size: writing the same five small apps took 8,959 bytes of Laghu across 5 files and 30,100 bytes of Kotlin/Compose across 15 files. That is 3.36x. The same person wrote the briefs and both sides, so treat that as biased until a cold run exists. The protocol and results are in the evidence folder. Nobody should quote the 3.36x without that caveat, including us. A cold run followed on 2026-12-18: ten fresh model sessions, five unseen briefs, Laghu contestants given only the cookbook, error codes, and hello example. Source written was 10,247 bytes in 5 files against 76,356 bytes in 33 files for Kotlin/Compose, 7.45x. Laghu attempts took 4 to 8 checker runs to get clean where Kotlin mostly passed first try, because models know Kotlin from training and the Laghu cookbook is thin. Full method and limits are in `evidence/TOKEN-COLD-RUN.md`. Any battery claim stays labelled pending. Drain testing so far is 60 second scenarios that each moved one gauge step. A 10 minute plus run is owed before anyone says Laghu saves battery.
+Source size: writing the same five small apps took 8,959 bytes of Laghu across 5 files and 30,100 bytes of Kotlin/Compose across 15 files. That is 3.36x. The same person wrote the briefs and both sides, so treat that as biased until a cold run exists. The protocol and results are in the evidence folder. Nobody should quote the 3.36x without that caveat, including us. The cold runs near the top of this README supersede that figure. Any battery claim stays labelled pending. Drain testing so far is 60 second scenarios that each moved one gauge step. A 10 minute plus run is owed before anyone says Laghu saves battery.
 
 ## Why
 
@@ -24,7 +45,7 @@ Laghu tries to make those cases hard to write. App state is one serializable val
 
 Budgets are declared in the source and enforced. Memory caps, startup caps, APK size caps, wakeups per day, vendored dependency size. If a build goes over, the build fails and tells you which cap. A budget that only prints a warning is decoration.
 
-The name is Sanskrit. Laghu means light, small, swift. In prosody a laghu is a light syllable. It seemed honest for a language whose hello world is 62KB.
+The name is Sanskrit. Laghu means light, small, swift. In prosody a laghu is a light syllable. It seemed honest for a language whose hello world is 74KB.
 
 ## What it is for
 
@@ -49,6 +70,98 @@ This list is part of the pitch, not fine print.
 Generics cover scalar, String and record payloads, plus List over a type parameter when a call site determines the element type. Generic Set and Map parameters are not built. A generic with no concrete call site falls back to dictionary passing, which supports return, equality and passing on, and a mixed generic keeps those dictionary limits on its body. Set exists for String and Int state fields. Its contains, add and remove checks use a hashed index over the stored entries, and insertion order is kept. Map lookup uses the same index. The index holds up to four snapshots at a time, the first lookup on a snapshot builds it, and the load factor is capped at one half, so the index takes 4 bytes per slot of transient memory. Map keys are not interned; each entry caches its key hash instead. The depth work behind this (generic records, Set, hashed Map) has run on the Pixel, and so has the follow-up that hashed the Set and tuned the index. Version 0.28.0 is the saved report with 53 PASS. Set adds went from 81.3ms with linear dedup to 1.927ms hashed. Map probes per get went from 2.01 to 1.19. Collections work on state fields, and there are no closures. Hot reload replaces native logic, not the host view tree. Text shaping goes through the platform, it isn't ours. Energy drain at 60 seconds was one battery gauge step for every scenario, so we have instrumentation and no drain claim. A longer run is owed. TV, car, gamepad, and foldable hardware have not been tested. The browser spike measures startup and memory per tab; scroll performance and Gecko session-state serialization are not done.
 
 If one of those ceilings is your whole app, Laghu is the wrong tool today.
+
+## Questions sceptics ask
+
+**Where is Material 3?** There is a preset, not the library. One
+declaration, `theme = "material"`, styles the generated host with
+Material-like colours, filled and fully rounded buttons, outlined
+text fields, and a 16sp body type scale. It uses platform views
+only, so no Material library is linked and the size numbers above
+do not change. Dynamic colour and a dark variant are not built yet,
+and canvas drawing is untouched by the preset. If your app needs
+the full Material 3 component set today, Compose is the honest
+answer.
+
+**Does TalkBack work?** The host builds real platform views, so
+TalkBack walks a real view tree. Labels and hints are compile
+errors when missing, touch targets under 48dp are refused, and
+`liveRegion`, `customAction`, and `focusOrder` are checked
+declarations rather than afterthoughts. The ceiling: this has not
+been audited by TalkBack users, and a canvas still needs its label
+and whatever text alternative your app owes people.
+
+**What about widgets?** A Laghu app can declare home-screen widget
+lines rendered from its own state value, and the weather example
+does. Hosting other apps' widgets inside a Laghu launcher is
+refused territory. That needs deep framework integration, and
+Kotlin is better at it.
+
+**Play Billing and Firebase?** Not built. The facade mechanism is
+how they would arrive: a declared host intrinsic with named
+effects, a declared permission, and results delivered into a state
+field. Billing and Firebase facades are planned after the public
+release, in that shape, with no SDK linked into apps that do not
+declare them. Until then, an app that needs them today should not
+pick Laghu.
+
+**Can I ship to Play?** The build produces an APK, and
+`./build.sh --aab` (or `LAGHU_AAB=1`) produces an Android App
+Bundle from proto-format resources. The generated manifest targets
+SDK 36, and the native library is linked with 16 KB page alignment
+and checked with `llvm-readelf` on every build. The ceiling is
+plain: bundles are signed with the debug key here, a Play upload
+has not been tested, and you would sign with your own keystore
+before any real submission.
+
+**iOS or Kotlin Multiplatform?** Refused on purpose. Laghu is
+Android only, ARM64 only, API 29 and up. The correctness claims
+come from modelling Android lifecycle, permissions, and process
+death directly. A shared-code story would dilute exactly that.
+Cross-platform is a different product, and other tools do it well.
+
+**Why no closures?** Named top-level functions only, and that is a
+decision, not a missing feature. Collection operations like
+`filter` and `map` take a named pure function. A name can be
+effect-checked, found in a stack of diagnostics, and read in a
+diff. Captured state is where Android apps quietly rot, so the
+language makes you write the function and pass what it needs.
+
+**Hand-tuned Kotlin matched your 46.4ms number. Why learn this?**
+Because 46.4ms took a shallow snapshot, an identity diff, and the
+discipline to keep both. In Laghu that shape is the default, the
+compiler refuses the shapes that lose state or block the draw path,
+and budgets fail the build instead of decorating a dashboard. If
+your team already writes that Kotlin reliably and ships it, the
+honest answer is that Laghu buys you less. The claim was never that
+Kotlin cannot be fast.
+
+**Is it one giant file?** The compiler started as a single file and
+no longer is. It is split into modules for lexing, parsing,
+checking, effects, code generation, host generation, and the
+toolchain, with the map at the top of `src/main.rs`. Apps are one
+file per screen, with imports and modules for shared code, and
+dependencies are vendored source counted against a declared cap.
+
+**What about dependency cycles?** They do not compile. An import
+cycle is a named error, and the repair is a shared third module
+both sides import. That is stricter than most build systems and it
+is deliberate: a cycle is usually two modules that should admit
+they are one, or a boundary nobody drew.
+
+**Generic Set and Map? Result in state?** After the public
+release, in that order of honesty. Generics specialize per
+concrete call site today, including `List<T>`, but generic Set and
+Map parameters are refused with a named error. Result and Option
+work in computation and cannot live in state yet, because state
+must stay a serializable value. Both ceilings are listed above
+with the rest, and neither is hidden behind a roadmap promise.
+
+**Keyboards?** Possible future territory, nothing more. An input
+method needs deep framework integration of the same kind that
+ruled out launchers and accessibility services. Nothing for
+keyboards is built or tested, so treat the mention as a direction
+the project may explore, not a feature you can plan around.
 
 ## Evidence
 
@@ -80,6 +193,9 @@ Build an APK (needs the Android SDK/NDK paths `build.sh` expects;
 read the top of that script first, it names them):
 
     ./build.sh examples/hello.laghu build/hello.apk
+
+For an Android App Bundle instead, add `--aab` and name the
+output `.aab`. Play upload is not tested yet; see the FAQ.
 
 The examples worth reading first are `hello.laghu`, then
 `weather.laghu`, then `lab.laghu` if you want the conformance

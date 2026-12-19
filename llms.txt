@@ -1,0 +1,297 @@
+# Laghu — dense reference for language models
+
+Laghu is an Android-only native language. Three pillars: Android
+correctness (permissions as capabilities, lifecycle in the generated
+host), performance/energy contracts (inferred effects + declared
+budgets, compile-checked), state as a value (one serializable state
+value per app; restore migrates by field name+type). No closures, no
+classes/inheritance, no null, no exceptions. Named top-level
+functions only. Full examples: docs/COOKBOOK.md (every snippet
+compiler-verified by tests/verify_cookbook.py). Errors:
+docs/ERROR-CODES.md. Negative examples: examples/bad-*.laghu.
+
+## Program shape
+
+Declarations, any order: `app "Name"`, `import "rel/path.laghu"`,
+`module name`, `budget { ... }`, `state Name { field: Type = default, ... }`,
+`record Name { ... }`, `enum Name { A, B }`, `fun`, `draw fun`,
+`task`, `screen Name(state: S) { ... }`, `background name every 3h { ... }`,
+`widget Name { text(...) ... }`, `notification name { channel = "x", name = "Y" }`,
+`shareTarget { mime = "text/plain", field = "sharedText" }`,
+`deepLink "scheme://host/path" -> Screen`, `channel name capacity 16`,
+`pool name capacity 64`, `wakeLock { justification = "...", timeout = 10m }`,
+`allowCleartext "reason"`, `theme = "material"`, `facade fun ...`, `extern "C" fun ... source "f.c"`.
+Annotations: `@specialize` (generic fun), `@layout(soa|aos|packed)`
+(record), `@polling(reason = "...")` (fun). Comments `//`. Statements
+are newline-separated; no semicolons needed. Strings double-quoted,
+templates `"${expr}"` join values (no nested quotes inside ${...};
+bind to a val first). Durations `15m`, `3h`. Lengths `48.dp` in UI
+args (Dp is not a state type).
+
+## Types
+
+`Int F64 Bool String Unit`, records, enums, `T?` optional,
+`Result<T, E>`, `Option<T>`, `List<Int|String|Record>`,
+`Map<String, Int>`, `Map<String, String>`, `Set<String>`, `Set<Int>`.
+Nothing else: other collection shapes E3101, record fields scalar/
+String only E3103, unknown type E3208. No implicit conversion
+(E3201); templates are the string join. State fields must be
+serializable (E3001): no framework objects, callbacks, handles
+(E1803), capabilities (E3207), or Result (E3503) in state. Optional
+used as plain value E3206; handle absence explicitly.
+
+## Functions and control flow
+
+`fun name(a: Int, b: String) -> Bool { return ... }`;
+`fun mutate(inout state: S) { state.x = ... }` (no return type =
+Unit). Pure value functions take values. Locals `val`/`var`.
+`if (cond) { } else { }`, `while (cond) { }` — no for, no iterators.
+Operators: `+ - * / % == != < <= > >= && || !`, index `list[i]`,
+field `record.field`, element field assign `state.items[i].done = true`
+(copy-on-write). `when (x) { Variant -> { } else -> { } }` and
+`when (r) { ok -> { } err -> { } }` / `{ some -> { } none -> { } }`
+must be exhaustive (E1201/E3501). Arity E3203, condition not Bool
+E3204, return mismatch E3205, unknown name E1301, unknown field
+E3202. Closures/lambdas do not parse (E0001): name the function.
+
+## Collections (handler context only, E3102 in draw)
+
+List: `.count`, `[i]`, `.append(v)`, `.insert(i, v)`, `.remove(i)`
+(out-of-range = counted no-op), `.sort()` (Int/String),
+`.sortBy(field)` (records, bare field name), `.filter(namedPureFn)`
+where fn is `(item: T) -> Bool`, `.map(namedPureFn)` `(item: T) -> T`
+(wrong shape E3105). Assigning a non-empty list literal to a state
+field is refused E3201: clear with `[]`, append, or assign another
+list field; literals are for defaults/locals.
+Set: `.add(v)` (duplicate = no-op, insertion order kept),
+`.contains(v)`, `.remove(v)`, `.count`.
+Map: `.set(k, v)`, `.get(k)` (missing reads 0 / ""), `.remove(k)`,
+`.count`. All are stored state values, structurally shared, hashed
+index for Set/Map.
+
+## Generics: specialize-first
+
+`fun identity<T>(value: T) -> T { return value }`. Cloned per
+concrete instantiation by default when call sites determine the
+payload — arithmetic, fields, `List<T>` (Int/String/record) all work
+in a clone, no boxing, no annotation. `@specialize` forces clones.
+Dictionary passing is the labelled fallback when no concrete
+instantiation exists: return/equality/pass-on only, other ops E3402
+(including List<T> with no concrete call site). Bind a generic call
+result to a `val` before using it in a template. Inference failure
+E3403; duplicate/unused type parameter E3401.
+
+## Result / Option
+
+`ok(v) err(e) some(v) none()`; fields `.value .error .isOk .isErr
+.isSome .isNone`. Propagate `val n = parse(text)?` only inside a
+fun returning Result/Option (E3502). Handle with exhaustive when.
+Store plain outcome fields in state, never the Result.
+
+## Effects and where code may run
+
+Inferred per function: io, wakesRadio, gps, notifies, wakeLock,
+polling, block, allocate, async, background. Print with
+`laghu check --effects`. Draw (screen body, `draw fun`, widget,
+canvas) is pure: io E2001, share/SAF E1604, spawn E1701, extern
+E1901, navigate E1502, facade E2302, collection methods E3102.
+Handlers (button bodies + callees) may do io/gps/notify/spawn/
+navigate/facade. Background: no gps/block/polling/draw/wakeLock
+(E2102), interval >= 15m (E2101), one per app (E2104). Blocking
+(delay, channel ops) only in tasks (E1702 in handler).
+
+## Capabilities
+
+`screen Main(state: S, cap location: Location)`,
+`fun locate(inout state: S, cap location: Location) { currentLocation(location) }`.
+Capability is a proof: pass it directly at use; storing it E3207,
+gps intrinsic without one E1101. Manifest permissions derive from
+capability + facade declarations; requested at use, never at launch.
+
+## Budgets
+
+`budget { wakeupsPerDay = 8, backgroundIntervalMin = 15m, memoryPssCapMb = 256, memoryHeapCapMb = 128, handlerAllocBudgetBytes = 1048576, frameAllocBudgetBytes = 262144, coldStartCapMs = 2000, apkCapKb = 512, nativeLibCapKb = 256, vendoredCapKb = 64 }`
+Arithmetic checked: background every 15m = ~96 wakeups/day breaks
+wakeupsPerDay = 8 (E2201); memory caps E2401, alloc budgets E2402,
+startup/size E2403, vendored over cap E2404. Polling needs
+`@polling(reason = "...")` (E2202); wakeLock needs declaration with
+justification+timeout (E2203); notify needs a notification
+declaration (E2204); cleartext http refused (E3801) unless
+`allowCleartext "reason"`. Raising a cap is a deliberate labelled
+source change.
+
+## UI
+
+Nodes: `column { }`, `row { }`, `text("..."|expr, size = 24, liveRegion = "polite")`,
+`button(label = "...", size = 48.dp, customAction = "...", focusOrder = 1) { handler }`,
+`textfield(hint = "...", bind = state.field, inputType = "email", autofill = "email", imeAction = "done", focusOrder = 1)`,
+`list(state.items, height = 420, grid = true, select = state.selectedIndex) { row { text(item.title) cover(item.coverUri, label = "Cover art") } }`,
+`canvas(label = "...", height = 300) { crt(scanlines = state.b, aperture = state.b, vignette = state.b, curvature = state.b) rect(x=,y=,w=,h=,color=,color2=,gradient=true) circle(cx=,cy=,r=,color=,stroke=true) line(x1=,y1=,x2=,y2=,color=,width=) drawText(text=,x=,y=,size=,color=) }`
+(canvas renderer = "hwui" is the labelled fallback; default is the
+own GLES pipeline), `engineView(label = "...", height = 520)`
+(facade-hosted engine slot), `cover(uri, label = "...")`,
+`imagePlaceholder(label = "...")`. Labels/hints required E1001,
+touch target >= 48.dp E1002. inputType: text email password number
+phone url multiline; autofill: email username password name phone
+address none; imeAction: done search next send go (else E3901).
+customAction on button only, focusOrder distinct (E3902). `theme = "material"` opts the generated host into a Material-like preset (filled rounded primary buttons, outlined text fields, 16sp body type, surface colours; platform views only, no Material library, no dynamic colour or dark variant yet); unknown or repeated preset E3903. Example: examples/material.laghu. Row
+templates: text(item.field) + labelled image slots only (E3107).
+List selection sets the Int field natively then calls
+`onListSelect(inout state: S)` if declared. Screens share one state
+type (E1504), names unique (E1503); `navigate(Screen)` / `back()`
+handler-only.
+
+## Intrinsics (effects in brackets)
+
+Pure: containsText(a,b)->Bool, todayDay()->Int, len, now, log,
+cancelled()->Bool, taskNowMs()->Int.
+io+wakesRadio: fetchWeather(place), searchCity(query),
+httpGet(url), httpPost(url), pingNetwork() (host coalesces bursts).
+Weather/location delivery fields required in state or E1401:
+latMicro, lonMicro, tempF, condition, hourly, loading, error
+(currentLocation(cap) [gps] delivers into the same shape).
+io: shareText(s), pickFile(mime), createFile(name, mime, content),
+saveToDownloads(name, mime, content), copyText(s), readFile,
+writeFile, loadImage. notifies: notify(title, body). block (tasks
+only): delay(ms)->Bool, channelSend(v)->Bool, channelReceive()->Int.
+async: cancelTasks(). allocate: arenaString, arenaBytes,
+handleAlloc, handleFree. Reads: arenaUsed, arenaStats, handleGet,
+handleStats, channelBackpressure, channelReset.
+
+## Tasks, channel, arena, handles
+
+`task name(args) -> T { ... }`; spawn from handler:
+`spawn name(args) -> state.field` (plain values in, result delivered
+to the field on UI thread; capturing state E1703, spawn in loop
+E1704, spawn in draw/widget/background E1701). Inside a task:
+`parallel { spawn t(..) -> a  spawn t(..) -> b }` joins in
+declaration order. Handler: `withTimeout(200) { spawn t(..) -> state.f }`.
+One Int channel: `channel mailbox capacity 16` (E1705 otherwise).
+`arena name { val s = arenaString("...") ... }` frees whole at block
+end; only plain summaries leave (escape E1801, draw/nested E1802).
+`pool name capacity 64` + handleAlloc/handleGet/handleFree;
+stale handle reads -1.
+
+## Modules, facades, extern
+
+`import "modules/math.laghu"` relative to importer; `module math`;
+`pub fun` is the surface, private call E3702, cycle E3701, missing
+E3703. Vendored deps under `vendor/`, counted transitively, capped
+by vendoredCapKb. Facade:
+`facade fun vibrate(ms: Int) -> String into rVibrate effects [io] permission "android.permission.VIBRATE"`
+— declarable effects io wakesRadio gps notifies wakeLock allocate
+(E2301); foreground handler calls only (E2302); into field must
+exist and match return type (E2303); result delivers into the field,
+call returns a placeholder (no synchronous return). Extern:
+`extern "C" fun crc(text: String) -> Int source "native.c"` — plain
+Int/String/Bool/F64 only (E1902), bundled source must exist (E1903),
+handler/task calls only (E1901). Rust via the same C ABI.
+
+## Complete example (compiler-checked)
+
+```laghu
+app "Notes"
+
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m,
+    memoryPssCapMb = 256,
+    coldStartCapMs = 2000
+}
+
+notification alerts {
+    channel = "alerts",
+    name = "Note alerts"
+}
+
+record Note { title: String = "", day: Int = 0, done: Bool = false }
+
+state S {
+    notes: List<Note> = [],
+    tags: Set<String> = [],
+    counts: Map<String, Int> = [],
+    draft: String = "",
+    sharedText: String = "",
+    selectedIndex: Int = 0,
+    status: String = "ready"
+}
+
+shareTarget { mime = "text/plain", field = "sharedText" }
+
+fun keepOpen(note: Note) -> Bool { return note.done == false }
+
+fun addNote(inout state: S) {
+    if (state.draft == "") {
+        state.status = "title needed"
+    } else {
+        state.notes.append(Note(title = state.draft, day = todayDay()))
+        state.tags.add("inbox")
+        state.counts.set("total", state.notes.count)
+        state.draft = ""
+        state.status = "${state.notes.count} notes, ${state.tags.count} tags"
+    }
+}
+
+fun prune(inout state: S) {
+    state.notes.filter(keepOpen)
+    state.status = "${state.notes.count} open notes"
+}
+
+background refresh every 24h {
+    notify("Notes", "${state.notes.count} notes waiting")
+}
+
+widget Notes {
+    text(state.status)
+}
+
+screen Home(state: S) {
+    column {
+        text(state.status, liveRegion = "polite")
+        textfield(hint = "New note", bind = state.draft, imeAction = "done", focusOrder = 1)
+        button(label = "Add note", focusOrder = 2) { addNote(state) }
+        button(label = "Prune done", focusOrder = 3) { prune(state) }
+        list(state.notes, height = 380, grid = true, select = state.selectedIndex) {
+            row {
+                text(item.title)
+                text("day ${item.day} done ${item.done}")
+            }
+        }
+        button(label = "Open detail") { navigate(Detail) }
+    }
+}
+
+screen Detail(state: S) {
+    column {
+        text("Note detail", size = 20)
+        text("Shared: ${state.sharedText}")
+        button(label = "Back") { back() }
+    }
+}
+```
+
+Refused, with the idiom instead: lambda for filter (name the fn) —
+
+```laghu-fail E0001
+state S { items: List<Int> = [] }
+screen M(state: S) {
+    column {
+        button(label = "Go") { state.items.filter((x) => x > 1) }
+    }
+}
+```
+
+## Toolchain
+
+laghu check [--json|--effects|--layout|--security] app.laghu;
+laghu fix [--dry-run] app.laghu (label placeholders, 48.dp floor,
+missing-field stubs); laghu fmt [--check]; laghu preview
+[--png=out.png] (state unevaluated, labelled); laghu build [--dev]
+app.laghu -o outdir; laghu reload-sim v1 v2; laghu replay
+history.txt; laghu context app.laghu; laghu docs -o docs.
+Every diagnostic: stable E-code + fix suggestion; codes append,
+never renumber. Ceilings are labelled, never silent fallbacks:
+facade delivery into fields, dictionary-fallback generics,
+exact Set/Map shapes above, one background/widget/Int-channel per
+app, no exact alarms, no background GPS. Android-only: no
+cross-platform, server, launcher, or accessibility-service use.

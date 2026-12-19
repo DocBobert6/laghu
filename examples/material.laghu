@@ -1,0 +1,26 @@
+app "Material Notes"
+theme = "material"
+
+state S {
+    draft: String = "",
+    status: String = "ready",
+    count: Int = 0,
+    notes: List<String> = []
+}
+
+screen Main(state: S) {
+    column {
+        text("Material preset", size = 22)
+        text(state.status, liveRegion = "polite")
+        textfield(hint = "New note", bind = state.draft, imeAction = "done", focusOrder = 1)
+        button(label = "Add note", focusOrder = 2) {
+            state.notes.append(state.draft)
+            state.count = state.count + 1
+            state.status = "added ${state.draft} (${state.count})"
+            state.draft = ""
+        }
+        list(state.notes, height = 220) {
+            text(item)
+        }
+    }
+}

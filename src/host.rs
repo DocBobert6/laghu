@@ -1,0 +1,1636 @@
+// host — part of the laghu compiler (module map in main.rs).
+use crate::*;
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+// --- Kotlin host generation ---
+
+pub(crate) fn kotlin_template(gen: &Gen, s: &str) -> String {
+    // "${state.tempF}°F" -> "${nativeGetTempF()}°F"; "${displayTemp(state)}" -> "${nativeDisplayTemp()}"
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start].replace('"', "\\\""));
+        let after = &rest[start + 2..];
+        match after.find('}') {
+            Some(end) => {
+                let inner = after[..end].trim();
+                out.push_str("${");
+                out.push_str(&kotlin_inner(gen, inner));
+                out.push('}');
+                rest = &after[end + 1..];
+            }
+            None => { out.push_str(after); rest = ""; }
+        }
+    }
+    out.push_str(&rest.replace('"', "\\\""));
+    format!("\"{}\"", out)
+}
+
+pub(crate) fn kotlin_inner(gen: &Gen, inner: &str) -> String {
+    if let Some(field) = inner.strip_prefix("state.") {
+        if let Some(list_field) = field.strip_suffix(".count") {
+            if gen.field_elem(list_field).is_some() || gen.field_map(list_field).is_some() || gen.field_set(list_field).is_some() {
+                return format!("nativeGet{}Count()", cap_first(list_field));
+            }
+        }
+        if gen.fields.iter().any(|f| f.name == field) {
+            return format!("nativeGet{}()", cap_first(field));
+        }
+    }
+    if let Some(open) = inner.find('(') {
+        let fname = &inner[..open];
+        if gen.fun_rets.contains_key(fname) {
+            return format!("native{}()", cap_first(fname));
+        }
+        // Lab intrinsics usable in draw text map to host externals.
+        match fname {
+            "labNavDepth" => return "nativeNavDepth()".into(),
+            "labCurrentScreen" => return "nativeCurrentScreen()".into(),
+            _ => {}
+        }
+    }
+    inner.to_string()
+}
+
+pub(crate) fn kotlin_expr(gen: &Gen, e: &Expr) -> String {
+    match e {
+        Expr::Str(s) => kotlin_template(gen, s),
+        Expr::Int(n) => format!("{}L", n),
+        Expr::Float(f) => format!("{}", f),
+        Expr::Bool(b) => b.to_string(),
+        Expr::Dp(v) => format!("{}", *v as i64),
+        Expr::Ident(name, _, _) => name.clone(),
+        Expr::Field(base, field) => {
+            if field == "count" {
+                if let Expr::Field(b2, f2) = &**base {
+                    if let Expr::Ident(v, _, _) = &**b2 {
+                        if v == "state" && gen.field_elem(f2).is_some() {
+                            return format!("nativeGet{}Count()", cap_first(f2));
+                        }
+                    }
+                }
+            }
+            if let Expr::Ident(v, _, _) = &**base {
+                if v == "state" { return format!("nativeGet{}()", cap_first(field)); }
+            }
+            format!("{}.{}", kotlin_expr(gen, base), field)
+        }
+        Expr::Index(base, idx) => {
+            if let Expr::Field(b2, f2) = &**base {
+                if let Expr::Ident(v, _, _) = &**b2 {
+                    if v == "state" && gen.field_elem(f2).is_some() {
+                        return format!("nativeGet{}()[{}]", cap_first(f2), kotlin_expr(gen, idx));
+                    }
+                }
+            }
+            "\"\"".into()
+        }
+        Expr::Call(f, _args, _, _) => {
+            if let Expr::Ident(name, _, _) = &**f {
+                return format!("native{}()", cap_first(name));
+            }
+            "\"\"".into()
+        }
+        Expr::Binary(a, op, b) => format!("({} {} {})", kotlin_expr(gen, a), op, kotlin_expr(gen, b)),
+        Expr::Unary(op, b) => format!("({}{})", op, kotlin_expr(gen, b)),
+        _ => "\"\"".into(),
+    }
+}
+
+pub(crate) struct KGen<'a> { pub(crate) gen: &'a Gen<'a>, pub(crate) counter: usize, pub(crate) event_idx: usize, pub(crate) canvas_idx: usize }
+impl<'a> KGen<'a> {
+    pub(crate) fn fresh(&mut self) -> String { self.counter += 1; format!("v{}", self.counter) }
+    pub(crate) fn arg_str(&self, node: &UiNode, name: &str) -> Option<String> {
+        node.args.iter().find(|a| a.name.as_deref() == Some(name))
+            .and_then(|a| match &a.expr { Expr::Str(v) => Some(v.clone()), _ => None })
+    }
+    /// Phase 4.4: live region / custom action / focus order applied to
+    /// any generated view; counters feed the Lab imeA11y verdict.
+    pub(crate) fn apply_a11y(&self, node: &UiNode, v: &str, out: &mut String, indent: &str) {
+        if let Some(lr) = self.arg_str(node, "liveRegion") {
+            let mode = match lr.as_str() { "assertive" => 2, "polite" => 1, _ => 0 };
+            let _ = writeln!(out, "{}{}.accessibilityLiveRegion = {}; liveRegions++", indent, v, mode);
+        }
+        if let Some(label) = self.arg_str(node, "customAction") {
+            let _ = writeln!(out, "{}{}.accessibilityDelegate = object : View.AccessibilityDelegate() {{", indent, v);
+            let _ = writeln!(out, "{}    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {{ super.onInitializeAccessibilityNodeInfo(host, info); info.addAction(AccessibilityNodeInfo.AccessibilityAction(0x10000001, \"{}\")) }}", indent, c_escape(&label));
+            let _ = writeln!(out, "{}    override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {{ if (action == 0x10000001) {{ host.performClick(); return true }}; return super.performAccessibilityAction(host, action, args) }}", indent);
+            let _ = writeln!(out, "{}}}; customActions++", indent);
+        }
+        if let Some(order) = node.args.iter().find(|a| a.name.as_deref() == Some("focusOrder"))
+            .and_then(|a| match &a.expr { Expr::Int(n) => Some(*n), _ => None }) {
+            let _ = writeln!(out, "{}{}.id = {}; {}.nextFocusForwardId = {}; {}.isFocusable = true; focusOrderNodes++",
+                indent, v, 10000 + order, v, 10001 + order, v);
+        }
+    }
+    pub(crate) fn ui(&mut self, nodes: &[UiNode], parent: &str, out: &mut String, indent: &str) {
+        for node in nodes {
+            let v = self.fresh();
+            let arg = |n: &str| node.args.iter().find(|a| a.name.as_deref() == Some(n));
+            match node.kind.as_str() {
+                "column" | "row" => {
+                    let orient = if node.kind == "column" { "VERTICAL" } else { "HORIZONTAL" };
+                    let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.{} }}", indent, v, orient);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.ui(&node.children, &v, out, indent);
+                }
+                "text" => {
+                    let expr = node.args.first().map(|a| kotlin_expr(self.gen, &a.expr)).unwrap_or_else(|| "\"\"".into());
+                    let size = match arg("size").map(|a| &a.expr) {
+                        Some(Expr::Int(n)) => *n as f64,
+                        Some(Expr::Float(f)) => *f,
+                        _ => 20.0,
+                    };
+                    if self.gen.theme.as_deref() == Some("material") {
+                        // Material preset: body type scale (16sp
+                        // default), on-surface colour, 16dp inset.
+                        let msize = if arg("size").is_some() { size } else { 16.0 };
+                        let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = {}.toString(); textSize = {}f; setTextColor(0xFF1C1B1F.toInt()); setPadding(dp(16), dp(8), dp(16), dp(8)) }}", indent, v, expr, msize);
+                    } else {
+                        let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = {}.toString(); textSize = {}f; setPadding(16, 8, 16, 8) }}", indent, v, expr, size);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    // Retained diff (0.7.0): updater touches this view
+                    // only when its bound value actually changed.
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = {}.toString(); if ({}.text.toString() != nv) {{ {}.text = nv; viewUpdates++ }} }}",
+                        indent, expr, v, v);
+                }
+                "button" => {
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Button".into(),
+                    };
+                    let idx = self.event_idx; self.event_idx += 1;
+                    let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true; isFocusableInTouchMode = false; setOnFocusChangeListener {{ _, f -> alpha = if (f) 0.75f else 1f; scaleX = if (f) 1.02f else 1f; scaleY = if (f) 1.02f else 1f }} }}",
+                        indent, v, c_escape(&label), c_escape(&label));
+                    if self.gen.theme.as_deref() == Some("material") {
+                        // Material preset: filled button, primary
+                        // container, fully rounded shape, label type.
+                        let _ = writeln!(out, "{}{}.apply {{ background = android.graphics.drawable.GradientDrawable().apply {{ setColor(0xFF6750A4.toInt()); cornerRadius = dp(20).toFloat() }}; setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; letterSpacing = 0.01f; isAllCaps = false; stateListAnimator = null; elevation = dp(1).toFloat(); setPadding(dp(24), dp(10), dp(24), dp(10)) }}", indent, v);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "textfield" => {
+                    let hint = match arg("hint").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Input".into(),
+                    };
+                    let bind_field = match arg("bind").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()),
+                        _ => None,
+                    };
+                    let _ = writeln!(out, "{}val {} = EditText(this).apply {{ hint = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true }}",
+                        indent, v, c_escape(&hint), c_escape(&hint));
+                    if self.gen.theme.as_deref() == Some("material") {
+                        // Material preset: outlined text field shape,
+                        // surface fill, outline stroke, body type.
+                        let _ = writeln!(out, "{}{}.apply {{ background = android.graphics.drawable.GradientDrawable().apply {{ setColor(0xFFFFFBFE.toInt()); cornerRadius = dp(4).toFloat(); setStroke(dp(1), 0xFF79747E.toInt()) }}; setTextColor(0xFF1C1B1F.toInt()); setHintTextColor(0xFF49454F.toInt()); textSize = 16f; setPadding(dp(16), dp(12), dp(16), dp(12)) }}", indent, v);
+                    }
+                    // Phase 4.4 IME/text depth: input type, autofill
+                    // hint, IME action, composition tracking.
+                    if let Some(it) = self.arg_str(node, "inputType") {
+                        let code = match it.as_str() {
+                            "email" => "InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS",
+                            "password" => "InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD",
+                            "number" => "InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED",
+                            "phone" => "InputType.TYPE_CLASS_PHONE",
+                            "url" => "InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI",
+                            "multiline" => "InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE",
+                            _ => "InputType.TYPE_CLASS_TEXT",
+                        };
+                        let _ = writeln!(out, "{}{}.inputType = {}; imeInputTypes++", indent, v, code);
+                    }
+                    if let Some(af) = self.arg_str(node, "autofill") {
+                        let hint_const = match af.as_str() {
+                            "email" => "View.AUTOFILL_HINT_EMAIL_ADDRESS",
+                            "username" => "View.AUTOFILL_HINT_USERNAME",
+                            "password" => "View.AUTOFILL_HINT_PASSWORD",
+                            "name" => "View.AUTOFILL_HINT_NAME",
+                            "phone" => "View.AUTOFILL_HINT_PHONE",
+                            "address" => "View.AUTOFILL_HINT_POSTAL_ADDRESS",
+                            _ => "View.AUTOFILL_HINT_NAME",
+                        };
+                        if af != "none" {
+                            let _ = writeln!(out, "{}if (Build.VERSION.SDK_INT >= 26) {}.setAutofillHints({}); autofillHints++", indent, v, hint_const);
+                        }
+                    }
+                    if let Some(act) = self.arg_str(node, "imeAction") {
+                        let code = match act.as_str() {
+                            "search" => "EditorInfo.IME_ACTION_SEARCH",
+                            "next" => "EditorInfo.IME_ACTION_NEXT",
+                            "send" => "EditorInfo.IME_ACTION_SEND",
+                            "go" => "EditorInfo.IME_ACTION_GO",
+                            _ => "EditorInfo.IME_ACTION_DONE",
+                        };
+                        let _ = writeln!(out, "{}{}.imeOptions = {}; imeActions++", indent, v, code);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    if let Some(field) = bind_field {
+                        let cap = cap_first(&field);
+                        let _ = writeln!(out, "{}{}.setText(nativeGet{}())", indent, v, cap);
+                        let _ = writeln!(out, "{}{}.addTextChangedListener(object : TextWatcher {{", indent, v);
+                        let _ = writeln!(out, "{}    override fun afterTextChanged(s: Editable?) {{ nativeSet{}(s?.toString() ?: \"\") }}", indent, cap);
+                        let _ = writeln!(out, "{}    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {{}}", indent);
+                        let _ = writeln!(out, "{}    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {{ if (s != null && ((s as? android.text.Spannable)?.let {{ BaseInputConnection.getComposingSpanStart(it) }} ?: -1) >= 0) imeComposingEvents++ }}", indent);
+                        let _ = writeln!(out, "{}}})", indent);
+                        // Retained: never clobber text/focus while typing.
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; if (!{}.hasFocus()) {{ val nv = nativeGet{}(); if ({}.text.toString() != nv) {{ {}.setText(nv); viewUpdates++ }} }} }}",
+                            indent, v, cap, v, v);
+                    }
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "imagePlaceholder" => {
+                    // Labelled text slot; real image pipeline Phase 3.
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Image".into(),
+                    };
+                    let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = \"[image: {}]\"; textSize = 14f; contentDescription = \"{}\"; setPadding(16, 8, 16, 8) }}",
+                        indent, v, c_escape(&label), c_escape(&label));
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "cover" => {
+                    // Detail cover (0.20.0): async decode, placeholder
+                    // until bitmap lands; reloads when URI changes.
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Cover art".into(),
+                    };
+                    let uri_expr = node.args.iter().find(|a| a.name.is_none())
+                        .map(|a| kotlin_expr(self.gen, &a.expr)).unwrap_or_else(|| "\"\"".into());
+                    let _ = writeln!(out, "{}val {} = ImageView(this).apply {{ contentDescription = \"{}\" }}", indent, v, c_escape(&label));
+                    let _ = writeln!(out, "{}var {}Uri = \"\"", indent, v);
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val u = {}; if (u != {}Uri) {{ {}Uri = u; if (u.isEmpty()) {{ {}.setImageBitmap(null); {}.contentDescription = \"Cover art placeholder — no adjacent image\" }} else {{ LaghuListAdapter.coverDetailLoads++; LaghuListAdapter.loadCoverAsync({}, u) }}; viewUpdates++ }} }}",
+                        indent, uri_expr, v, v, v, v, v);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(240)))", indent, parent, v);
+                }
+                "list" => {
+                    // Virtualized list (0.7.0): framework ListView with a
+                    // recycling adapter binding one native row at a time.
+                    // Row template (Phase 1.2): text(item.field) parts
+                    // plus an optional imagePlaceholder slot, bound
+                    // natively per row (see nativeGet<Field>Row).
+                    let field = match node.args.first().map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => f.clone(),
+                        _ => String::new(),
+                    };
+                    let cap = cap_first(&field);
+                    let height = match arg("height").map(|a| &a.expr) {
+                        Some(Expr::Int(n)) => *n,
+                        _ => 360,
+                    };
+                    let av = self.fresh();
+                    let sv = self.fresh();
+                    let grid = matches!(arg("grid").map(|a| &a.expr), Some(Expr::Bool(true)));
+                    let select_field = match arg("select").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()),
+                        _ => None,
+                    };
+                    let _ = writeln!(out, "{}val {} = LaghuListAdapter({{ nativeGet{}Count() }}, {{ i -> nativeGet{}Row(i) }}) {{ ns, recycled -> listBinds++; listBindNs += ns; if (recycled) listRecycledBinds++ }}",
+                        indent, av, cap, cap);
+                    if grid {
+                        // Form factors (Phase 3.4): grid=true renders a
+                        // GridView whose column count follows width
+                        // (compact 1-2 cols, expanded 3+); same recycled
+                        // adapter and row binding as the list.
+                        let _ = writeln!(out, "{}val {} = GridView(this).apply {{ adapter = {}; contentDescription = \"{} grid\"; isScrollingCacheEnabled = false; cacheColorHint = 0; numColumns = when {{ resources.configuration.screenWidthDp < 600 -> 2; resources.configuration.screenWidthDp < 840 -> 3; resources.configuration.screenWidthDp < 1280 -> 4; else -> 6 }}; isFocusable = true; selector = android.graphics.drawable.ColorDrawable(__SELECTOR__); horizontalSpacing = dp(8); verticalSpacing = dp(8) }}",
+                            indent, v, av, c_escape(&field));
+                    } else {
+                        let _ = writeln!(out, "{}val {} = ListView(this).apply {{ adapter = {}; contentDescription = \"{} list\"; isScrollingCacheEnabled = false; isFastScrollEnabled = false; cacheColorHint = 0; isFocusable = true; selector = android.graphics.drawable.ColorDrawable(__SELECTOR__) }}",
+                            indent, v, av, c_escape(&field));
+                    }
+                    if let Some(sel) = &select_field {
+                        let _ = writeln!(out, "{}{}.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {{ override fun onItemSelected(p: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {{ nativeSet{}(position.toLong()); try {{ javaClass.getMethod(\"nativeOnListSelect\").invoke(this@MainActivity) }} catch (e: Exception) {{ }}; persist() }}; override fun onNothingSelected(p: android.widget.AdapterView<*>?) {{}} }}", indent, v, cap_first(sel));
+                        let _ = writeln!(out, "{}{}.setOnItemClickListener {{ _, _, position, _ -> nativeSet{}(position.toLong()); try {{ javaClass.getMethod(\"nativeOnListSelect\").invoke(this) }} catch (e: Exception) {{ }}; persist(); refresh() }}",
+                            indent, v, cap_first(sel));
+                    }
+                    let _ = writeln!(out, "{}{}.setOnTouchListener {{ view, event -> view.parent?.requestDisallowInterceptTouchEvent(true); false }}", indent, v);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    let _ = writeln!(out, "{}virtualLists.add({}); listAdapters.add({})", indent, v, av);
+                    let _ = writeln!(out, "{}var {} = nativeGet{}Count().toString() + \"|\" + nativeGet{}Row(0) + \"|\" + nativeGet{}Row(nativeGet{}Count() - 1)",
+                        indent, sv, cap, cap, cap, cap);
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nsig = nativeGet{}Count().toString() + \"|\" + nativeGet{}Row(0) + \"|\" + nativeGet{}Row(nativeGet{}Count() - 1); if (nsig != {}) {{ {} = nsig; {}.notifyDataSetChanged(); viewUpdates++ }} }}",
+                        indent, cap, cap, cap, cap, sv, sv, av);
+                }
+                "engineView" => {
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Web content (GeckoView engine)".into(),
+                    };
+                    let height = match arg("height").map(|a| &a.expr) {
+                        Some(Expr::Int(n)) => *n,
+                        _ => 520,
+                    };
+                    let _ = writeln!(out, "{}val {} = org.mozilla.geckoview.GeckoView(this).apply {{ contentDescription = \"{}\" }}", indent, v, c_escape(&label));
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    let _ = writeln!(out, "{}LaghuFacade.browserAttach(this, {})", indent, v);
+                }
+                "canvas" => {
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Canvas".into(),
+                    };
+                    let height = match arg("height").map(|a| &a.expr) {
+                        Some(Expr::Int(n)) => *n,
+                        _ => 220,
+                    };
+                    let idx = self.canvas_idx; self.canvas_idx += 1;
+                    let renderer = match arg("renderer").map(|a| &a.expr) {
+                        Some(Expr::Str(r)) if r == "hwui" => "hwui",
+                        _ => "gpu",
+                    };
+                    if renderer == "hwui" {
+                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{}\" }}",
+                            indent, v, c_escape(&label));
+                    } else {
+                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes).apply {{ contentDescription = \"{}\" }}",
+                            indent, v, c_escape(&label));
+                    }
+                    let _ = writeln!(out, "{}{}.setCommands(nativeCanvasCommands({}), true)", indent, v, idx);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    let _ = writeln!(out, "{}canvasViews.add({})", indent, v);
+                    // Retained + damage: only a changed display list
+                    // invalidates, and only the changed commands' bounds.
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val cmds = nativeCanvasCommands({}); if (cmds != {}.commandsString) {{ {}.setCommands(cmds, false); viewUpdates++ }} }}",
+                        indent, idx, v, v);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+// Generated only for apps declaring a canvas (0.7.0). Draws the native
+// display list with Android Canvas — hardware-accelerated HWUI where the
+// window allows it, NOT Laghu's own GPU pipeline (spec Open Decision 3).
+// Damage: setCommands diffs old vs new commands and invalidate()s only
+// the union of changed bounds; the callback reports that area as a
+// percentage of the view.
+pub(crate) const CANVAS_VIEW: &str = r#"
+// Own GPU pipeline (Phase 5, 0.25.0): GLES display-list renderer
+// behind the existing canvas element. Decision spike (recorded in
+// README): GLES3-capable context with an ES2-shader subset chosen
+// over Vulkan (driver/validation complexity, no measured need at
+// display-list scale) and Skia (multi-MB native bulk vs Laghu size
+// budgets; text shaping stays platform Paint into a glyph atlas,
+// labelled). HWUI Canvas remains as renderer="hwui" fallback/A-B.
+// Render-on-change: RENDERMODE_WHEN_DIRTY, requestRender only when
+// the display list changed; damage = scissor union of changed
+// command bounds (full redraw inside scissor, labelled). Budget-
+// aware: atlas/vertex/cache caps derive from frameAllocBudgetBytes.
+class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
+                      private val budgetBytes: Long = 262144L) :
+    android.opengl.GLSurfaceView(context), android.opengl.GLSurfaceView.Renderer {
+    var commandsString: String = ""
+        private set
+    private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(5),
+                      var color: String = "", var color2: String = "",
+                      var gradient: Boolean = false, var stroke: Boolean = false,
+                      var text: String = "")
+    private val cmdPool = ArrayList<Cmd>()
+    @Volatile private var cmds: List<Cmd> = emptyList()
+    private var cmdLines: List<String> = emptyList()
+    @Volatile var poolReused = 0; @Volatile var poolAllocated = 0
+    @Volatile var gpuOk = false; @Volatile var gpuError = ""
+    @Volatile var shaderFallback = false
+    @Volatile var glRenderer = ""; @Volatile var glVersion = ""
+    @Volatile var drawFrames = 0L; @Volatile var lastDrawMs = 0.0
+    @Volatile var crtFlags = 0 // scanlines|aperture|vignette|curvature
+    private val atlasCapPx = if (budgetBytes in 1..65536) 512 else 1024
+    private val vertexCap = if (budgetBytes in 1..65536) 8192 else 32768
+    init {
+        try {
+            setEGLContextClientVersion(3)
+            setRenderer(this)
+            renderMode = RENDERMODE_WHEN_DIRTY
+            preserveEGLContextOnPause = true
+        } catch (e: Throwable) { gpuError = e.javaClass.simpleName + ":" + (e.message ?: "") }
+    }
+    fun stats(): String = "renderer=" + (if (gpuOk) "LaghuGPU-GLES" else "LaghuGPU-unavailable") +
+        " glRenderer=" + glRenderer.replace(' ', '_') + " glVersion=" + glVersion.replace(' ', '_') +
+        " gpuOk=" + gpuOk + (if (gpuError.isEmpty()) "" else " gpuError=" + gpuError.replace(' ', '_')) +
+        " drawFrames=" + drawFrames + " lastDrawMs=" + String.format(java.util.Locale.US, "%.3f", lastDrawMs) +
+        " atlasCapPx=" + atlasCapPx + " vertexCap=" + vertexCap +
+        " poolReused=" + poolReused + " poolAllocated=" + poolAllocated +
+        " crtFlags=" + crtFlags + " curvatureCoeff=0.07" +
+        " renderOnChange=WHEN_DIRTY damage=full-redraw(damage-stat-only)" +
+        (if (shaderFallback) " shaderFallback=simple-labelled" else "")
+    fun trimPool(): String {
+        val pooled = cmdPool.size
+        queueEvent { deleteGlResources() }
+        cmdPool.clear()
+        return "canvasPoolTrimmed=" + pooled + " gpuTexturesTrimmed=queued" +
+            " poolReused=" + poolReused + " poolAllocated=" + poolAllocated
+    }
+    private fun obtainCmd(): Cmd =
+        if (cmdPool.isNotEmpty()) { poolReused++; cmdPool.removeAt(cmdPool.size - 1) }
+        else { poolAllocated++; Cmd() }
+    fun setCommands(encoded: String, initial: Boolean) {
+        if (encoded == commandsString && !initial) return
+        val lines = encoded.lines().filter { it.isNotEmpty() }
+        val parsed = lines.mapNotNull { parse(it) }
+        for (c in cmds) if (cmdPool.size < 256) cmdPool.add(c)
+        val old = cmds; val oldLines = cmdLines
+        commandsString = encoded; cmds = parsed; cmdLines = lines
+        crtFlags = parsed.firstOrNull { it.kind == "crt" }?.nums?.get(0)?.toInt() ?: 0
+        if (initial || old.isEmpty() || width == 0 || height == 0) {
+            damageRect = null; requestRender(); return
+        }
+        var dirty: Rect? = null
+        val n = maxOf(old.size, parsed.size)
+        for (i in 0 until n) {
+            if (oldLines.getOrNull(i) == lines.getOrNull(i)) continue
+            for (c in listOfNotNull(old.getOrNull(i), parsed.getOrNull(i))) {
+                if (c.kind == "crt") { dirty = Rect(0, 0, width, height); continue }
+                val r = boundsPx(c)
+                dirty = if (dirty == null) r else Rect(minOf(dirty.left, r.left), minOf(dirty.top, r.top),
+                                                       maxOf(dirty.right, r.right), maxOf(dirty.bottom, r.bottom))
+            }
+        }
+        if (dirty == null) return
+        val areaPct = dirty.width().toDouble() * dirty.height().toDouble() /
+            (width.toDouble() * height.toDouble()) * 100.0
+        onDamage(minOf(areaPct, 100.0))
+        damageRect = dirty
+        requestRender()
+    }
+    @Volatile private var damageRect: Rect? = null
+    private fun parse(line: String): Cmd? {
+        val p = line.split("\t")
+        fun d(i: Int) = p.getOrNull(i)?.toDoubleOrNull() ?: 0.0
+        val c = obtainCmd()
+        when (p[0]) {
+            "rect" -> { c.kind = "rect"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4)
+                c.color = p.getOrElse(5) { "teal" }; c.color2 = p.getOrElse(6) { "navy" }
+                c.gradient = p.getOrNull(7) == "1"; c.stroke = p.getOrNull(8) == "1"; c.text = "" }
+            "circle" -> { c.kind = "circle"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
+                c.color = p.getOrElse(4) { "teal" }; c.color2 = p.getOrElse(5) { "navy" }
+                c.gradient = p.getOrNull(6) == "1"; c.stroke = p.getOrNull(7) == "1"; c.text = "" }
+            "line" -> { c.kind = "line"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4); c.nums[4]=d(6)
+                c.color = p.getOrElse(5) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false; c.text = "" }
+            "text" -> { c.kind = "text"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
+                c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
+                c.text = p.drop(5).joinToString("\t") }
+            "crt" -> { c.kind = "crt"; c.nums[0] = d(1); c.color = ""; c.text = "" }
+            else -> { cmdPool.add(c); return null }
+        }
+        return c
+    }
+    private fun sx(x: Double) = (x / 360.0 * width).toFloat()
+    private fun sy(y: Double) = (y / 220.0 * height).toFloat()
+    private fun boundsPx(c: Cmd): Rect {
+        val pad = 4
+        val r = when (c.kind) {
+            "rect" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1]).toInt(),
+                           sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[3]).toInt())
+            "circle" -> Rect(sx(c.nums[0] - c.nums[2]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
+                             sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
+            "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
+                           maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
+            else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
+                         sx(c.nums[0] + c.text.length * c.nums[2] * 0.7).toInt(), sy(c.nums[1]).toInt())
+        }
+        r.inset(-pad, -pad)
+        r.left = maxOf(r.left, 0); r.top = maxOf(r.top, 0)
+        r.right = minOf(r.right, width); r.bottom = minOf(r.bottom, height)
+        return r
+    }
+    private fun colorOf(name: String): FloatArray = when (name) {
+        "navy" -> floatArrayOf(10/255f, 25/255f, 47/255f, 1f)
+        "teal" -> floatArrayOf(0f, 128/255f, 128/255f, 1f)
+        "green" -> floatArrayOf(80/255f, 220/255f, 120/255f, 1f)
+        "darkgreen" -> floatArrayOf(60/255f, 160/255f, 90/255f, 1f)
+        "amber" -> floatArrayOf(240/255f, 200/255f, 60/255f, 1f)
+        "red" -> floatArrayOf(220/255f, 80/255f, 80/255f, 1f)
+        "blue" -> floatArrayOf(80/255f, 140/255f, 240/255f, 1f)
+        "purple" -> floatArrayOf(150/255f, 100/255f, 220/255f, 1f)
+        "white" -> floatArrayOf(1f, 1f, 1f, 1f)
+        "black" -> floatArrayOf(0f, 0f, 0f, 1f)
+        "gray" -> floatArrayOf(140/255f, 140/255f, 140/255f, 1f)
+        "orange" -> floatArrayOf(240/255f, 140/255f, 60/255f, 1f)
+        "pink" -> floatArrayOf(240/255f, 120/255f, 180/255f, 1f)
+        "cyan" -> floatArrayOf(80/255f, 220/255f, 220/255f, 1f)
+        else -> floatArrayOf(0f, 128/255f, 128/255f, 1f)
+    }
+    // ---- GL resources (GL thread only) ----
+    private var prog = 0; private var aPos = 0; private var aCol = 0; private var aUv = 0
+    private var uTex = 0; private var uUseTex = 0; private var uCrt = 0; private var uRes = 0
+    private var surfW = 1; private var surfH = 1
+    private val atlas = HashMap<String, IntArray>() // key -> texId,w,h
+    private fun compile(type: Int, src: String): Int {
+        val s = android.opengl.GLES20.glCreateShader(type)
+        android.opengl.GLES20.glShaderSource(s, src)
+        android.opengl.GLES20.glCompileShader(s)
+        val ok = IntArray(1)
+        android.opengl.GLES20.glGetShaderiv(s, android.opengl.GLES20.GL_COMPILE_STATUS, ok, 0)
+        if (ok[0] == 0) { gpuError = "shader:" + android.opengl.GLES20.glGetShaderInfoLog(s).take(120).replace(' ', '_'); return 0 }
+        return s
+    }
+    private fun deleteGlResources() {
+        for ((_, v) in atlas) android.opengl.GLES20.glDeleteTextures(1, intArrayOf(v[0]), 0)
+        atlas.clear()
+    }
+    override fun onSurfaceCreated(gl: javax.microedition.khronos.opengles.GL10?,
+                                  cfg: javax.microedition.khronos.egl.EGLConfig?) {
+        glRenderer = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER) ?: ""
+        glVersion = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION) ?: ""
+        val vs = compile(android.opengl.GLES20.GL_VERTEX_SHADER,
+            "attribute vec2 aPos; attribute vec4 aCol; attribute vec2 aUv;" +
+            "uniform mediump float uCrt; varying mediump vec4 vCol; varying mediump vec2 vUv;" +
+            // Curvature (0.25.2): geometric barrel displacement, coeff
+            // 0.07 (corner scale 0.86, edge-mid 0.93) — visible, not
+            // fisheye. 0.25.0 had edge darkening only and the maintainer could
+            // not see it on device; other CRT effects unchanged.
+            "void main(){ vec2 p = aPos;" +
+            " if (mod(floor(uCrt / 8.0), 2.0) > 0.5) p *= 1.0 - 0.07 * dot(p, p);" +
+            " gl_Position = vec4(p, 0.0, 1.0); vCol = aCol; vUv = aUv; }")
+        val fs = compile(android.opengl.GLES20.GL_FRAGMENT_SHADER,
+            "precision mediump float; varying mediump vec4 vCol; varying mediump vec2 vUv;" +
+            "uniform sampler2D uTex; uniform float uUseTex; uniform mediump float uCrt; uniform vec2 uRes;" +
+            "void main(){ vec4 c = vCol;" +
+            " if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
+            " float f = floor(uCrt + 0.5);" +
+            " if (f > 0.5) { vec2 px = gl_FragCoord.xy;" +
+            "   if (mod(f, 2.0) > 0.5) c.rgb *= 0.72 + 0.28 * step(1.0, mod(px.y, 3.0));" + // scanlines
+            "   if (mod(floor(f / 2.0), 2.0) > 0.5) { float m = mod(px.x, 3.0);" + // aperture grille
+            "     c.rgb *= vec3(m < 1.0 ? 1.15 : 0.85, (m >= 1.0 && m < 2.0) ? 1.15 : 0.85, m >= 2.0 ? 1.15 : 0.85); }" +
+            "   if (mod(floor(f / 4.0), 2.0) > 0.5) { vec2 q = px / uRes - 0.5;" + // vignette
+            "     c.rgb *= 1.0 - 0.55 * dot(q, q) * 2.0; }" +
+            "   if (mod(floor(f / 8.0), 2.0) > 0.5) { vec2 q = px / uRes - 0.5;" + // curvature edge darkening (~2x area vs 0.25.0: threshold 0.30 -> 0.22)
+            "     float d = dot(q, q); if (d > 0.22) c.rgb *= max(0.0, 1.0 - (d - 0.22) * 6.0); }" +
+            " }" +
+            " gl_FragColor = c; }")
+        fun linkProgram(v: Int, f: Int): Boolean {
+            if (v == 0 || f == 0) return false
+            prog = android.opengl.GLES20.glCreateProgram()
+            android.opengl.GLES20.glAttachShader(prog, v)
+            android.opengl.GLES20.glAttachShader(prog, f)
+            android.opengl.GLES20.glLinkProgram(prog)
+            val ok = IntArray(1)
+            android.opengl.GLES20.glGetProgramiv(prog, android.opengl.GLES20.GL_LINK_STATUS, ok, 0)
+            if (ok[0] == 0) gpuError = "link:" +
+                android.opengl.GLES20.glGetProgramInfoLog(prog).take(120).replace(' ', '_')
+            return ok[0] != 0
+        }
+        gpuOk = linkProgram(vs, fs)
+        if (!gpuOk) {
+            // Never silent black: retry a minimal shader (no CRT flag
+            // math); gpuError keeps the original failure, stats label
+            // shaderFallback=simple-labelled.
+            val svs = compile(android.opengl.GLES20.GL_VERTEX_SHADER,
+                "attribute vec2 aPos; attribute vec4 aCol; attribute vec2 aUv;" +
+                "varying mediump vec4 vCol; varying mediump vec2 vUv;" +
+                "void main(){ gl_Position = vec4(aPos, 0.0, 1.0); vCol = aCol; vUv = aUv; }")
+            val sfs = compile(android.opengl.GLES20.GL_FRAGMENT_SHADER,
+                "precision mediump float; varying mediump vec4 vCol; varying mediump vec2 vUv;" +
+                "uniform sampler2D uTex; uniform float uUseTex;" +
+                "void main(){ vec4 c = vCol;" +
+                " if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
+                " gl_FragColor = c; }")
+            shaderFallback = linkProgram(svs, sfs)
+            gpuOk = shaderFallback
+            if (!gpuOk) return
+        }
+        aPos = android.opengl.GLES20.glGetAttribLocation(prog, "aPos")
+        aCol = android.opengl.GLES20.glGetAttribLocation(prog, "aCol")
+        aUv = android.opengl.GLES20.glGetAttribLocation(prog, "aUv")
+        uTex = android.opengl.GLES20.glGetUniformLocation(prog, "uTex")
+        uUseTex = android.opengl.GLES20.glGetUniformLocation(prog, "uUseTex")
+        uCrt = android.opengl.GLES20.glGetUniformLocation(prog, "uCrt")
+        uRes = android.opengl.GLES20.glGetUniformLocation(prog, "uRes")
+        atlas.clear()
+    }
+    override fun onSurfaceChanged(gl: javax.microedition.khronos.opengles.GL10?, w: Int, h: Int) {
+        surfW = maxOf(w, 1); surfH = maxOf(h, 1)
+        android.opengl.GLES20.glViewport(0, 0, surfW, surfH)
+    }
+    private fun ndcX(x: Double) = (x / 360.0 * 2.0 - 1.0).toFloat()
+    private fun ndcY(y: Double) = (1.0 - y / 220.0 * 2.0).toFloat()
+    private fun textTexture(text: String, sizePx: Float): IntArray {
+        val key = text + "|" + sizePx.toInt()
+        atlas[key]?.let { return it }
+        if (atlas.size > 64) deleteGlResources()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = Color.WHITE; paint.textSize = sizePx
+        val w = minOf(atlasCapPx, maxOf(1, paint.measureText(text).toInt() + 4))
+        val h = minOf(atlasCapPx, maxOf(1, (sizePx * 1.4f).toInt()))
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        cv.drawText(text, 2f, sizePx, paint)
+        val ids = IntArray(1)
+        android.opengl.GLES20.glGenTextures(1, ids, 0)
+        android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, ids[0])
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
+            android.opengl.GLES20.GL_TEXTURE_MIN_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
+            android.opengl.GLES20.GL_TEXTURE_MAG_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLUtils.texImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        bmp.recycle()
+        val entry = intArrayOf(ids[0], w, h)
+        atlas[key] = entry
+        return entry
+    }
+    override fun onDrawFrame(gl: javax.microedition.khronos.opengles.GL10?) {
+        val t0 = System.nanoTime()
+        android.opengl.GLES20.glClearColor(0f, 0f, 0f, 1f)
+        // 0.25.2 black-canvas fix: GLSurfaceView is double-buffered and
+        // back-buffer contents are undefined after swap, so scissored
+        // partial redraw showed black outside the damage rect once
+        // auto-animation ticked every vsync. Damage stays a measured
+        // statistic; every frame redraws the full display list.
+        android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_SCISSOR_TEST)
+        android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT)
+        if (!gpuOk || prog == 0) { drawFrames++; return }
+        android.opengl.GLES20.glUseProgram(prog)
+        android.opengl.GLES20.glEnable(android.opengl.GLES20.GL_BLEND)
+        android.opengl.GLES20.glBlendFunc(android.opengl.GLES20.GL_SRC_ALPHA,
+            android.opengl.GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        android.opengl.GLES20.glUniform1f(uCrt, crtFlags.toFloat())
+        android.opengl.GLES20.glUniform2f(uRes, surfW.toFloat(), surfH.toFloat())
+        android.opengl.GLES20.glUniform1i(uTex, 0)
+        // Interleaved vertex stream: x,y,r,g,b,a,u,v (8 floats).
+        val verts = ArrayList<Float>(4096)
+        fun v(x: Double, y: Double, col: FloatArray, u: Float = 0f, vv: Float = 0f) {
+            if (verts.size / 8 >= vertexCap) return
+            verts.add(ndcX(x)); verts.add(ndcY(y))
+            verts.add(col[0]); verts.add(col[1]); verts.add(col[2]); verts.add(col[3])
+            verts.add(u); verts.add(vv)
+        }
+        fun quad(x0: Double, y0: Double, x1: Double, y1: Double,
+                 cTop: FloatArray, cBot: FloatArray) {
+            v(x0, y0, cTop); v(x1, y0, cTop); v(x0, y1, cBot)
+            v(x1, y0, cTop); v(x1, y1, cBot); v(x0, y1, cBot)
+        }
+        fun flush(useTex: Boolean, texId: Int = 0) {
+            if (verts.isEmpty()) return
+            val arr = FloatArray(verts.size) { verts[it] }
+            val buf = java.nio.ByteBuffer.allocateDirect(arr.size * 4)
+                .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+            buf.put(arr); buf.position(0)
+            android.opengl.GLES20.glUniform1f(uUseTex, if (useTex) 1f else 0f)
+            if (useTex) {
+                android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
+                android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, texId)
+            }
+            buf.position(0)
+            android.opengl.GLES20.glVertexAttribPointer(aPos, 2, android.opengl.GLES20.GL_FLOAT, false, 32, buf)
+            android.opengl.GLES20.glEnableVertexAttribArray(aPos)
+            buf.position(2)
+            android.opengl.GLES20.glVertexAttribPointer(aCol, 4, android.opengl.GLES20.GL_FLOAT, false, 32, buf)
+            android.opengl.GLES20.glEnableVertexAttribArray(aCol)
+            buf.position(6)
+            android.opengl.GLES20.glVertexAttribPointer(aUv, 2, android.opengl.GLES20.GL_FLOAT, false, 32, buf)
+            android.opengl.GLES20.glEnableVertexAttribArray(aUv)
+            android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLES, 0, arr.size / 8)
+            verts.clear()
+        }
+        for (c in cmds) {
+            val col = colorOf(c.color)
+            val col2 = if (c.gradient) colorOf(c.color2) else col
+            when (c.kind) {
+                "rect" -> {
+                    val x = c.nums[0]; val y = c.nums[1]; val w = c.nums[2]; val h = c.nums[3]
+                    if (c.stroke) {
+                        val t = 1.5
+                        quad(x, y, x + w, y + t, col, col); quad(x, y + h - t, x + w, y + h, col, col)
+                        quad(x, y, x + t, y + h, col, col); quad(x + w - t, y, x + w, y + h, col, col)
+                    } else quad(x, y, x + w, y + h, col, col2)
+                }
+                "circle" -> {
+                    val cx = c.nums[0]; val cy = c.nums[1]; val r = c.nums[2]
+                    val seg = 40
+                    if (c.stroke) {
+                        val inner = maxOf(0.0, r - 1.5)
+                        for (i in 0 until seg) {
+                            val a0 = i * 2.0 * Math.PI / seg; val a1 = (i + 1) * 2.0 * Math.PI / seg
+                            v(cx + r * Math.cos(a0), cy + r * Math.sin(a0), col)
+                            v(cx + r * Math.cos(a1), cy + r * Math.sin(a1), col)
+                            v(cx + inner * Math.cos(a0), cy + inner * Math.sin(a0), col)
+                            v(cx + r * Math.cos(a1), cy + r * Math.sin(a1), col)
+                            v(cx + inner * Math.cos(a1), cy + inner * Math.sin(a1), col)
+                            v(cx + inner * Math.cos(a0), cy + inner * Math.sin(a0), col)
+                        }
+                    } else for (i in 0 until seg) {
+                        val a0 = i * 2.0 * Math.PI / seg; val a1 = (i + 1) * 2.0 * Math.PI / seg
+                        v(cx, cy, col)
+                        v(cx + r * Math.cos(a0), cy + r * Math.sin(a0), col2)
+                        v(cx + r * Math.cos(a1), cy + r * Math.sin(a1), col2)
+                    }
+                }
+                "line" -> {
+                    val x0 = c.nums[0]; val y0 = c.nums[1]; val x1 = c.nums[2]; val y1 = c.nums[3]
+                    val wdt = maxOf(0.5, c.nums[4]) / 2.0
+                    val dx = x1 - x0; val dy = y1 - y0
+                    val len = maxOf(0.001, Math.hypot(dx, dy))
+                    val px = -dy / len * wdt; val py = dx / len * wdt
+                    v(x0 + px, y0 + py, col); v(x1 + px, y1 + py, col); v(x0 - px, y0 - py, col)
+                    v(x1 + px, y1 + py, col); v(x1 - px, y1 - py, col); v(x0 - px, y0 - py, col)
+                }
+                "text" -> {
+                    flush(false)
+                    val sizePx = (c.nums[2] / 220.0 * surfH).toFloat().coerceAtLeast(8f)
+                    val tex = textTexture(c.text, sizePx)
+                    val wLogical = tex[1].toDouble() / surfW * 360.0
+                    val hLogical = tex[2].toDouble() / surfH * 220.0
+                    val x = c.nums[0]; val yTop = c.nums[1] - c.nums[2]
+                    v(x, yTop, col, 0f, 0f); v(x + wLogical, yTop, col, 1f, 0f)
+                    v(x, yTop + hLogical, col, 0f, 1f)
+                    v(x + wLogical, yTop, col, 1f, 0f); v(x + wLogical, yTop + hLogical, col, 1f, 1f)
+                    v(x, yTop + hLogical, col, 0f, 1f)
+                    flush(true, tex[0])
+                }
+                else -> {}
+            }
+        }
+        flush(false)
+        drawFrames++
+        lastDrawMs = (System.nanoTime() - t0) / 1_000_000.0
+    }
+}
+
+
+class LaghuHwuiCanvasView(context: Context, private val onDamage: (Double) -> Unit) : View(context) {
+    fun stats(): String = "renderer=AndroidCanvasHWUI(fallback) poolReused=" + poolReused + " poolAllocated=" + poolAllocated
+    var commandsString: String = ""
+        private set
+    // Pooled display list (0.20.0): Cmd objects, dirty Rect and
+    // gradient shaders are reused frame to frame; counters prove
+    // reuse, trim() releases the pool deterministically.
+    private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(5),
+                      var color: String = "", var color2: String = "",
+                      var gradient: Boolean = false, var stroke: Boolean = false,
+                      var text: String = "")
+    private val cmdPool = ArrayList<Cmd>()
+    private var cmds: List<Cmd> = emptyList()
+    private var cmdLines: List<String> = emptyList()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dirtyRect = Rect()
+    private val gradientCache = HashMap<String, LinearGradient>()
+    var poolReused = 0; var poolAllocated = 0
+    fun trimPool(): String {
+        val pooled = cmdPool.size; val grads = gradientCache.size
+        cmdPool.clear(); gradientCache.clear()
+        return "canvasPoolTrimmed=" + pooled + " gradientsTrimmed=" + grads +
+            " poolReused=" + poolReused + " poolAllocated=" + poolAllocated
+    }
+    private fun obtainCmd(): Cmd =
+        if (cmdPool.isNotEmpty()) { poolReused++; cmdPool.removeAt(cmdPool.size - 1) }
+        else { poolAllocated++; Cmd() }
+
+    fun setCommands(encoded: String, initial: Boolean) {
+        val lines = encoded.lines().filter { it.isNotEmpty() }
+        val parsed = lines.mapNotNull { parse(it) }
+        for (c in cmds) if (cmdPool.size < 256) cmdPool.add(c)
+        val old = cmds
+        val oldLines = cmdLines
+        commandsString = encoded
+        cmds = parsed
+        cmdLines = lines
+        if (initial || old.isEmpty() || width == 0 || height == 0) { invalidate(); return }
+        var dirty: Rect? = null
+        val n = maxOf(old.size, parsed.size)
+        for (i in 0 until n) {
+            // Diff encoded lines: data-class equality on DoubleArray
+            // would be reference equality and mark everything dirty.
+            if (oldLines.getOrNull(i) == lines.getOrNull(i)) continue
+            val a = old.getOrNull(i); val b = parsed.getOrNull(i)
+            for (c in listOfNotNull(a, b)) {
+                val r = boundsPx(c)
+                dirty = if (dirty == null) r else Rect(minOf(dirty.left, r.left), minOf(dirty.top, r.top),
+                                                       maxOf(dirty.right, r.right), maxOf(dirty.bottom, r.bottom))
+            }
+        }
+        if (dirty == null) return
+        val areaPct = dirty.width().toDouble() * dirty.height().toDouble() /
+            (width.toDouble() * height.toDouble()) * 100.0
+        onDamage(minOf(areaPct, 100.0))
+        invalidate(dirty)
+    }
+
+    private fun parse(line: String): Cmd? {
+        val p = line.split("\t")
+        fun d(i: Int) = p.getOrNull(i)?.toDoubleOrNull() ?: 0.0
+        val c = obtainCmd()
+        when (p[0]) {
+            "rect" -> { c.kind = "rect"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4)
+                c.color = p.getOrElse(5) { "teal" }; c.color2 = p.getOrElse(6) { "navy" }
+                c.gradient = p.getOrNull(7) == "1"; c.stroke = p.getOrNull(8) == "1"; c.text = "" }
+            "circle" -> { c.kind = "circle"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
+                c.color = p.getOrElse(4) { "teal" }; c.color2 = p.getOrElse(5) { "navy" }
+                c.gradient = p.getOrNull(6) == "1"; c.stroke = p.getOrNull(7) == "1"; c.text = "" }
+            "line" -> { c.kind = "line"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4); c.nums[4]=d(6)
+                c.color = p.getOrElse(5) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false; c.text = "" }
+            "text" -> { c.kind = "text"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
+                c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
+                c.text = p.drop(5).joinToString("\t") }
+            else -> { cmdPool.add(c); return null }
+        }
+        return c
+    }
+    private fun gradient(l: Float, t: Float, r: Float, b: Float, c1: String, c2: String): LinearGradient {
+        val key = c1 + "|" + c2 + "|" + l.toInt() + "," + t.toInt() + "," + r.toInt() + "," + b.toInt()
+        return gradientCache.getOrPut(key) {
+            LinearGradient(l, t, r, b, colorOf(c1), colorOf(c2), Shader.TileMode.CLAMP) }
+    }
+
+    // Logical 360x220 space -> view pixels.
+    private fun sx(x: Double) = (x / 360.0 * width).toFloat()
+    private fun sy(y: Double) = (y / 220.0 * height).toFloat()
+
+    private fun boundsPx(c: Cmd): Rect {
+        val pad = 4
+        val r = when (c.kind) {
+            "rect" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1]).toInt(),
+                           sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[3]).toInt())
+            "circle" -> Rect(sx(c.nums[0] - c.nums[2]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
+                             sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
+            "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
+                           maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
+            else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
+                         sx(c.nums[0] + c.text.length * c.nums[2] * 0.7).toInt(), sy(c.nums[1]).toInt())
+        }
+        r.inset(-pad, -pad)
+        r.left = maxOf(r.left, 0); r.top = maxOf(r.top, 0)
+        r.right = minOf(r.right, width); r.bottom = minOf(r.bottom, height)
+        return r
+    }
+
+    private fun colorOf(name: String): Int = when (name) {
+        "navy" -> Color.rgb(10, 25, 47); "teal" -> Color.rgb(0, 128, 128)
+        "green" -> Color.rgb(80, 220, 120); "darkgreen" -> Color.rgb(60, 160, 90)
+        "amber" -> Color.rgb(240, 200, 60); "red" -> Color.rgb(220, 80, 80)
+        "blue" -> Color.rgb(80, 140, 240); "purple" -> Color.rgb(150, 100, 220)
+        "white" -> Color.WHITE; "black" -> Color.BLACK
+        "gray" -> Color.rgb(140, 140, 140); "orange" -> Color.rgb(240, 140, 60)
+        "pink" -> Color.rgb(240, 120, 180); "cyan" -> Color.rgb(80, 220, 220)
+        else -> Color.rgb(0, 128, 128)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        for (c in cmds) {
+            paint.shader = null
+            paint.color = colorOf(c.color)
+            paint.style = if (c.stroke) Paint.Style.STROKE else Paint.Style.FILL
+            paint.strokeWidth = 2f * resources.displayMetrics.density
+            when (c.kind) {
+                "rect" -> {
+                    val l = sx(c.nums[0]); val t = sy(c.nums[1])
+                    val r = sx(c.nums[0] + c.nums[2]); val b = sy(c.nums[1] + c.nums[3])
+                    if (c.gradient) paint.shader = gradient(l, t, r, b, c.color, c.color2)
+                    canvas.drawRect(l, t, r, b, paint)
+                }
+                "circle" -> {
+                    val cx = sx(c.nums[0]); val cy = sy(c.nums[1]); val rad = sy(c.nums[2])
+                    if (c.gradient) paint.shader = gradient(cx - rad, cy - rad, cx + rad, cy + rad, c.color, c.color2)
+                    canvas.drawCircle(cx, cy, rad, paint)
+                }
+                "line" -> {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = c.nums[4].toFloat() * resources.displayMetrics.density
+                    canvas.drawLine(sx(c.nums[0]), sy(c.nums[1]), sx(c.nums[2]), sy(c.nums[3]), paint)
+                }
+                "text" -> {
+                    paint.style = Paint.Style.FILL
+                    paint.textSize = sy(c.nums[2])
+                    canvas.drawText(c.text, sx(c.nums[0]), sy(c.nums[1]), paint)
+                }
+            }
+        }
+        paint.shader = null
+    }
+}
+
+"#;
+
+// Generated only for apps declaring a list (0.7.0): framework ListView
+// recycling — only visible rows are bound, convertView is reused, and
+// every bind is timed/counted for the Lab list test.
+pub(crate) const LIST_ADAPTER: &str = r#"
+class LaghuListAdapter(
+    private val countFn: () -> Int,
+    private val rowFn: (Int) -> String,
+    private val onBind: (Long, Boolean) -> Unit
+) : BaseAdapter() {
+    override fun getCount(): Int = countFn()
+    override fun getItem(position: Int): Any = rowFn(position)
+    override fun getItemId(position: Int): Long = position.toLong()
+    companion object {
+        // Budget-capped cover cache (Phase 3.2): 16MB LRU, decode
+        // downsampled to <=256px on the bind path from SAF URI;
+        // failures return null -> labelled placeholder, never crash.
+        private val coverCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+        }
+        private val coverExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        @Volatile var coverAsyncDecodes = 0
+        @Volatile var coverCacheHits = 0
+        @Volatile var coverDecodeFailures = 0
+        @Volatile var coverPlaceholders = 0
+        @Volatile var coverDetailLoads = 0
+        fun coverStats(): String =
+            "PASS cover asyncDecodes=" + coverAsyncDecodes + " cacheHits=" + coverCacheHits +
+            " decodeFailures=" + coverDecodeFailures + " placeholders=" + coverPlaceholders +
+            " detailLoads=" + coverDetailLoads + " cacheBytes=" + coverCache.size() +
+            " cacheCapMb=16 downsamplePx=256 corruptCover=labelled-placeholder(never-crash)"
+        fun trimCoverCache(): String {
+            val bytes = coverCache.size(); coverCache.evictAll()
+            return "coverCacheTrimmedBytes=" + bytes + " coverAsyncDecodes=" + coverAsyncDecodes +
+                " coverCacheHits=" + coverCacheHits
+        }
+        // Async decode off the bind thread (0.20.0): placeholder first,
+        // decode on a 2-thread pool, deliver on UI only if the view
+        // still wants this URI (recycled-row guard via tag).
+        fun loadCoverAsync(iv: ImageView, uriString: String) {
+            iv.tag = uriString
+            coverCache.get(uriString)?.let { coverCacheHits++; iv.setImageBitmap(it); return }
+            iv.setImageBitmap(null)
+            coverExecutor.execute {
+                coverAsyncDecodes++
+                val bmp = coverBitmap(iv.context, uriString)
+                if (bmp == null) coverDecodeFailures++
+                iv.post { if (iv.tag == uriString) {
+                    if (bmp != null) iv.setImageBitmap(bmp)
+                    else { coverPlaceholders++; iv.setImageBitmap(null)
+                        iv.contentDescription = "Cover art placeholder — image missing or corrupt" }
+                } }
+            }
+        }
+        fun coverBitmap(context: Context, uriString: String): Bitmap? {
+            coverCache.get(uriString)?.let { return it }
+            return try {
+                val uri = Uri.parse(uriString)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                var sample = 1
+                while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+                if (bmp != null) coverCache.put(uriString, bmp)
+                bmp
+            } catch (e: Exception) { null }
+        }
+    }
+    // Multi-field rows (Phase 1.2): the native row string joins the
+    // declared template parts with U+001F; each part binds its own
+    // recycled TextView in a vertical row layout. A single-part row
+    // (weather hourly text(item)) is one TextView, as before.
+    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+        val t0 = System.nanoTime()
+        val recycled = convertView is LinearLayout
+        val rowLayout = (convertView as? LinearLayout) ?: LinearLayout(parent.context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (8 * resources.displayMetrics.density).toInt()
+            setPadding(pad * 2, pad, pad * 2, pad)
+            minimumHeight = (48 * resources.displayMetrics.density).toInt()
+        }
+        val parts = rowFn(position).split("\u001F")
+        // Cover parts (\u0002cover:<uri>, Phase 3.2) bind an ImageView
+        // decoded through a budget-capped LRU (16MB, downsampled to
+        // 256px); empty/failed decode is a labelled placeholder.
+        // Children rebuild per bind so recycled rows never show the
+        // previous game's cover; the row layout itself is recycled.
+        rowLayout.removeAllViews()
+        for (i in parts.indices) {
+            val part = parts[i]
+            if (part.startsWith("\u0002cover:")) {
+                val uri = part.removePrefix("\u0002cover:")
+                if (uri.isNotEmpty()) {
+                    val iv = ImageView(parent.context)
+                    iv.contentDescription = "Cover art"
+                    val h = (120 * parent.resources.displayMetrics.density).toInt()
+                    rowLayout.addView(iv, LinearLayout.LayoutParams(-1, h))
+                    loadCoverAsync(iv, uri)
+                } else {
+                    coverPlaceholders++
+                    val tv = TextView(parent.context)
+                    tv.text = "[cover: placeholder — no adjacent image]"
+                    tv.textSize = 14f
+                    tv.contentDescription = "Cover art placeholder"
+                    rowLayout.addView(tv)
+                }
+            } else {
+                val tv = TextView(parent.context)
+                tv.text = part
+                tv.textSize = if (i == 0) 16f else 14f
+                tv.contentDescription = part
+                rowLayout.addView(tv)
+            }
+        }
+        rowLayout.contentDescription = parts.filter { !it.startsWith("\u0002cover:") }.joinToString(" ")
+        onBind(System.nanoTime() - t0, recycled)
+        return rowLayout
+    }
+}
+
+"#;
+
+pub(crate) fn gen_kotlin(gen: &Gen) -> String {
+    let mut out = String::new();
+    out.push_str("// Generated by laghu. Thin host: renders the UI tree, forwards events\n// to native logic, persists the state value, performs host-bridge work\n// (network/location) off the UI thread, and shows generated diagnostics.\n// No app logic lives here; every behaviour is generated from the .laghu source.\n");
+    out.push_str("package app.laghu.proto\n\n");
+    if gen.background.is_some() || gen.widget.is_some() {
+        // Only apps declaring background/widget carry these imports/classes;
+        // hello's generated host has no widget/background surface at all.
+        out.push_str("import android.app.PendingIntent\nimport android.app.job.JobInfo\nimport android.app.job.JobParameters\nimport android.app.job.JobScheduler\nimport android.app.job.JobService\nimport android.appwidget.AppWidgetManager\nimport android.appwidget.AppWidgetProvider\nimport android.content.ComponentName\nimport android.os.PersistableBundle\nimport android.widget.RemoteViews\nimport java.text.SimpleDateFormat\nimport java.util.Date\n");
+    }
+    if gen.has_android_surface() {
+        // Android correctness surface (0.9.0): SAF/share/deep-link host
+        // code only when declared/used; hello/weather carry none of it.
+        out.push_str("import android.content.ContentValues\nimport android.os.Environment\nimport android.provider.MediaStore\nimport android.provider.OpenableColumns\nimport java.security.MessageDigest\n");
+        if gen.background.is_none() && gen.widget.is_none() {
+            out.push_str("import java.text.SimpleDateFormat\nimport java.util.Date\n");
+        }
+    }
+    if gen.has_facades() {
+        // Declared facade host slot (Phase 1.5): vibrator surface for
+        // the labVibrate demo implementation; apps with no facade
+        // declaration carry none of it.
+        out.push_str("import android.os.VibrationEffect\nimport android.os.Vibrator\n");
+    }
+    if gen.notification.is_some() {
+        // Notification slice (0.8.0): only apps declaring `notification`
+        // carry the channel/manager surface; hello/weather get none.
+        if gen.background.is_none() && gen.widget.is_none() {
+            out.push_str("import android.app.PendingIntent\n");
+        }
+        out.push_str("import android.app.Notification\nimport android.app.NotificationChannel\nimport android.app.NotificationManager\n");
+    }
+    out.push_str(r#"import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Shader
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Debug
+import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.InputType
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.util.Log
+import android.view.Choreographer
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.WindowInsets
+import android.widget.BaseAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.AbsListView
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.ListView
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+
+"#);
+    if gen.has_canvas() { out.push_str(CANVAS_VIEW); }
+    if gen.has_list_ui() { out.push_str(LIST_ADAPTER); }
+    out.push_str("open class MainActivity : Activity() {\n");
+    for f in &gen.fields {
+        let cap = cap_first(&f.name);
+        match cat_of_type(&f.ty) {
+            Cat::ListStr | Cat::ListRec => {
+                let _ = writeln!(out, "    external fun nativeGet{}(): Array<String>", cap);
+                let _ = writeln!(out, "    external fun nativeGet{}Count(): Int", cap);
+                let _ = writeln!(out, "    external fun nativeGet{}Row(i: Int): String", cap);
+            }
+            Cat::ListInt => {
+                let _ = writeln!(out, "    external fun nativeGet{}(): LongArray", cap);
+                let _ = writeln!(out, "    external fun nativeGet{}Count(): Int", cap);
+                let _ = writeln!(out, "    external fun nativeGet{}Row(i: Int): String", cap);
+            }
+            Cat::Map => {
+                let val = gen.field_map(&f.name).map(|(_, v)| v).unwrap_or_else(|| "Int".into());
+                let _ = writeln!(out, "    external fun nativeGet{}(key: String): {}", cap,
+                    if val == "String" { "String" } else { "Long" });
+                let _ = writeln!(out, "    external fun nativeGet{}Count(): Int", cap);
+            }
+            Cat::Set => {
+                let elem = gen.field_set(&f.name).unwrap_or_else(|| "Int".into());
+                let _ = writeln!(out, "    external fun nativeGet{}(v: {}): Boolean", cap,
+                    if elem == "String" { "String" } else { "Long" });
+                let _ = writeln!(out, "    external fun nativeGet{}Count(): Int", cap);
+            }
+            Cat::Float => { let _ = writeln!(out, "    external fun nativeGet{}(): Double", cap); }
+            cat => {
+                let _ = writeln!(out, "    external fun nativeGet{}(): {}", cap, kotlin_type(cat));
+                let _ = writeln!(out, "    external fun nativeSet{}(v: {})", cap, kotlin_type(cat));
+            }
+        }
+    }
+    for (name, _params, ret) in gen.exposed_funs() {
+        let _ = writeln!(out, "    external fun native{}(): {}", cap_first(name), kotlin_type(ret));
+    }
+    for i in 0..gen.buttons().len() {
+        let _ = writeln!(out, "    external fun nativeEvent{}()", i);
+    }
+    out.push_str("    external fun nativeSerialize(): String\n");
+    if gen.uses_intrinsic("pickLibraryFolder") {
+        out.push_str("    external fun nativeImportLibrary(catalogue: String): String\n");
+        out.push_str("    external fun nativeMarkLibraryPlayed(uri: String, epochDay: Long): String\n");
+    }
+    if gen.dev_reload { out.push_str("    external fun nativeReloadProbe(): String\n"); }
+    out.push_str("    external fun nativeRestore(v: String)\n");
+    out.push_str("    external fun nativePendingRequest(): String\n");
+    out.push_str("    external fun nativeClearPending()\n");
+    out.push_str("    external fun nativeReset()\n");
+    out.push_str("    external fun nativeJniCrossings(): Long\n");
+    out.push_str("    external fun nativeTrimMemory(): String\n");
+    out.push_str("    external fun nativeCurrentScreen(): Int\n");
+    out.push_str("    external fun nativeBack(): Boolean\n");
+    out.push_str("    external fun nativeNavDepth(): Int\n");
+    out.push_str("    external fun nativeNavigate(idx: Int)\n");
+    if gen.has_canvas() {
+        out.push_str("    external fun nativeCanvasCommands(idx: Int): String\n");
+    }
+    if gen.lab_items_field().is_some() {
+        out.push_str("    external fun nativeLabEnsureItems(): String\n");
+        // Declared so reflective clear actually resolves (0.17.1 audit:
+        // C defined it, host never declared it, release was always
+        // labelled unavailable).
+        out.push_str("    external fun nativeLabClearItems(): String\n");
+    }
+    if gen.uses_intrinsic("labEffectTable") {
+        out.push_str("    external fun nativeLabEffectTable(): String\n");
+    }
+    if gen.uses_intrinsic("labLayout") {
+        out.push_str("    external fun nativeLabLayout(): String\n");
+    }
+    // Phase 2.6: memoryScenario afterGc reads alloc accounting, so
+    // the external must exist for any app running that host test
+    // (matched app found this: unresolved reference at kotlinc).
+    // Always declared (0.25.0): HOST_BODY memoryScenario code calls
+    // it unconditionally; CRT bench (labResult, no memory surface)
+    // exposed unresolved reference at kotlinc.
+    out.push_str("    external fun nativeLabAllocStats(): String\n");
+    if gen.uses_host_test("jniBatch") || gen.uses_intrinsic("labJniWork") {
+        out.push_str("    external fun nativeLabJniWork(start: Long, count: Long): Long\n");
+    }
+    if gen.has_tasks() {
+        out.push_str("    external fun nativeTaskPoll(): Int\n");
+        out.push_str("    external fun nativeTaskActive(): Int\n");
+        out.push_str("    external fun nativeTaskStats(): String\n");
+        out.push_str("    external fun nativeTaskCancelAll()\n");
+    }
+    if gen.has_weather_facade() {
+        out.push_str("    external fun nativeWeatherResult(label: String, latMicro: Long, lonMicro: Long, tempF: Long, condition: String, hourlyTab: String, status: String)\n");
+        out.push_str("    external fun nativeWeatherError(msg: String)\n");
+    }
+    let _ = writeln!(out, "    private val schemaFingerprint = \"{}\"", schema_fingerprint(gen));
+    let _ = writeln!(out, "    private val hasWeatherFacade = {}", gen.has_weather_facade());
+    let _ = writeln!(out, "    private val devReload = {}", gen.dev_reload);
+    let _ = writeln!(out, "    private val crtAutoAnimate = {}",
+        gen.has_crt_canvas() && gen.fields.iter().any(|f| f.name == "animTick"));
+    // Generated energy-contract constants (0.8.0): Lab verdicts check
+    // these on device; -1 means the declaration is absent.
+    let _ = writeln!(out, "    private val effectTable = \"{}\"", c_escape(&effect_table_text(gen.prog)));
+    // Generated toolchain constants (0.12.0): Lab Toolchain verdicts
+    // check these on device; gallery/context numbers are host-computed
+    // at compile time and labelled as such in the verdicts.
+    let _ = writeln!(out, "    private val toolchainInfo = \"{}\"", c_escape(&toolchain_info_text(gen.prog)));
+    let _ = writeln!(out, "    private val galleryCodeCount = {}", ERROR_CODE_FIXES.len());
+    let _ = writeln!(out, "    private val contextBytes = {}", context_dump(gen.prog, None).len());
+    let _ = writeln!(out, "    private val sourceBytes = {}", gen.prog.source_bytes);
+    // IME/a11y declared counts (0.24.0): from real .laghu
+    // declarations, so the verdict is populated without a keyboard
+    // session or a visit to the declaring screen.
+    {
+        let d = gen.ime_a11y_declared();
+        for (name, v) in [("declaredImeInputTypes", d[0]), ("declaredAutofillHints", d[1]),
+            ("declaredImeActions", d[2]), ("declaredLiveRegions", d[3]),
+            ("declaredCustomActions", d[4]), ("declaredFocusOrderNodes", d[5])] {
+            let _ = writeln!(out, "    private val {} = {}", name, v);
+        }
+    }
+    let _ = writeln!(out, "    private val notificationDeclared = {}", gen.notification.is_some());
+    let _ = writeln!(out, "    private val notificationChannelId = \"{}\"",
+        c_escape(gen.notification.as_ref().map(|(_, c, _)| c.as_str()).unwrap_or("")));
+    let _ = writeln!(out, "    private val bgIntervalMinutes = {}L",
+        gen.background.as_ref().map(|(m, _)| *m).unwrap_or(-1));
+    let _ = writeln!(out, "    private val budgetWakeupsPerDay = {}L",
+        gen.budget.as_ref().and_then(|b| b.0).unwrap_or(-1));
+    let _ = writeln!(out, "    private val budgetIntervalFloorMinutes = {}L",
+        gen.budget.as_ref().and_then(|b| b.1).unwrap_or(-1));
+    for (name, v) in [("budgetPssCapMb", gen.budget.as_ref().and_then(|b| b.2)),
+        ("budgetHeapCapMb", gen.budget.as_ref().and_then(|b| b.3)),
+        ("budgetHandlerAllocBytes", gen.budget.as_ref().and_then(|b| b.4)),
+        ("budgetFrameAllocBytes", gen.budget.as_ref().and_then(|b| b.5)),
+        ("budgetColdStartCapMs", gen.budget.as_ref().and_then(|b| b.6)),
+        ("budgetApkCapKb", gen.budget.as_ref().and_then(|b| b.7)),
+        ("budgetNativeCapKb", gen.budget.as_ref().and_then(|b| b.8)),
+        ("budgetVendoredCapKb", gen.budget.as_ref().and_then(|b| b.9))] {
+        let _ = writeln!(out, "    private val {} = {}L", name, v.unwrap_or(-1));
+    }
+    let _ = writeln!(out, "    private val wakeLockDeclared = {}", gen.wake_lock.is_some());
+    let _ = writeln!(out, "    private val wakeLockTimeoutMinutes = {}L",
+        gen.wake_lock.as_ref().and_then(|(_, t)| *t).unwrap_or(-1));
+    // Generated Android-correctness constants (0.9.0): declarations the
+    // host validates incoming intents against before native code runs.
+    let _ = writeln!(out, "    private val shareTargetDeclared = {}", gen.share_target.is_some());
+    let _ = writeln!(out, "    private val shareTargetMime = \"{}\"",
+        c_escape(gen.share_target.as_ref().map(|(m, _)| m.as_str()).unwrap_or("")));
+    let _ = writeln!(out, "    private val shareTargetField = \"{}\"",
+        c_escape(gen.share_target.as_ref().map(|(_, f)| f.as_str()).unwrap_or("")));
+    let _ = writeln!(out, "    private val shareTargetSetter = \"{}\"",
+        gen.share_target.as_ref().map(|(_, f)| format!("nativeSet{}", cap_first(f))).unwrap_or_default());
+    let _ = writeln!(out, "    private val deepLinkDeclared = {}", gen.deep_link.is_some());
+    let _ = writeln!(out, "    private val deepLinkUri = \"{}\"",
+        c_escape(gen.deep_link.as_ref().map(|(u, _)| u.as_str()).unwrap_or("")));
+    let _ = writeln!(out, "    private val deepLinkScreenIndex = {}", gen.deep_link_screen_index());
+    let _ = writeln!(out, "    private val safDeclared = {}",
+        gen.uses_intrinsic("pickFile") || gen.uses_intrinsic("createFile")
+        || gen.uses_intrinsic("saveToDownloads"));
+    // UI tree bodies, generated per screen; host renders the screen on
+    // top of the native navigation stack (0.5.0 multi-screen).
+    let mut kgen = KGen { gen, counter: 0, event_idx: 0, canvas_idx: 0 };
+    let mut body = String::new();
+    body.push_str("        when (nativeCurrentScreen()) {\n");
+    for (i, (_, _, sbody)) in gen.screens.iter().enumerate() {
+        let _ = writeln!(body, "            {} -> {{", i);
+        kgen.ui(sbody, "screenContainer", &mut body, "                ");
+        body.push_str("            }\n");
+    }
+    body.push_str("            else -> { }\n        }\n");
+    let mut host = HOST_BODY.replace("__UI_BODY__", &body);
+    // Material preset selection colour (primary container) vs the
+    // default indigo wash; resolved after the UI body is spliced in.
+    host = host.replace("__SELECTOR__", if gen.theme.as_deref() == Some("material") { "0xFFEADDFF.toInt()" } else { "0x553F51B5" });
+    host = host.replace("__THEME_ROOT__", if gen.theme.as_deref() == Some("material") {
+        "root.setBackgroundColor(0xFFFFFBFE.toInt())\n        "
+    } else { "" });
+    if !gen.has_weather_facade() {
+        // No weather intrinsics in this app: drop the facade entirely and
+        // leave honest stubs, so e.g. hello carries no network/location code.
+        if let (Some(a), Some(b)) = (host.find("// WEATHER_FACADE_START"), host.find("// WEATHER_FACADE_END")) {
+            let stubs = concat!(
+                "    private fun handlePending(pending: String) { /* no host-bridge intrinsics in this app */ }\n",
+                "    private fun onLocationPermissionResult(granted: Boolean) { /* no Location capability in this app */ }\n",
+                "    private fun scenarioRefresh(): String = \"UI refresh (no weather facade in this app)\"\n",
+                "    private fun scenarioOffline(): String = \"skipped: no weather facade in this app\"\n");
+            host = format!("{}{}{}", &host[..a], stubs, &host[b + "// WEATHER_FACADE_END".len()..]);
+        }
+    }
+    // Background/widget host surface: only generated when declared, so
+    // apps without the declarations carry no job/widget code at all.
+    let has_bg = gen.background.is_some();
+    let has_widget = gen.widget.is_some();
+    let interval_ms = gen.background.as_ref().map(|(m, _)| m * 60_000).unwrap_or(0);
+    host = host.replace("__SCHEDULE_BG__",
+        if has_bg { "        LaghuBridge.scheduleBackground(this)\n" } else { "" });
+    host = host.replace("__UPDATE_WIDGET__",
+        if has_widget { "        LaghuBridge.updateWidget(this)\n" } else { "" });
+    host = host.replace("__MARK_UPDATED__",
+        if has_widget { "LaghuBridge.markWidgetUpdated(this@MainActivity); " } else { "" });
+    host = host.replace("__BG_TEST_BUTTON__",
+        if has_bg { "        diagButton(panel, \"Run background job now (test)\") { LaghuBridge.runBackgroundNow(this) }\n" } else { "" });
+    host = host.replace("__BG_SCENARIO_STEP__",
+        if has_bg { "            step(\"backgroundRefresh\", true, LaghuBridge.backgroundScenarioDetail(this))\n" } else { "" });
+    host = host.replace("__BG_DIAG__",
+        if has_bg { "background=${LaghuBridge.backgroundDiag(this)}" }
+        else { "wakeups=0 backgroundJobs=0 (none declared) notificationsPosted=$notificationsPosted fetchesCoalesced=$fetchesCoalesced pingNetworkCalls=$pingNetworkCalls wakeLocksAcquired=$wakeLocksAcquired" });
+    // Effects & energy surfaces (0.8.0): generated only when declared/
+    // used, so hello carries no notification/ping/wake-lock code at all.
+    let notify_host = if gen.notification.is_some() {
+        NOTIFY_HOST.replace("__NOTIFY_DISPLAY_NAME__",
+            &c_escape(gen.notification.as_ref().map(|(_, _, d)| d.as_str()).unwrap_or("Alerts")))
+    } else { NOTIFY_STUB.to_string() };
+    host = host.replace("__NOTIFY_HOST__", &notify_host);
+    host = host.replace("__PING_HOST__",
+        if gen.uses_intrinsic("pingNetwork") { PING_HOST } else { PING_STUB });
+    host = host.replace("__WAKELOCK_HOST__",
+        if gen.wake_lock.is_some() { WAKELOCK_HOST } else { WAKELOCK_STUB });
+    host = host.replace("__ANDROID_HOST__",
+        if gen.has_android_surface() { ANDROID_HOST } else { ANDROID_STUB });
+    host = host.replace("__LIBRARY_HOST__",
+        if gen.uses_intrinsic("pickLibraryFolder") || gen.uses_intrinsic("launchAtomic") { LIBRARY_HOST } else { LIBRARY_STUB });
+    host = host.replace("__TASK_HOST__",
+        if gen.has_tasks() { TASK_HOST } else { TASK_STUB });
+    // Declared facades (Phase 1.5): dispatch branch + generated host
+    // surface only when a facade is declared; hello/weather carry no
+    // facade code, slot, or permission at all.
+    host = host.replace("__FACADE_DISPATCH__",
+        if gen.has_facades() {
+            "                    else -> if (parts[0].startsWith(\"facade:\")) handleFacadeRequest(parts) else handlePending(line)"
+        } else { "                    else -> handlePending(line)" });
+    host = host.replace("__FACADE_HOST__",
+        &if gen.has_facades() { gen_facade_host(gen) } else { String::new() });
+    // Energy drain scenarios (0.13.0 Phase 0.3): generated only when
+    // a drain host test is used; weather/hello get empty placeholders
+    // and carry no drain code, strings, or verdict fields.
+    let has_drain = ["drainIdle", "drainAnim", "drainFetch"]
+        .iter().any(|n| gen.uses_host_test(n));
+    host = host.replace("__DRAIN_HOST__", if has_drain { DRAIN_HOST } else { "" });
+    host = host.replace("__DRAIN_DELIVER__", if has_drain {
+        "                \"drainIdle\" -> \"nativeSetRDrainIdle\"\n                \"drainAnim\" -> \"nativeSetRDrainAnim\"\n                \"drainFetch\" -> \"nativeSetRDrainFetch\"\n"
+    } else { "" });
+    host = host.replace("__DRAIN_DISPATCH__", if has_drain {
+        "            \"drainIdle\" -> { runDrainTest(\"drainIdle\"); return }\n            \"drainAnim\" -> { runDrainTest(\"drainAnim\"); return }\n            \"drainFetch\" -> { runDrainTest(\"drainFetch\"); return }\n            \"drainCancel\" -> { cancelDrainScenario(); return }\n"
+    } else { "" });
+    host = host.replace("__SECURITY_VERDICT__", &security_report(gen.prog).replace('"', "'"));
+    host = host.replace("__COVER_DISPATCH__",
+        if gen.has_list_ui() { "            \"cover\" -> { deliverLabResult(\"cover\", LaghuListAdapter.coverStats()); return }" }
+        else { "            \"cover\" -> { deliverLabResult(\"cover\", \"PARTIAL cover noListSurface=true (no cover pipeline in this app)\"); return }" });
+    host = host.replace("__ENERGY_DRAIN_NOTE__", if has_drain {
+        "60s drain scenarios in Effects section, excluded from run-all"
+    } else { "point read only" });
+    host = host.replace("__DRAIN_RUNALL_NOTE__", if has_drain {
+        "; drain60s excluded from run-all (long, Effects, unplugged)"
+    } else { "" });
+    host = host.replace("__LOAD_LIB__", if gen.dev_reload { RELOAD_LOAD_LIB } else {
+        "companion object { @Volatile var reloadLoadError = \"\"; @Volatile var reloadBundleLoaded = false; fun ensureNativeLoaded(context: Context) { System.loadLibrary(\"laghuapp\") } }"
+    });
+    host = host.replace("__RELOAD_ONCREATE__", if gen.dev_reload { RELOAD_ONCREATE } else { "" });
+    host = host.replace("__RELOAD_HOST__", if gen.dev_reload { RELOAD_HOST } else { RELOAD_STUB });
+    host = host.replace("__RELOAD_RESULT__", if gen.dev_reload {
+        "        if (requestCode == 61) { handleReloadPick(resultCode, data); return }\n"
+    } else { "" });
+    host = host.replace("__HISTORY_HOST__", if gen.fields.iter().any(|f| f.name == "labResult") { HISTORY_HOST } else { HISTORY_STUB });
+    host = host.replace("__ALLOC_DIAG__",
+        if gen.uses_intrinsic("labAllocStats") { " alloc=${nativeLabAllocStats()}" } else { "" });
+    out.push_str(&host);
+    out.push_str(STATE_STORE);
+    if gen.dev_reload {
+        out.push_str("\nclass ReloadActivity : MainActivity()\n");
+    }
+    if gen.has_weather_facade() || has_bg || has_widget {
+        out.push_str(&gen_bridge(gen, interval_ms));
+    }
+    out
+}
+
+/// Generated facade host surface (Phase 1.5), emitted only when the
+/// .laghu source declares a facade: the dispatch table drained from
+/// the pending queue (`facade:<name>` + escaped plain arguments) and
+/// the `LaghuFacade` implementation slot — one function per declared
+/// facade. Known demo names with their exact declared shape get a
+/// real implementation from the generated host template library
+/// (labDeviceInfo via Build, labVibrate via Vibrator); any other
+/// declared facade gets a labelled stub returning the type default
+/// (PARTIAL stub-not-implemented for String results), never a fake
+/// pass. That is the extension point: declaration + bridge + slot in
+/// source, real implementations for new platform surfaces land in
+/// this generated host template library — not in the checker, and
+/// not as arbitrary Kotlin written in .laghu (ceiling). Results are
+/// delivered into the declared `into` state field via its generated
+/// native setter, then persist+refresh; there is no synchronous
+/// return value (the Laghu call returned a placeholder).
+
+// GeckoView browser facade (0.24.0 spike): Laghu chrome/state around
+
+pub(crate) fn gen_manifest(gen: &Gen) -> String {
+    let mut perms: BTreeSet<&str> = BTreeSet::new();
+    for p in gen.screens.iter().flat_map(|(_, ps, _)| ps.iter()) {
+        if p.kind == ParamKind::Cap && p.ty.name == "Location" {
+            perms.insert("android.permission.ACCESS_COARSE_LOCATION");
+            perms.insert("android.permission.ACCESS_FINE_LOCATION");
+        }
+    }
+    // INTERNET only for actual network intrinsics: share sheet / SAF
+    // are io too (0.9.0) but must not drag a network permission in.
+    if gen.uses_intrinsic("fetchWeather") || gen.uses_intrinsic("searchCity")
+        || gen.uses_intrinsic("pingNetwork") || gen.uses_intrinsic("httpGet")
+        || gen.uses_intrinsic("httpPost") || gen.uses_host_test("drainFetch") {
+        perms.insert("android.permission.INTERNET");
+    }
+    for eff in gen.prog.effects.values() {
+        if eff.contains("gps") {
+            perms.insert("android.permission.ACCESS_COARSE_LOCATION");
+            perms.insert("android.permission.ACCESS_FINE_LOCATION");
+        }
+    }
+    if gen.notification.is_some() {
+        // Runtime permission requested at use on API 33+ (0.8.0); the
+        // manifest entry is generated from the notification declaration.
+        perms.insert("android.permission.POST_NOTIFICATIONS");
+    }
+    if gen.wake_lock.is_some() {
+        perms.insert("android.permission.WAKE_LOCK");
+    }
+    if gen.background.is_some() {
+        // Persisted JobScheduler jobs survive reboot; Android requires
+        // RECEIVE_BOOT_COMPLETED for setPersisted(true). The connectivity
+        // constraint (NETWORK_TYPE_ANY) requires ACCESS_NETWORK_STATE —
+        // missing it crashed 0.4.0 on launch with a SecurityException
+        // from scheduleBackground in onCreate (device bug report
+        // 2026-12-17). Both are normal permissions: no runtime prompt.
+        perms.insert("android.permission.RECEIVE_BOOT_COMPLETED");
+        if gen.has_weather_facade() {
+            perms.insert("android.permission.ACCESS_NETWORK_STATE");
+        }
+    }
+    if gen.facades.iter().any(|f| f.0.starts_with("browser")) {
+        // GeckoView facade host (0.24.0): engine permissions from
+        // Mozilla AAR manifest, generated only for browser apps.
+        perms.insert("android.permission.INTERNET");
+        perms.insert("android.permission.ACCESS_NETWORK_STATE");
+        perms.insert("android.permission.WAKE_LOCK");
+        perms.insert("android.permission.MODIFY_AUDIO_SETTINGS");
+    }
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
+    out.push_str("<!-- Generated by laghu from capabilities/effects in the .laghu source. -->\n");
+    out.push_str("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n");
+    out.push_str("    package=\"app.laghu.proto\"\n    android:versionCode=\"46\"\n    android:versionName=\"0.28.0\">\n");
+    out.push_str("    <uses-sdk android:minSdkVersion=\"29\" android:targetSdkVersion=\"36\" />\n");
+    // Form factors (Phase 3.4): TV/car installable, touchscreen
+    // optional (D-pad/gamepad focus navigation in host).
+    out.push_str("    <uses-feature android:name=\"android.software.leanback\" android:required=\"false\" />\n");
+    out.push_str("    <uses-feature android:name=\"android.hardware.type.automotive\" android:required=\"false\" />\n");
+    out.push_str("    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />\n");
+    for p in &perms {
+        let _ = writeln!(out, "    <uses-permission android:name=\"{}\" />", p);
+    }
+    // Declared facade permissions (Phase 1.5): generated into the
+    // manifest only when a facade declares them (deduplicated against
+    // the capability/effect permissions above).
+    {
+        let mut facade_perms: BTreeSet<&str> = BTreeSet::new();
+        for (_name, _params, _ret, _into, _effects, permission) in &gen.facades {
+            if let Some(perm) = permission {
+                if !perms.contains(perm.as_str()) && facade_perms.insert(perm.as_str()) {
+                    let _ = writeln!(out, "    <uses-permission android:name=\"{}\" />", perm);
+                }
+            }
+        }
+    }
+    let label = gen.app_label.clone().unwrap_or_else(|| format!("{} (Laghu)", gen.screen_name));
+    let cleartext = if gen.prog.decls.iter().any(|d| matches!(d, Decl::AllowCleartext { .. })) { "true" } else { "false" };
+    let _ = writeln!(out, "    <application android:label=\"{}\" android:usesCleartextTraffic=\"{}\" android:theme=\"@android:style/Theme.Material.Light.NoActionBar\">", label, cleartext);
+    // singleTop when share/deep-link intents can arrive while running,
+    // so onNewIntent delivers them instead of stacking activities.
+    let launch_mode = if gen.share_target.is_some() || gen.deep_link.is_some() {
+        " android:launchMode=\"singleTop\""
+    } else { "" };
+    let _ = writeln!(out, "        <activity android:name=\".MainActivity\" android:exported=\"true\"{}>", launch_mode);
+    out.push_str("            <intent-filter>\n");
+    out.push_str("                <action android:name=\"android.intent.action.MAIN\" />\n");
+    out.push_str("                <category android:name=\"android.intent.category.LAUNCHER\" />\n");
+    out.push_str("                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />\n");
+    out.push_str("            </intent-filter>\n");
+    if let Some((mime, _field)) = &gen.share_target {
+        out.push_str("            <intent-filter>\n");
+        out.push_str("                <action android:name=\"android.intent.action.SEND\" />\n");
+        out.push_str("                <category android:name=\"android.intent.category.DEFAULT\" />\n");
+        let _ = writeln!(out, "                <data android:mimeType=\"{}\" />", mime);
+        out.push_str("            </intent-filter>\n");
+    }
+    if let Some((uri, _screen)) = &gen.deep_link {
+        if let Some((scheme, host, path)) = parse_deep_link(uri) {
+            out.push_str("            <intent-filter>\n");
+            out.push_str("                <action android:name=\"android.intent.action.VIEW\" />\n");
+            out.push_str("                <category android:name=\"android.intent.category.DEFAULT\" />\n");
+            out.push_str("                <category android:name=\"android.intent.category.BROWSABLE\" />\n");
+            if path.is_empty() {
+                let _ = writeln!(out, "                <data android:scheme=\"{}\" android:host=\"{}\" />", scheme, host);
+            } else {
+                let _ = writeln!(out, "                <data android:scheme=\"{}\" android:host=\"{}\" android:pathPrefix=\"{}\" />", scheme, host, path);
+            }
+            out.push_str("            </intent-filter>\n");
+        }
+    }
+    out.push_str("        </activity>\n");
+    if gen.dev_reload {
+        // Phase 2.1: dev-only second process; fresh JNI binding lets it
+        // load a picked native bundle while state migrates across.
+        out.push_str("        <activity android:name=\".ReloadActivity\" android:exported=\"false\" android:process=\":reload\" android:launchMode=\"singleTop\" android:taskAffinity=\"app.laghu.proto.reload\" android:label=\"Laghu reload\" />\n");
+    }
+    if gen.widget.is_some() {
+        out.push_str("        <receiver android:name=\".LaghuWidgetProvider\" android:exported=\"true\" android:label=\"Weather (Laghu)\">\n");
+        out.push_str("            <intent-filter>\n                <action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\" />\n            </intent-filter>\n");
+        out.push_str("            <meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/laghu_widget_info\" />\n");
+        out.push_str("        </receiver>\n");
+    }
+    if gen.background.is_some() {
+        out.push_str("        <service android:name=\".LaghuRefreshJob\" android:exported=\"true\" android:permission=\"android.permission.BIND_JOB_SERVICE\" />\n");
+    }
+    out.push_str("    </application>\n</manifest>\n");
+    out
+}
+
+pub(crate) fn generate(prog: &Program) -> Result<(String, String, String), Diag> {
+    generate_dev(prog, false)
+}
+pub(crate) fn generate_dev(prog: &Program, dev_reload: bool) -> Result<(String, String, String), Diag> {
+    let gen = Gen::new_dev(prog, dev_reload)?;
+    Ok((gen_c(&gen), gen_kotlin(&gen), gen_manifest(&gen)))
+}
+
+// Generated Android resources (widget layout + appwidget metadata), only
+// when a widget is declared. Paths are relative to the output directory.
+pub(crate) fn gen_resources(prog: &Program) -> Vec<(String, String)> {
+    let gen = match Gen::new(prog) { Ok(g) => g, Err(_) => return vec![] };
+    let nodes = match &gen.widget { Some((_, nodes)) => nodes, None => return vec![] };
+    // One TextView per declared line so the layout carries a hierarchy:
+    // line 0 (place) semibold, line 1 (headline value) large, line 2
+    // regular, later lines smaller/muted; then the single generated
+    // "Updated HH:mm" line. Rounded light card + dark text reads on
+    // light and dark wallpapers alike; RemoteViews-safe throughout.
+    let mut layout = String::from(concat!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "<!-- Generated by laghu: widget lines rendered from the state value. -->\n",
+        "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n",
+        "    android:id=\"@+id/widget_root\"\n",
+        "    android:layout_width=\"match_parent\"\n",
+        "    android:layout_height=\"match_parent\"\n",
+        "    android:orientation=\"vertical\"\n",
+        "    android:gravity=\"center_vertical\"\n",
+        "    android:padding=\"16dp\"\n",
+        "    android:background=\"@drawable/laghu_widget_bg\">\n"));
+    for i in 0..nodes.len() {
+        let (size, color, style) = match i {
+            0 => ("16sp", "#10243E", " android:textStyle=\"bold\""),
+            1 => ("34sp", "#10243E", " android:textStyle=\"bold\""),
+            2 => ("16sp", "#243A52", ""),
+            _ => ("13sp", "#44566B", ""),
+        };
+        layout.push_str(&format!(
+            "    <TextView android:id=\"@+id/widget_line_{}\"\n        android:layout_width=\"match_parent\"\n        android:layout_height=\"wrap_content\"\n        android:maxLines=\"2\" android:ellipsize=\"end\"\n        android:textSize=\"{}\" android:textColor=\"{}\"{}\n        android:includeFontPadding=\"false\" />\n",
+            i, size, color, style));
+    }
+    layout.push_str(concat!(
+        "    <TextView android:id=\"@+id/widget_updated\"\n",
+        "        android:layout_width=\"match_parent\"\n",
+        "        android:layout_height=\"wrap_content\"\n",
+        "        android:layout_marginTop=\"6dp\"\n",
+        "        android:textSize=\"12sp\" android:textColor=\"#5A6B7D\" />\n",
+        "</LinearLayout>\n"));
+    let background = concat!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "<!-- Generated by laghu: rounded widget card, theme-neutral. -->\n",
+        "<shape xmlns:android=\"http://schemas.android.com/apk/res/android\"\n",
+        "    android:shape=\"rectangle\">\n",
+        "    <corners android:radius=\"16dp\" />\n",
+        "    <solid android:color=\"#F2F5F8\" />\n",
+        "    <stroke android:width=\"1dp\" android:color=\"#2E10243E\" />\n",
+        "</shape>\n");
+    let info = concat!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "<!-- Generated by laghu. updatePeriodMillis=0: the app updates the\n",
+        "     widget when state changes; no periodic widget wakeups (pillar 2). -->\n",
+        "<appwidget-provider xmlns:android=\"http://schemas.android.com/apk/res/android\"\n",
+        "    android:minWidth=\"160dp\"\n",
+        "    android:minHeight=\"110dp\"\n",
+        "    android:targetCellWidth=\"3\"\n",
+        "    android:targetCellHeight=\"2\"\n",
+        "    android:updatePeriodMillis=\"0\"\n",
+        "    android:initialLayout=\"@layout/laghu_widget\"\n",
+        "    android:resizeMode=\"horizontal|vertical\"\n",
+        "    android:widgetCategory=\"home_screen\"\n",
+        "    android:description=\"@string/laghu_widget_desc\" />\n");
+    let strings = concat!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "<resources>\n",
+        "    <string name=\"laghu_widget_desc\">Current weather from the Laghu weather app</string>\n",
+        "</resources>\n");
+    vec![
+        ("res/layout/laghu_widget.xml".into(), layout),
+        ("res/drawable/laghu_widget_bg.xml".into(), background.into()),
+        ("res/xml/laghu_widget_info.xml".into(), info.into()),
+        ("res/values/strings.xml".into(), strings.into()),
+    ]
+}

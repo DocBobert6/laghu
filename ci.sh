@@ -21,13 +21,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-echo "== ci 1/3 cargo test"
+echo "== ci 1/4 cargo test"
 cargo test --release
 
-echo "== ci 2/3 tests/run_tests.sh"
+echo "== ci 2/4 tests/run_tests.sh"
 ./tests/run_tests.sh
 
-echo "== ci 3/3 docs regeneration check"
+echo "== ci 3/4 docs regeneration check"
 docs_tmp="$(mktemp -d)"
 trap 'rm -rf "$docs_tmp"' EXIT
 ./target/release/laghu docs -o "$docs_tmp" >/dev/null
@@ -42,6 +42,9 @@ for f in ERROR-CODES.md COOKBOOK.md VERSIONING.md; do
     fi
 done
 [ "$fail" -eq 0 ] || exit 1
+
+echo "== ci 4/4 cookbook + llms.txt snippet verification"
+python3 tests/verify_cookbook.py
 
 if [ "${1:-}" = "--apk" ]; then
     echo "== ci optional Lab dev APK"
