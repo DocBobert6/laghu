@@ -1,0 +1,7 @@
+state S { n: Int = 0 }
+fun p() -> Result<Int, String> { return ok(1) }
+fun g(inout state: S) {
+    val r = p()
+    when (r) { ok -> { state.n = r.value } }
+}
+screen Home(state: S) { column { text("x") } }

@@ -1,0 +1,50 @@
+Laghu Lab report
+runs=1
+roundTrip: PASS round-trip bytes=648 ms=0.031 hash=match (whole current state; bytes vary with retained items/verdicts)
+death: PASS simulated process death: defaults+restore hash=match navDepth=1 screen=0
+schema: laghustate1:40d7cc5df36a235a
+declarations: screens=10 background=none widget=none weatherFacade=none notification=declared budget=declared wakeLock=none shareTarget=declared deepLink=declared saf=declared tasks=5 channel=mailbox:16 pool=scratch:64 externs=3
+stateRt: PASS rt10000 bytes=416669 serMs=4.391 resMs=2.298 hash=match
+gate: PASS gate10k ms=48.0 vsKotlinHost566.1 checksum=399537 copiedNodes=300000 setupMs=2.6 isolated=true stateItemsPreserved=0 statePreserved=true (device ms vs host baseline)
+sharing: PASS sharing sharedNodes=213/324 copiedNodes=300 retainNs=4.3 snapHash=unchanged changed=100 isolated=true stateItemsPreserved=0 statePreserved=true
+replay: PASS replay ops=200 items=1000 hash=match base=unchanged
+schemaReset: PASS schemaReset(simulated) foreignHeader->defaults=yes restoredItems=0 statePreserved=true hash=match
+frame: not run yet
+damage: not run yet
+idle5: not run yet
+list: PASS list10k simulatedBindScroll binds=1000 avgBindMs=0.0016 items=10000 selfPopulated=true setupMs=3.8 noListViewOnScreen=true (open Rendering for scroll)
+text: PASS text emojiWidthPx=284 rtlWidthPx=230 large48spWidthPx=626 a11yNodes=27 labelledNodes=23 shaping=AndroidPaint(platform)
+effects: PASS effects rows=46 drawPure=true backgroundSafe=true notifyDeclared=true notifyInTable=true radioInTable=true budgetWakeupsPerDay=8 budgetIntervalFloorMinutes=15 budgetOk=true wakeLockDeclared=false (generated table displayed in section; host-verified gallery E2201-E2204)
+notify: not run yet
+batch: not run yet
+wakeups: PASS wakeups=0 bgJobs=0 widgetUpdates=0 notificationsPosted=2 fetches=1 fetchesCoalesced=2 pingNetworkCalls=1 wakeLocksAcquired=0 backgroundDeclared=false (all-time persisted counters; Lab declares no background/widget)
+energy: PASS energyPointRead batteryPct=83 batteryStatus=3 plugged=0 batteryTempC=32.3 thermalStatus=0 powerSave=false deviceIdle=false idle5Verdict=not run yet (point-in-time read, not a drain claim; 60s drain not built)
+background: not run yet
+bridge: not run yet
+config: PASS config orientation=portrait widthDp=411 heightDp=923 smallestWidthDp=411 sizeClass=compact multiWindow=false pip=false foldPosture=unavailable(framework-only,no AndroidX Window) darkMode=true fontScale=1.0 locale=en-US densityDpi=420 predictiveBack=callbackRegistered(API33+) stateBytes=3362 navDepth=1 screen=0 (rotate/resize, rerun: stateBytes/nav/screen must survive)
+shareOut: not run yet
+shareIn: PASS shareIn declared=true mime=text/plain field=sharedText receivedCount=1 currentChars=0 preview=
+deepLink: PASS deepLink declared=true uri=laghu://lab/android screenIndex=4 receivedCount=1 last=laghu://lab/android
+safPick: not run yet
+safCreate: not run yet
+permissions: PASS permissions locationDeclared=false locationGranted=false locationRationale=false locationRequestedBefore=false locationPermanentlyDeniedLikely=false notificationDeclared=true notificationGranted=true notificationRationale=false notificationRequestedBefore=false notificationPermanentlyDeniedLikely=false recheckBeforeUse=true codePath=host re-checks grant before each locate/notify; revoked -> error/PARTIAL state, never crash settingsDeepLink=available (manual revoke: Open app settings, revoke, return, r
+lifecycle: PASS lifecycle creates=9 resumes=45 pauses=44 destroys=2 simulatedDeaths=0 saves=3 restores=1 stateBytes=3362 navDepth=1 screen=0 (counters persisted all-time; real process death may skip onDestroy, labelled)
+parallel: PASS parallel chunks=4 iterations=300000 sequentialMs=14 parallelMs=10 speedupX100=140 checksum=1656341800 checksumMatch=true workers=4 deliveryOrder=declaration
+cancel: not run yet
+taskLifecycle: not run yet
+timeout: not run yet
+channel: PASS channel messages=100 ordered=true sum=5050 expectedSum=5050 backpressureEvents=11 capacity=16
+taskUi: not run yet
+arena: PASS arena bytes=4096 usedInside=4144 crcInside=345271889 statsInside=arenaUsed=4144 arenaPeak=4144 arenaResets=0 arenaAllocs=2 arenaActive=1 afterBlock=arenaUsed=0 arenaPeak=4144 arenaResets=1 arenaAllocs=2 arenaActive=0 (freed whole at block end; escape into state is E1801)
+handle: PASS handle alloc/get/free got=4242 stale=-1 staleAfterRecycle=-1 recycledGot=777 pool=scratch capacity=64 live=0 allocs=2 frees=2 staleReads=2
+alloc: allocs strings=51040 nodes=302429 records=141500 tasksSpawned=0 arena=2 handles=2 frees strings=51040 nodes=302429 records=141500 handles=2 live strings=0 nodes=0 records=0 tasksActive=0 arenaUsed=0 handles=0 liveBytesApprox=0 stateItemsRetained=0 (live includes retained state)
+leak: PASS leakCheck baseline nodes=0 strings=0 records=0 handles=0 arenaUsed=0 after nodes=0 strings=0 records=0 handles=0 arenaUsed=0 (workload: arena+100 handles+pv build/release)
+soa: PASS soaScan n=100000 reps=20 aosMs=1.40 soaMs=0.89 checksum=3333666600 checksumMatch=true (measured intrinsic comparison; stored layout remains AoS this slice)
+ffi: PASS ffi crc32=3421780262 expected=3421780262 rustAdler=300286872 expected=300286872 reverse=uhgaL (C lab_native.c + Rust rust_ffi.rs via C ABI)
+jniBatch: PASS jniBatch crossings=1000 perCallMs=0.351 batchedMs=0.007 perCallUsEach=0.35 speedupX100=4867 workSums perCall=89080685 batched=89080685 sumsMatch=true (same native work; facade batches crossings by design)
+toolchain: PASS toolchain commands=6/6 checkTargetMs=250 reportExportBytesApprox=3362 (serialized state bytes as proxy) info=commands=check,build,fix,context,preview,fmt,reload-sim checkTargetMs=250 galleryCodes=49 galleryFixes=49 contextBytes=8451 sourceBytes=37749 contextRatioPct=22 decls=40 hotReload=host-simulation(device-not-built) vibeBenchmark=benchmarks/VIBE.md(surface-proxy,host)
+gallery: PASS gallery codes=49 fixSuggestions=49 hostVerified=true (every E-code has a fix suggestion; negative examples in tests/run_tests.sh)
+hotReload: PARTIAL hotReload hostSimulation=preserved-by-name+type,added=defaults,removed=dropped,typeChanged=reset deviceHotReload=not-built currentDeviceRule=fingerprint-mismatch-resets-all
+context: PASS context contextBytes=8451 sourceBytes=37749 contextRatioPct=22 approxTokens=2112 (chars/4 estimate, labelled)
+host: PASS idleDelta=0 bookkeepingRefreshes=2 excluded settleMs=193 settleTimedOut=false bridgeAvgMs=0.0529 bridgeStateBytes=3362 (idle window opens after run-all async deliveries settle; frame/damage/idle5: Rendering; notify/batch: Effects; concurrency quick parallel+channel spawned from Run all)
+saveStatus: not saved yet

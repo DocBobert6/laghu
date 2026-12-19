@@ -1,0 +1,41 @@
+Laghu Kotlin-on-ART baseline report (Phase 0.1)
+generated=2026-12-18 21:12:08 run=3 label=warm (run 3) launch=3
+device=Google Pixel 10a (stallion) android=17 sdk=37 abis=arm64-v8a
+displayRefreshHz=120.0 memoryClassMb=256 largeMemoryClassMb=512
+apkBytes=725419 dexTotalBytes=2341904 dex: classes.dex=2341904B (full kotlin-stdlib dexed, no R8/shrink — manual pipeline, see README)
+startup method=Process.getStartUptimeMillis() -> MainActivity class load / onCreate / first Choreographer frame callback (approx first frame; callback precedes draw, not vsync-presented)
+startup processStartToClassLoadMs=15 processStartToOnCreateMs=17 processStartToFirstFrameCallbackMs=44 launch=3 (launch 1 may include first-run ART compilation; no forced cold start)
+memory before workloads: totalPssKb=81213 dalvikPssKb=1190 nativePssKb=7325 rssKb=148720 javaHeapUsedKb=3902 javaHeapMaxKb=262144
+memoryScenario protocol=benchmarks/MEMORY-PROTOCOL.md stages=coldStart,idle,list10kLoaded,animation10s,afterGc sample=totalPssKb,dalvikPssKb,nativePssKb,rssKb,javaHeapUsedKb,javaHeapMaxKb (point samples, not peaks)
+memoryScenario stage=coldStart totalPssKb=13908 dalvikPssKb=870 nativePssKb=3122 rssKb=111212 javaHeapUsedKb=3434 javaHeapMaxKb=262144 processStartToFirstFrameCallbackMs=44 launch=3
+memoryScenario stage=idle totalPssKb=81403 dalvikPssKb=1242 nativePssKb=7449 rssKb=148728 javaHeapUsedKb=4090 javaHeapMaxKb=262144 idleMs=2000 retainedItems=0
+memoryScenario stage=list10kLoaded totalPssKb=83299 dalvikPssKb=3034 nativePssKb=7477 rssKb=151740 javaHeapUsedKb=5914 javaHeapMaxKb=262144 retainedItems=10000 retainedTouchChecksum=100298890 settleMs=250
+memoryScenario stage=animation10s totalPssKb=84048 dalvikPssKb=3314 nativePssKb=7653 rssKb=152332 javaHeapUsedKb=6190 javaHeapMaxKb=262144 durationMs=10102 frames=1201 retainedItems=10000
+memoryScenario stage=afterGc totalPssKb=82387 dalvikPssKb=1543 nativePssKb=7698 rssKb=151224 javaHeapUsedKb=3117 javaHeapMaxKb=262144 optional=true forcedGc=true retainedReleased=true settleMs=1000 (forced GC is not idiomatic; labelled, compare only with a matching forced stage)
+method: 1 full-size warmup (labelled, excluded) + 5 repeats, median reported; background thread; no forced GC; setup excluded from timing (reported separately)
+PASS ui-state-primary medianMs=332.8 minMs=299.9 maxMs=341.9 msPerIter=0.333 checksum=399537 expected=399537
+  warmupMs=397.9 (full-size warmup, excluded from median) setupMsMedian=0.6 (excluded from timing) repeatsMs=341.9,324.1,299.9,333.8,332.8
+  allocDeltaMedian count=0 sizeBytes=0 (Debug.getGlobalAllocCount/Size, process-wide incl. other threads, deprecated API)
+  vs Laghu Lab gate10k device 48.0 ms and Kotlin host/JVM 566.1 ms (ratio to Laghu=6.93x; same checksum/workload arithmetic — see README equivalence table)
+PASS ui-state-sharing-secondary medianMs=54.1 minMs=37.1 maxMs=78.7 msPerIter=0.054 checksum=399537 expected=399537
+  warmupMs=98.0 (full-size warmup, excluded from median) setupMsMedian=0.8 (excluded from timing) repeatsMs=78.7,54.1,46.9,37.1,61.3
+  allocDeltaMedian count=0 sizeBytes=0 (Debug.getGlobalAllocCount/Size, process-wide incl. other threads, deprecated API)
+  secondary: shallow snapshot + identity diff (shared items/strings); snapshot list copy and diff scan still O(n), unlike Laghu O(1) retain + tree diff
+PASS save-restore medianMs=251.5 minMs=247.6 maxMs=266.1 msPerRoundTrip=2.515 checksum=1999300 expected=1999300
+  warmupMs=263.3 (full-size warmup, excluded from median) setupMsMedian=0.6 (excluded from timing) repeatsMs=247.6,251.7,251.5,251.5,266.1
+  allocDeltaMedian count=0 sizeBytes=0 (Debug.getGlobalAllocCount/Size, process-wide incl. other threads, deprecated API)
+PASS alloc-frames medianMs=1507.1 minMs=1484.9 maxMs=1533.6 msPerFrame=0.151 checksum=18457888890 expected=18457888890
+  warmupMs=1596.7 (full-size warmup, excluded from median) setupMsMedian=0.0 (excluded from timing) repeatsMs=1525.5,1505.5,1533.6,1484.9,1507.1
+  allocDeltaMedian count=0 sizeBytes=0 (Debug.getGlobalAllocCount/Size, process-wide incl. other threads, deprecated API)
+depth slice matched workloads (Laghu 0.27.0 Lab counts: genericRecord 10000 records, set 5000, map 10000; asymmetries labelled per line; ART JIT/AOT state uncontrolled, median of 5 after warmup)
+PASS genericRecord medianMs=0.8 minMs=0.8 maxMs=0.8 checksum=49995000 expected=49995000
+  records=10000 checksum=49995000 sameCount=10000 elapsedMs=0 pickedValue=42 firstValue=11 firstCount=2 generics=erased+inline-reified-pick (Laghu: dictionary box + specialize clones)
+  warmupMs=1.0 (full-size warmup, excluded from median) repeatsMs=0.8,0.8,0.8,0.8,0.8
+PASS set medianMs=2.0 minMs=2.0 maxMs=2.1 checksum=5000 expected=5000
+  adds=5000 addMs=0.659 countAfterAdds=5000 dupAdds=5000 dupNoop=yes containsHits=5000 containsMissHits=0 containsMs=0.574 containsScan=hashed-HashSet (Laghu: linear-labelled persistent vector) snapshotUnchanged=yes snapshot=HashSet-copy-O(n) (Laghu: O(1) root retain, shared nodes) removeCount=4901 missingRemoveNoop=yes
+  warmupMs=2.2 (full-size warmup, excluded from median) repeatsMs=2.1,2.1,2.0,2.0,2.0
+PASS map medianMs=2.8 minMs=1.4 maxMs=3.0 checksum=149985000 expected=149985000
+  hashedEntries=10000 setMs=1.645 getMs=1.173 gets=10100 checksum=149985000 missingHits=0 get=HashMap-hashed (Laghu: hashed open-addressing index over persistent-vector entries; probes counted there, not observable here)
+  warmupMs=3.2 (full-size warmup, excluded from median) repeatsMs=3.0,3.0,2.8,2.8,1.4
+memory after workloads: totalPssKb=230040 dalvikPssKb=147987 nativePssKb=8494 rssKb=299288 javaHeapUsedKb=149817 javaHeapMaxKb=262144
+PASS all checksums match expected (ui=399537 save=1999300 alloc=18457888890 genericRecord=49995000 setHits=5000 map=149985000)

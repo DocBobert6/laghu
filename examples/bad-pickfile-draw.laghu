@@ -1,0 +1,4 @@
+// E1604: SAF picker opened from draw code — no user gesture, and
+// it would repeat every frame.
+state A { x: Int = 0 }
+screen H(state: A) { column { text(pickFile("text/plain")) } }

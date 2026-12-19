@@ -1,0 +1,3 @@
+state S { x: Int = 0 }
+budget { memoryPssCapMb = 64, memoryHeapCapMb = 128 }
+screen Home(state: S) { column { text("x") } }

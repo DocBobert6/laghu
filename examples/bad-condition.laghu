@@ -1,0 +1,10 @@
+// Negative: an Int used as an if condition — E3204.
+state S { count: Int = 0 }
+screen M(state: S) {
+    column {
+        text("x")
+        button(label = "Go") {
+            if (state.count) { state.count = 1 }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+// E3102: append is a list method; sets support add/remove/contains.
+state S { tags: Set<String> = [] }
+fun bad(inout state: S) { state.tags.append("x") }
+screen Home(state: S) { column { text("x") } }

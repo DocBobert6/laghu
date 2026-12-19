@@ -1,0 +1,12 @@
+// Negative example: facade returns String but delivers into an Int
+// field — the delivered value must fit the field — E2303.
+facade fun labDeviceInfo() -> String into count effects []
+
+state S { count: Int = 0 }
+
+screen M(state: S) {
+    column {
+        text("count ${state.count}")
+        button(label = "Go") { labDeviceInfo() }
+    }
+}

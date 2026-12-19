@@ -1,0 +1,9 @@
+// Module example (Phase 4.3): pub surface + private helper; the
+// importer may call labTriple but not labmathHelper (E3702).
+module labmath
+
+import "../vendor/labvendor.laghu"
+
+private fun labmathHelper(n: Int) -> Int { return n * 3 }
+
+pub fun labTriple(n: Int) -> Int { return labmathHelper(n) + vendorBase() }

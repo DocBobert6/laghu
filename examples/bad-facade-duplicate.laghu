@@ -1,0 +1,13 @@
+// Negative example: the same facade declared twice — the generated
+// dispatch table would have two host slots for one name — E2301.
+facade fun labDeviceInfo() -> String into rFacade effects []
+facade fun labDeviceInfo() -> String into rFacade effects []
+
+state S { rFacade: String = "" }
+
+screen M(state: S) {
+    column {
+        text(state.rFacade)
+        button(label = "Go") { labDeviceInfo() }
+    }
+}

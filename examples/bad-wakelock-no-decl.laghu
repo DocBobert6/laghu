@@ -1,0 +1,14 @@
+// Negative example: wakeLock effect with no wakeLock declaration —
+// no justification, no timeout — E2203 (spec §5.2).
+state S { x: String = "" }
+
+fun keepAwake(inout state: S) {
+    holdWakeLock()
+}
+
+screen M(state: S) {
+    column {
+        text(state.x)
+        button(label = "Keep awake") { keepAwake(state) }
+    }
+}

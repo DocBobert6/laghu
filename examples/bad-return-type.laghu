@@ -1,0 +1,4 @@
+// Negative: returning a String from an Int function — E3205.
+state S { name: String = "x" }
+fun size(state: S) -> Int { return state.name }
+screen M(state: S) { column { text(state.name) } }

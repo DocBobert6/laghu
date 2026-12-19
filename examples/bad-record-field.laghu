@@ -1,0 +1,4 @@
+// Negative: record elements hold only scalar/string fields (E3103).
+record Bad { tags: List<String> }
+state S { items: List<Bad> = [] }
+screen Main(state: S) { column { text("hi") } }

@@ -1,0 +1,4 @@
+// E1603: malformed deep-link URI (no scheme://host).
+state A { x: Int = 0 }
+deepLink "lab android section" -> H
+screen H(state: A) { column { text("hi") } }

@@ -1,0 +1,60 @@
+{
+  "name": "laghu",
+  "displayName": "Laghu",
+  "description": "Laghu language support: syntax highlighting, diagnostics with repair suggestions, preview.",
+  "version": "0.1.0",
+  "publisher": "laghu",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:laghu"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "laghu",
+        "aliases": [
+          "Laghu",
+          "laghu"
+        ],
+        "extensions": [
+          ".laghu"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "laghu",
+        "scopeName": "source.laghu",
+        "path": "./syntaxes/laghu.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "laghu.preview",
+        "title": "Laghu: Preview"
+      },
+      {
+        "command": "laghu.check",
+        "title": "Laghu: Check"
+      }
+    ],
+    "configuration": {
+      "title": "Laghu",
+      "properties": {
+        "laghu.compilerPath": {
+          "type": "string",
+          "default": "laghu",
+          "description": "Path to the laghu compiler binary."
+        }
+      }
+    }
+  }
+}

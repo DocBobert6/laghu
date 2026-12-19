@@ -1,0 +1,12 @@
+// Negative: library intrinsics require the games catalogue shape (E3301).
+state S {
+    games: List<String> = [],
+    folderUri: String = "",
+    rLibrary: String = "",
+    rLaunch: String = ""
+}
+screen Main(state: S) {
+    column {
+        button(label = "Pick folder") { pickLibraryFolder() }
+    }
+}

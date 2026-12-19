@@ -1,0 +1,54 @@
+# GeckoView 162.0.20261214154921 runtime dependencies (POM + transitive),
+# pinned 2026-12-18 for 0.23.1 launch-crash fix. Fetched from Google Maven
+# (dl.google.com/dl/android/maven2) / Maven Central into
+# ~/workspace/tools/geckoview/deps/. listenablefuture-1.0 excluded:
+# guava-33.3.1-android already defines ListenableFuture (duplicate class).
+# KMP umbrellas annotation/collection/lifecycle-common are empty jars;
+# their -jvm variants (the Android/JVM classes) are merged instead.
+# coroutines-core/lifecycle-runtime umbrellas excluded likewise. kotlin-stdlib: host stdlib already merged.
+androidx.activity:activity:1.0.0 aar 13617 sha256=d1bc9842455c2e534415d88c44df4d52413b478db9093a1ba36324f705f44c3d
+androidx.annotation:annotation-jvm:1.11.0 jar 62221 sha256=a83b827cc17fd6b41c7bf5e7a2a2b40a0895b00b3e30fdfdb820b49dc7b667f3
+androidx.annotation:annotation-experimental:1.6.0 aar 44831 sha256=86ca66e1b758b439918140f87f6513d4d806d3d5637dfdac04495f3b1f5ed102
+androidx.arch.core:core-common:2.2.0 jar 11657 sha256=65308a06b1c00ee186cb9e19321383f043b993813f1522c47f4a3e3303bdba41
+androidx.arch.core:core-runtime:2.2.0 aar 7577 sha256=a1be5e0caa2b07623862af6ae21b3ab0718123245184d0e30dea81b53f990a47
+androidx.collection:collection-jvm:1.7.0 jar 935553 sha256=3f53cacff8421a11cd659a0ca5e914ae605cafe6ad72970633b986a152476649
+androidx.concurrent:concurrent-futures:1.0.0 jar 25895 sha256=5595a40e278a7b39fa78a09490e3d7f3faa95c7b01447148bd38b5ade0605c35
+androidx.core:core:1.19.1 aar 1604983 sha256=08108ea780205bd54603088a62a6dd5378f63bd25542674be24cd4cdb8191a09
+androidx.core:core-viewtree:1.0.0 aar 6980 sha256=dc1b678d58ebcf2bfa1587be68ff826694ce3d221251b9ef30d4d4b36297e6de
+androidx.customview:customview:1.0.0 aar 33238 sha256=20e5b8f6526a34595a604f56718da81167c0b40a7a94a57daa355663f2594df2
+androidx.exifinterface:exifinterface:1.3.6 aar 64328 sha256=1804105e9e05fdd8f760413bad5de498c381aa329f4f9d94c851bc891ac654c6
+androidx.fragment:fragment:1.1.0 aar 166608 sha256=a14c8b8f2153f128e800fbd266a6beab1c283982a29ec570d2cc05d307d81496
+androidx.interpolator:interpolator:1.0.0 aar 7669 sha256=33193135a64fe21fa2c35eec6688f1a76e512606c0fc83dc1b689e37add7732a
+androidx.lifecycle:lifecycle-common-jvm:2.11.0 jar 65749 sha256=e6a66e67b9f63a0fb6344f165c1d872376e5fe6d235bffb138af45122cf452a9
+androidx.lifecycle:lifecycle-livedata:2.0.0 aar 9431 sha256=c82609ced8c498f0a701a30fb6771bb7480860daee84d82e0a81ee86edf7ba39
+androidx.lifecycle:lifecycle-livedata-core:2.0.0 aar 8372 sha256=fde334ec7e22744c0f5bfe7caf1a84c9d717327044400577bdf9bd921ec4f7bc
+androidx.lifecycle:lifecycle-process:2.11.0 aar 19824 sha256=9743f0c7baf27d34497b7e9a1cd497d8260251b03124507963abfaad66c3f552
+androidx.lifecycle:lifecycle-runtime-android:2.10.0 aar 80161 sha256=2193a1573d623f37b20c7d27d1a8f903a72f651cc6f32e5794f85dda744fee75
+androidx.lifecycle:lifecycle-viewmodel:2.0.0 aar 6759 sha256=d6460aea1b6bad80ab14cf88297e9e43bfde8d87c3e5c28f2c508233ffbcc062
+androidx.loader:loader:1.0.0 aar 33445 sha256=11f735cb3b55c458d470bed9e25254375b518b4b1bad6926783a7026db0f5025
+androidx.media3:media3-common:1.11.1 aar 644502 sha256=50813cf219c7c93ed8a32a750891ca6d1280729ecf7a90c49567adacd67ef31b
+androidx.media3:media3-container:1.11.1 aar 67351 sha256=930fca2f018f06f1d08c12599f8c97f31eddbd728edee5de06eb53a882f8fc54
+androidx.media3:media3-database:1.11.1 aar 7197 sha256=520e6f814e42a7d428db187ac073b453c0fcba0f4f5f4edd1cf33fafd2cfb740
+androidx.media3:media3-datasource:1.11.1 aar 168578 sha256=490fd23c7562a6a1183d63bf854b291ae3a77dce5a151450aa1937148c80c60b
+androidx.media3:media3-decoder:1.11.1 aar 19422 sha256=c3bcd704959026e0d644b0260f9e682a2e26e7357c2cf82d990bcb323f800d49
+androidx.media3:media3-exoplayer:1.11.1 aar 1703377 sha256=588592baec110837c33ce0c82bb76464203e6b0621177bbe5d88779001a6f1ed
+androidx.media3:media3-exoplayer-hls:1.11.1 aar 263835 sha256=bd7aeac8dc60b3ee926eddbe05e29f27dc53c81514cae3271b2edab693f34262
+androidx.media3:media3-extractor:1.11.1 aar 823954 sha256=6b2d58d23a0c53425249d8b7c945600019d61a8b404c8fb8cd9ca860c5738508
+androidx.profileinstaller:profileinstaller:1.4.0 aar 53890 sha256=d502141fcce902430f62b674c32aecd0f75262e7ee2cd15c74adb617cd13130a
+androidx.savedstate:savedstate:1.0.0 aar 9768 sha256=2510a5619c37579c9ce1a04574faaf323cd0ffe2fc4e20fa8f8f01e5bb402e83
+androidx.startup:startup-runtime:1.1.1 aar 19371 sha256=e0a6329a371262fe4c450372b70fdaf33b769ef6917094723787cfce896b1dd3
+androidx.tracing:tracing:1.2.0 aar 6060 sha256=6faa90390d1fdbf0adb9a99bf99de67b94c6c6f35aea9510593a9d17973736a2
+androidx.versionedparcelable:versionedparcelable:1.1.1 aar 31061 sha256=57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4
+androidx.viewpager:viewpager:1.0.0 aar 53513 sha256=147af4e14a1984010d8f155e5e19d781f03c1d70dfed02a8e0d18428b8fc8682
+com.google.android.gms:play-services-base:18.7.2 aar 608501 sha256=74f73bd76376c996c1be6c0a7c3090db636f8d0bd651daab1811dd32b490b60a
+com.google.android.gms:play-services-basement:18.9.0 aar 439122 sha256=c6ed7236b1b3ce0296b508a5c0a09108fd52d83559d35cad2639505cd04ab255
+com.google.android.gms:play-services-fido:21.3.1 aar 947831 sha256=11e82946c1a86d9761d8e4f5c7f93b3c3599cdb3f2e4dc6e802066fe7c64f32f
+com.google.android.gms:play-services-tasks:18.3.2 aar 99876 sha256=ffc43b7d656bbcea8373609b9a518a0d9f032f719ff395e7d35b35d64bb20a33
+com.google.guava:failureaccess:1.0.2 jar 4740 sha256=8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064
+com.google.guava:guava:33.3.1-android jar 2918070 sha256=2c3e41d1b380f2044d257947a3aa82dabf3ae4b978622745254aa18b6cf89ab0
+org.jetbrains:annotations:13.0 jar 17536 sha256=ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478
+org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.0 jar 958 sha256=b7979a7aac94055f0d9f1fd3b47ce5ffe1cb6032a842ba9fbe7186f085289178
+org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0 jar 19247 sha256=bd783acd2f9738845d58380f46f45b5cde95d0cb03027d56725338b26bfc4d72
+org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0 jar 1463587 sha256=ad89c2892235e670f222d819cb3d81188143cb19a05b59df9889ae4269f5c70a
+org.jspecify:jspecify:1.0.0 jar 3819 sha256=1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab
+org.yaml:snakeyaml:2.2 jar 334352 sha256=1467931448a0817696ae2805b7b8b20bfb082652bf9c4efaed528930dc49389b

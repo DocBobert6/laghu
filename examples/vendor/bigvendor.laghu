@@ -1,0 +1,25 @@
+// Vendored fixture (0.24.0): deliberately over 1KB so a
+// vendoredCapKb = 1 budget fails with E2404.
+module bigvendor
+
+pub fun bigVendorBase() -> Int { return 7 }
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu
+// padding to exceed a 1KB vendored cap in bad-vendored-cap.laghu

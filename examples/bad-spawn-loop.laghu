@@ -1,0 +1,20 @@
+// Negative example: spawn inside a loop — unbounded task count —
+// E1704 (spec §9).
+state S { x: Int = 0 }
+
+task chunk(n: Int) -> Int {
+    return n
+}
+
+screen M(state: S) {
+    column {
+        text("x=${state.x}")
+        button(label = "Go") {
+            var i = 0
+            while (i < 100) {
+                spawn chunk(i) -> state.x
+                i = i + 1
+            }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+// E3104: set add element must match the declared element type.
+state S { tags: Set<String> = [] }
+fun bad(inout state: S) { state.tags.add(3) }
+screen Home(state: S) { column { text("x") } }

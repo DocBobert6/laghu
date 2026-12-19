@@ -1,0 +1,16 @@
+// Must fail E2001: canvas draw code may not call IO/blocking functions.
+state BadState {
+    place: String = "Dry Ridge"
+}
+
+fun load(inout state: BadState) -> String {
+    return httpGet("https://example.invalid/")
+}
+
+screen Main(state: BadState) {
+    column {
+        canvas(label = "Bad canvas") {
+            drawText(text = load(state), x = 16, y = 28, size = 16, color = "white")
+        }
+    }
+}

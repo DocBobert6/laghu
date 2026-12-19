@@ -1,0 +1,3 @@
+state S { x: Int = 0 }
+screen Home(state: S) { column { text("a") } }
+screen Home(state: S) { column { text("b") } }

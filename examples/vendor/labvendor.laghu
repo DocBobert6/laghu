@@ -1,0 +1,5 @@
+// Vendored dependency example (Phase 4.3): vendored-source deps live
+// under vendor/, counted transitively in check/build module reports.
+module labvendor
+
+pub fun vendorBase() -> Int { return 1000 }

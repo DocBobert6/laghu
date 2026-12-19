@@ -1,0 +1,85 @@
+Laghu Lab report
+runs=1
+roundTrip: PASS round-trip bytes=3834 ms=0.249 hash=match (whole current state; bytes vary with retained items/verdicts)
+death: PASS simulated process death: defaults+restore hash=match navDepth=1 screen=0
+schema: laghustate1:cb40a9997bbd7a54
+declarations: screens=10 background=none widget=none weatherFacade=none notification=declared budget=declared wakeLock=none shareTarget=declared deepLink=declared saf=declared tasks=5 channel=mailbox:16 pool=scratch:64 externs=3 facades=2 facadeNames=labDeviceInfo,labVibrate library=none
+stateRt: PASS rt10000 bytes=416669 serMs=3.288 resMs=2.539 hash=match
+gate: PASS gate10k ms=70.1 vsKotlinHost566.1 checksum=399537 copiedNodes=300000 setupMs=1.2 isolated=true stateItemsPreserved=0 statePreserved=true (device ms vs host baseline)
+sharing: PASS sharing sharedNodes=213/324 copiedNodes=300 retainNs=4.3 snapHash=unchanged changed=100 isolated=true stateItemsPreserved=0 statePreserved=true
+replay: PASS replay ops=200 items=1000 hash=match base=unchanged
+schemaReset: PASS schemaReset(simulated) foreignHeaderWithDescriptor->preservedByNameType=yes legacyForeignNoDescriptor->defaults=yes restoredItems=0 statePreserved=true hash=match
+migration: PASS migration(simulated old->new) preserved=labResult:String+taskScratch:Int addedDefault=rRoundTrip removedDropped=removedProbe navPreserved=depth2/screen1 mode=descriptor-migration preservedCount=2 addedCount=95 droppedCount=1 typeChangedCount=0 statePreserved=true hash=match
+migrationType: PASS migrationType(simulated) typeChangedResetOnly=taskScratch:Int->String resetToDefault=0 preservedOther=labResult:String+animTick:Int addedDefault=rRoundTrip mode=descriptor-migration preservedCount=2 addedCount=94 droppedCount=0 typeChangedCount=1 statePreserved=true hash=match
+migrationNav: PASS migrationNav(simulated) navMappedByScreenName=depth2/screen1 removedScreenDropped=yes preserved=labResult:String mode=descriptor-migration preservedCount=1 addedCount=96 droppedCount=0 typeChangedCount=0 statePreserved=true hash=match
+collections: PASS collections ops=remove/insert/sortBy(value)/filter(value>=5000)/map(value+100) n=1000->460 checksum=3419305 expected=3419305 snapHash=unchanged sharedElements=459 copiedNodes=131 oobNoops=2 diff=1000 isolated=true statePreserved=true
+collectionsSharing: PASS collectionsSharing sharedTrieNodes=160/324 sharedAfterRemove=160 copiedNodes=328 diffAfterRemoveInsert=0 sharedElements=5000/5000 sharedTitlesAfterMap=5000 snapHash=unchanged isolated=true statePreserved=true
+frame: not run yet
+damage: not run yet
+idle5: not run yet
+list: PASS list10k simulatedBindScroll binds=1000 avgBindMs=0.0015 items=10000 selfPopulated=true setupMs=2.9 noListViewOnScreen=true (open Rendering for scroll)
+text: PASS text emojiWidthPx=284 rtlWidthPx=230 large48spWidthPx=626 a11yNodes=29 labelledNodes=25 shaping=AndroidPaint(platform)
+effects: PASS effects rows=74 drawPure=true backgroundSafe=true notifyDeclared=true notifyInTable=true radioInTable=true budgetWakeupsPerDay=8 budgetIntervalFloorMinutes=15 budgetOk=true wakeLockDeclared=false (generated table displayed in section; host-verified gallery E2201-E2204)
+notify: not run yet
+batch: not run yet
+wakeups: PASS wakeups=0 bgJobs=0 widgetUpdates=0 notificationsPosted=0 fetches=0 fetchesCoalesced=0 pingNetworkCalls=0 wakeLocksAcquired=0 backgroundDeclared=false (all-time persisted counters; Lab declares no background/widget)
+energy: PASS energyPointRead batteryPct=66 batteryStatus=3 plugged=0 batteryTempC=27.8 thermalStatus=0 powerSave=false deviceIdle=false idle5Verdict=not run yet (point-in-time read, not a drain claim; 60s drain scenarios in Effects section, excluded from run-all)
+drainIdle: not run yet
+drainAnim: not run yet
+drainFetch: not run yet
+background: not run yet
+bridge: not run yet
+config: PASS config orientation=portrait widthDp=411 heightDp=923 smallestWidthDp=411 sizeClass=compact formFactor=phone/tablet/fold uiModeType=1 gridColumns=2 sidePadDp=16 dpadFocus=visible(alpha+scale,selector) leanbackCategory=true touchscreenRequired=false multiWindow=false pip=false foldPosture=unavailable(framework-only,no AndroidX Window) darkMode=true fontScale=1.0 locale=en-US densityDpi=420 predictiveBack=callbackRegistered(API33+) stateBytes=10019 navDepth=1 screen=0 (rotate/resize, rerun: stateBytes/nav/screen must survive)
+shareOut: not run yet
+shareIn: PARTIAL shareIn declared=true mime=text/plain field=sharedText receivedCount=0 currentChars=0 (manual: share text from another app and choose Laghu Lab)
+deepLink: PARTIAL deepLink declared=true uri=laghu://lab/android screenIndex=4 receivedCount=0 last=none yet (manual: tap the laghu://lab/android link in CHECKLIST or adb shell am start -a android.intent.action.VIEW -d laghu://lab/android)
+safPick: not run yet
+safCreate: not run yet
+permissions: PASS permissions locationDeclared=false locationGranted=false locationRationale=false locationRequestedBefore=false locationPermanentlyDeniedLikely=false notificationDeclared=true notificationGranted=false notificationRationale=false notificationRequestedBefore=false notificationPermanentlyDeniedLikely=false recheckBeforeUse=true codePath=host re-checks grant before each locate/notify; revoked -> error/PARTIAL state, never crash settingsDeepLink=available (manual revoke: Open app settings, revoke, return, rerun this + the feature test)
+lifecycle: PASS lifecycle creates=19 resumes=38 pauses=35 destroys=1 simulatedDeaths=0 saves=12 restores=1 stateBytes=10019 navDepth=1 screen=0 (counters persisted all-time; real process death may skip onDestroy, labelled)
+parallel: PASS parallel chunks=4 iterations=300000 sequentialMs=13 parallelMs=14 speedupX100=92 checksum=1656341800 checksumMatch=true workers=4 deliveryOrder=declaration
+cancel: not run yet
+taskLifecycle: not run yet
+timeout: not run yet
+channel: PASS channel messages=100 ordered=true sum=5050 expectedSum=5050 backpressureEvents=6 capacity=16
+taskUi: not run yet
+arena: PASS arena bytes=4096 usedInside=4144 crcInside=345271889 statsInside=arenaUsed=4144 arenaPeak=4144 arenaResets=0 arenaAllocs=2 arenaActive=1 afterBlock=arenaUsed=0 arenaPeak=4144 arenaResets=1 arenaAllocs=2 arenaActive=0 (freed whole at block end; escape into state is E1801)
+handle: PASS handle alloc/get/free got=4242 stale=-1 staleAfterRecycle=-1 recycledGot=777 pool=scratch capacity=64 live=0 allocs=2 frees=2 staleReads=2
+alloc: allocs strings=72182 nodes=304021 records=168095 tasksSpawned=0 arena=2 handles=2 frees strings=72177 nodes=304017 records=168093 handles=2 live strings=5 nodes=4 records=2 tasksActive=0 arenaUsed=0 handles=0 liveBytesApprox=1456 stateItemsRetained=0 (live includes retained state)
+leak: PASS leakCheck baseline nodes=4 strings=5 records=2 handles=0 arenaUsed=0 after nodes=4 strings=5 records=2 handles=0 arenaUsed=0 (workload: arena+100 handles+pv build/release)
+soa: PASS soaScan n=100000 reps=20 aosMs=1.35 soaMs=0.90 checksum=3333666600 checksumMatch=true (measured intrinsic comparison; stored List<Record> layout is SoA columns, see labSoaStored)
+ffi: PASS ffi crc32=3421780262 expected=3421780262 rustAdler=300286872 expected=300286872 reverse=uhgaL (C lab_native.c + Rust rust_ffi.rs via C ABI)
+jniBatch: PASS jniBatch crossings=1000 perCallMs=0.272 batchedMs=0.005 perCallUsEach=0.27 speedupX100=5098 workSums perCall=89080685 batched=89080685 sumsMatch=true (same native work; facade batches crossings by design)
+facade: PASS facade labDeviceInfo manufacturer=Google model=Pixel 10a device=stallion sdk=37 (declared in .laghu, host slot LaghuFacade.labDeviceInfo, no permission)
+facadeVibrate: PASS facade labVibrate vibrated=true ms=120 permission=android.permission.VIBRATE hasVibrator=true (declared in .laghu, host slot LaghuFacade.labVibrate; feel it to confirm)
+toolchain: PASS toolchain commands=6/6 checkTargetMs=250 hostShrink=r8-tree-shaken(no-obfuscation;keep=app.laghu.proto.**+native;dex/apkBytes in build.sh size report, not knowable in-app) reportExportBytesApprox=10019 (serialized state bytes as proxy) info=commands=check,build,fix,context,preview,fmt,reload-sim,replay,docs checkTargetMs=250 galleryCodes=83 galleryFixes=83 contextBytes=13826 sourceBytes=64466 contextRatioPct=21 decls=70 hostShrink=r8(no-obfuscation;keep=app.laghu.proto.**+native;sizeReport=build.sh) hotReload=dev-bundle-reload-process(state-descriptor-migration;dex-not-reloaded) vibeBenchmark=benchmarks/VIBE.md(surface-proxy,host)
+gallery: PASS gallery codes=83 fixSuggestions=83 checker=expression-typing(E3201-E3208)+facade(E2301-E2303) hostVerified=true (every E-code has a fix suggestion; negative examples in tests/run_tests.sh)
+library: not run yet
+formFactor: PASS formFactor orientation=portrait widthDp=411 heightDp=923 smallestWidthDp=411 sizeClass=compact formFactor=phone/tablet/fold uiModeType=1 gridColumns=2 sidePadDp=16 dpadFocus=visible(alpha+scale,selector) leanbackCategory=true touchscreenRequired=false multiWindow=false pip=false foldPosture=unavailable(framework-only,no AndroidX Window) darkMode=true fontScale=1.0 locale=en-US densityDpi=420 predictiveBack=callbackRegistered(API33+) stateBytes=10019 navDepth=1 screen=0 (rotate/resize, rerun: stateBytes/nav/screen must survive)
+tracker: not run yet
+hotReload: PARTIAL hotReload devBuild=false process=app.laghu.proto probe=unavailable(non-dev-build) bundleLoaded=false preReloadStateHash= currentStateHash=4d1ef2eabc75a3cd preNavDepth=-1 navDepth=1 screen=0 mechanism=picked-native-bundle-in-reload-process,state-via-descriptor-migration ceiling=host-view-tree-dex-not-reloaded,native-logic-only next=Run-pick-hot-reload-bundle with build/lab-reload/liblaghuapp.so
+context: PASS context contextBytes=13826 sourceBytes=64466 contextRatioPct=21 approxTokens=3456 (chars/4 estimate, labelled)
+memoryBudget: PASS memoryBudget pssMb=100 pssCapMb=256 heapMb=9 heapCapMb=128 handlerAllocProxyBytes=0 handlerAllocBudgetBytes=1048576 frameAllocBudgetBytes=262144 (point-in-time PSS/heap; alloc proxy = global alloc delta around 10 serializes, labelled not per-handler trace)
+startupBudget: PASS startupBudget coldStartMs=50 coldStartCapMs=2000 apkKb=232 apkCapKb=512 nativeLibKb=266 nativeLibCapKb=288 (process start to first frame callback, approx; warm relaunch understates cold)
+memoryScenario: not run yet
+memoryBreakdown: PASS memoryBreakdown totalPssKb=111613 dalvikPssKb=13361 nativePssKb=13244 otherPssKb=85008 graphicsPssKb=76080 javaHeapPssKb=13584 nativeHeapPssKb=13228 codePssKb=3552 stackPssKb=596 privateOtherPssKb=956 systemPssKb=3617 totalSwapPssKb=10408 (point sample, not peak; categories overlap totalPss accounting, labelled; unavailable = stat not reported)
+trim: PASS trim reason=runAll pssBeforeKb=114841 pssAfterKb=115405 nativeHeapBeforeKb=13228 nativeHeapAfterKb=11712 graphicsBeforeKb=76080 graphicsAfterKb=76080 coverCache=none canvasPool=none nativeTrim arenaBlocksFreed=0 arenaBytesFreed=0 purgeTrim=1 fragFreeKb=4993 fragArenaKb=0 (deterministic release; PSS point samples may lag OS reclaim, labelled)
+machinery: not run yet
+soaStored: PASS soaStored layout=soa-columns rows=10000 columnBytes=325000 colScanMs=0.013 aosScanMs=0.028 checksum=16668333 checksumMatch=true sharedNodes=321/324 snapHash=unchanged serializeFormat=unchanged(row-order,migration-compatible) (leaves are field columns; rows are materialized views)
+cover: not run yet
+generics: PASS generics dictionaryPassing=identity,same specialize=labDoubled_int identityInt=21 identityStr=laghu doubled=42 sameInt=1 sameStr=0 checksum=63
+genericList: PASS genericList stored=List<Int>,List<String> firstInt=40 countInt=2 firstStr=alpha! countStr=2 clones=labListFirst_int,labListFirst_str,labListCount_int,labListCount_str snapshotShared=yes dictionaryListT=E3402-labelled
+map: PASS map surface=set,get,update,remove,count alpha=10 betaBeforeRemove=2 missingInt=0 count=1 label=hello missingStr=empty labelCount=1 PASS map field=counts setGetUpdate=ok countAfterSets=2 snapshotUnchanged=yes sharedNodes=0/1 bulkSharedNodes=1/3 bulkSnapshotUnchanged=yes removeCount=1 missingRemoveNoop=yes roundTripHash=match roundTripCount=40 getScan=linear-labelled missingKey=zero
+result: PASS result okValue=84 err=not a number propagated=true exhaustiveWhen=ok,err,some,none score=93
+modules: PASS modules import=modules/labmath.laghu vendored=vendor/labvendor.laghu(transitive) labTriple14=1042 privateHelper=hidden(E3702)
+browser: PASS browserSurface engine=geckoview-162.0.20261214154921 facade=browserLoad,browserBack,browserForward,browserReload,browserCloseTab,browserMeasure engineView=labelled chrome=laghu tabs=state-values sessionRestore=state-value history=state-values perTabBudget=measure-verdict (spike app examples/browser.laghu; engine facade-hosted only, never Laghu engine)
+imeA11y: PASS imeA11y imeInputTypes=1 autofillHints=1 imeActions=1 imeComposingEvents=0 liveRegions=1 customActions=1 focusOrderNodes=2 declaredSource=laghu-declarations appliedImeInputTypes=1 appliedAutofillHints=1 appliedImeActions=1 appliedLiveRegions=1 appliedCustomActions=1 appliedFocusOrderNodes=2 composition=keyboard-dependent(imeComposingEvents counts IME composing spans; type in the email field with a composing keyboard to raise it)
+security: PASS security exported=[.MainActivity] exportedCount=1 permissions=[android.permission.INTERNET,android.permission.POST_NOTIFICATIONS,android.permission.VIBRATE] permissionCount=3 cleartext=refused usesCleartextTraffic=false
+not run yet
+not run yet
+not run yet
+not run yet
+not run yet
+history: PASS history entries=32 ringCap=32 fileCapBytes=262144 fileBytes=73022 fullStateCapBytes=16384 chainValid=true fullStates=7 hashOnly=25 ringHeadPrev=outside-ring-labelled lastHash=8ec5361bb6e1c0f5 export=Downloads/laghu-history-*.txt hostTool=laghu-replay
+host: PASS idleDelta=0 bookkeepingRefreshes=1 excluded settleMs=183 settleTimedOut=false bridgeAvgMs=0.2249 bridgeStateBytes=10019 (idle window opens after run-all async deliveries settle; frame/damage/idle5: Rendering; notify/batch: Effects; concurrency quick parallel+channel spawned from Run all; drain60s excluded from run-all (long, Effects, unplugged))
+saveStatus: not saved yet

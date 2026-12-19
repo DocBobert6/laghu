@@ -1,0 +1,8 @@
+// Negative: sortBy names a record field that does not exist (E3106).
+record Item { id: Int = 0, title: String = "", value: Int = 0 }
+state S { items: List<Item> = [] }
+screen Main(state: S) {
+    column {
+        button(label = "Go") { state.items.sortBy(weight) }
+    }
+}

@@ -1,0 +1,2 @@
+state S { t: String = "" }
+screen Home(state: S) { column { textfield(hint = "Email", bind = state.t, inputType = "carrier-pigeon") } }

@@ -1,0 +1,2 @@
+state S { r: Result<Int, String> = ok(1) }
+screen Home(state: S) { column { text("x") } }

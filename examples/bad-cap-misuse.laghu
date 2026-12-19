@@ -1,0 +1,13 @@
+// Negative: storing a capability in a local — E3207. Capabilities
+// are permission proofs passed directly, never held in values.
+state S { x: String = "" }
+fun stash(inout state: S, cap location: Location) {
+    val held = location
+    state.x = "stashed"
+}
+screen M(state: S, cap location: Location) {
+    column {
+        text(state.x)
+        button(label = "Go") { stash(state, location) }
+    }
+}

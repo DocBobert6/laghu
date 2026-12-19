@@ -1,0 +1,6 @@
+state S {
+    count: Int = 0,
+    activity: Activity,
+    onTap: (Int) -> Unit
+}
+screen Main(state: S) { column { text("hi") } }

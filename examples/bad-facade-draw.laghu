@@ -1,0 +1,16 @@
+// Negative example: facade call from draw code — the pending request
+// would re-queue every frame — E2302, even with effects [].
+facade fun labDeviceInfo() -> String into rFacade effects []
+
+state S { rFacade: String = "" }
+
+fun drawLabel(inout state: S) -> String {
+    return labDeviceInfo()
+}
+
+screen M(state: S) {
+    column {
+        text(drawLabel(state))
+        button(label = "Go") { state.rFacade = "go" }
+    }
+}

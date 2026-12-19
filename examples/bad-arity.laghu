@@ -1,0 +1,9 @@
+// Negative: calling a function with too few arguments — E3203.
+state S { count: Int = 0 }
+fun add(a: Int, b: Int) -> Int { return a + b }
+screen M(state: S) {
+    column {
+        text("x")
+        button(label = "Go") { state.count = add(1) }
+    }
+}

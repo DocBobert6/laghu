@@ -1,0 +1,3 @@
+state S { x: Int = 0 }
+budget { handlerAllocBudgetBytes = 100, frameAllocBudgetBytes = 200 }
+screen Home(state: S) { column { text("x") } }

@@ -1,0 +1,14 @@
+// Negative example: polling without the explicit @polling opt-in
+// acknowledgement at the declaration site — E2202 (spec §5.2).
+state S { x: String = "" }
+
+fun pollLoop(inout state: S) {
+    startPolling()
+}
+
+screen M(state: S) {
+    column {
+        text(state.x)
+        button(label = "Poll") { pollLoop(state) }
+    }
+}

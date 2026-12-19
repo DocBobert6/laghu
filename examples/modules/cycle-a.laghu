@@ -1,0 +1,3 @@
+module cyclea
+import "cycle-b.laghu"
+pub fun cycleA() -> Int { return 1 }

@@ -1,0 +1,5 @@
+// E1601: shareTarget with no receiving state field — shared text
+// would arrive with nowhere to land and die with the process.
+state A { x: Int = 0 }
+shareTarget { mime = "text/plain" }
+screen H(state: A) { column { text("hi") } }

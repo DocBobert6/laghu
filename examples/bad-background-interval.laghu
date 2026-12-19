@@ -1,0 +1,27 @@
+// Negative example: background polling every 5 minutes must fail with
+// E2101 (energy contract) — it would wake device and radio constantly.
+state S {
+    location: String = "Dry Ridge, KY",
+    latMicro: Int = 38682010,
+    lonMicro: Int = -84589940,
+    tempF: Int = 72,
+    condition: String = "Clear",
+    hourly: List<String> = ["Now 72°"],
+    loading: Bool = false,
+    error: String = "",
+    status: String = ""
+}
+
+fun refresh(inout state: S) {
+    fetchWeather(state.location)
+}
+
+background refresh every 5m {
+    refresh(state)
+}
+
+screen W(state: S) {
+    column {
+        text(state.location)
+    }
+}

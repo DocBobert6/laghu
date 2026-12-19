@@ -1,0 +1,54 @@
+// Laghu CRT — Phase 5 media bench (0.25.3), working label only.
+// Shader-effect acceptance for the own GPU pipeline: scanlines,
+// aperture grille, vignette, curvature toggles over an animated
+// test scene; frame pacing via hostTest("frame")/("thermal").
+// SAF video/PiP/media-session are labelled ceilings, not claimed.
+app "Laghu CRT"
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m,
+    memoryPssCapMb = 256,
+    memoryHeapCapMb = 128,
+    handlerAllocBudgetBytes = 1048576,
+    frameAllocBudgetBytes = 262144,
+    coldStartCapMs = 2000,
+    apkCapKb = 512,
+    nativeLibCapKb = 256
+}
+state CrtState {
+    labResult: String = "not run yet",
+    rFrame: String = "not run yet",
+    rGpu: String = "not run yet",
+    rThermal: String = "not run yet",
+    animTick: Int = 0,
+    scanlines: Bool = true,
+    aperture: Bool = true,
+    vignette: Bool = true,
+    curvature: Bool = false
+}
+screen Home(state: CrtState) {
+    column {
+        text("Laghu CRT (working label)", size = 24)
+        text("GPU shader bench: toggles apply to the canvas below. Frame: ${state.rFrame}")
+        text("GPU: ${state.rGpu}")
+        text("Thermal: ${state.rThermal}")
+        text("CRT flags: scanlines=${state.scanlines} aperture=${state.aperture} vignette=${state.vignette} curvature=${state.curvature}")
+        canvas(label = "CRT shader test scene", height = 300) {
+            crt(scanlines = state.scanlines, aperture = state.aperture, vignette = state.vignette, curvature = state.curvature)
+            rect(x = 0, y = 0, w = 360, h = 220, color = "navy", color2 = "teal", gradient = true)
+            circle(cx = 40 + (state.animTick % 60) * 4, cy = 70, r = 22, color = "amber", color2 = "red", gradient = true)
+            circle(cx = 180, cy = 110, r = 60, color = "green", stroke = true)
+            rect(x = 20 + (state.animTick % 40) * 6, y = 150, w = 48, h = 28, color = "purple", color2 = "pink", gradient = true)
+            line(x1 = 0, y1 = 200, x2 = 360, y2 = 200, color = "white", width = 2)
+            drawText(text = "Laghu CRT tick=${state.animTick}", x = 16, y = 32, size = 18, color = "white")
+        }
+        button(label = "Toggle scanlines") { state.scanlines = state.scanlines == false }
+        button(label = "Toggle aperture grille") { state.aperture = state.aperture == false }
+        button(label = "Toggle vignette") { state.vignette = state.vignette == false }
+        button(label = "Toggle curvature") { state.curvature = state.curvature == false }
+        button(label = "Run frame pacing test") { hostTest("frame") }
+        button(label = "Run GPU renderer test") { hostTest("gpu") }
+        button(label = "Run thermal pacing test") { hostTest("thermal") }
+        text("Ceilings labelled: SAF video, PiP, media session not built; scene is generated display list, shader effects are real GPU fragment work.", size = 12)
+    }
+}

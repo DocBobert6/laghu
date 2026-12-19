@@ -1,0 +1,7 @@
+state S { count: Int = 0 }
+screen Main(state: S) {
+    column {
+        button { state.count = state.count + 1 }
+        button(label = "Tiny", size = 32.dp) { state.count = state.count + 1 }
+    }
+}

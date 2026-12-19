@@ -1,0 +1,7 @@
+// Negative: indexing a non-list state field (E3102).
+state S { count: Int = 0 }
+screen Main(state: S) {
+    column {
+        button(label = "Go") { state.count = state.count[0] }
+    }
+}

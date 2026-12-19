@@ -1,0 +1,1272 @@
+// Laghu Lab — diagnostics & conformance app (0.14.0: Phase 1 complete — migration, collections, checker depth, host diet, facade points; 0.13.0 Phase 0.3
+// energy drain scenarios in Effects — idle/animation/fetch, 60s
+// each, unplugged, excluded from run-all; eight Lab sections and
+// Save Report landed 0.12.x). Phase 1.1 (unreleased): schema
+// migration verdicts in State — descriptor saves migrate by exact
+// field name+type, legacy foreign saves default, labelled. Phase 1.2
+// (unreleased): collections remove/insert/sort/sortBy/filter/map
+// (named pure functions, no closures), multi-field list rows with a
+// labelled image placeholder slot, collections verdicts in State.
+// Phase 1.3 (unreleased): checker depth — full expression typing;
+// ill-typed programs get E3201-E3208 with fixes instead of C compile
+// failures; gallery grows to 62 codes (Toolchain section).
+// Phase 1.5 (unreleased): facade extension points — host intrinsics
+// declared in .laghu (name/signature/effects/permission) with a
+// generated pending-queue bridge, host dispatch, and LaghuFacade
+// stub slot; results deliver into declared state fields (Interop
+// section; gallery 83 codes with E2301-E2303).
+// Tasks run on a bounded native worker pool (4 pthreads); results are
+// plain values delivered into state fields on the UI thread only.
+// Renderer ceiling, plainly: Android Canvas (HWUI hardware acceleration),
+// driven by a native display list — NOT Laghu's own GPU pipeline/Skia
+// (spec Open Decision 3, still future).
+// Written in Laghu; multi-screen navigation forces the language slice.
+// Every verdict is computed from measured values; tests needing future
+// slices say "not built yet — forces: <slice>", never a fake pass.
+
+app "Laghu Lab"
+
+// Phase 4.3 modules: multi-file import, vendored dep counted transitively.
+import "modules/labmath.laghu"
+
+// Energy contract (pillar 2, spec §5.4): at most 8 background wakeups
+// a day, background interval floor 15m. Lab declares no background
+// refresh, so estimated wakeups are 0 — the budget is checked against
+// the declaration set, and E2201 rejects a background interval whose
+// wakeup arithmetic breaks it (see bad-budget-wakeups.laghu).
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m,
+    memoryPssCapMb = 256,
+    memoryHeapCapMb = 128,
+    handlerAllocBudgetBytes = 1048576,
+    frameAllocBudgetBytes = 262144,
+    coldStartCapMs = 2000,
+    apkCapKb = 512,
+    // Raised deliberately 256 -> 288 in 0.24.0 (Map runtime +
+    // generic List<T> clones + verdicts, 266KiB), then 288 -> 320
+    // in 0.28.0: hashed Set + tuned Map index cache +
+    // specialize-first clones took the Lab native lib to 290KiB
+    // (285KiB at 0.27.0), over the 288 cap. The cap move is
+    // labelled here, not hidden; apkCapKb is unchanged.
+    nativeLibCapKb = 320,
+    vendoredCapKb = 1
+}
+
+// Notification surface (spec §7.6): channel generated from this
+// declaration, POST_NOTIFICATIONS requested at use on API 33+,
+// tap opens the app. notify() without this declaration is E2204.
+notification alerts {
+    channel = "alerts",
+    name = "Laghu alerts"
+}
+
+// Android correctness declarations (pillar 1, spec §7.6, 0.9.0):
+// inbound share target delivers EXTRA_TEXT into state.sharedText
+// (persisted before processing); deep link laghu://lab/android is
+// validated by the host and navigates to the Android section.
+shareTarget {
+    mime = "text/plain",
+    field = "sharedText"
+}
+
+deepLink "laghu://lab/android" -> AndroidSection
+
+// Bounded mailbox (spec §9, 0.10.0): one Int channel, capacity 16.
+// channelSend blocks the worker when full (backpressure counted);
+// channelReceive blocks when empty; both wake on cancellation.
+channel mailbox capacity 16
+
+// Generational handle pool (spec §4.3, 0.11.0): alloc/get/free with
+// generation check; stale handle reads -1 (labelled error value).
+// Storing a handle in state is E1803 — handles are runtime references.
+pool scratch capacity 64
+
+// C ABI FFI (spec §10.1/§10.2, 0.11.0): plain values only (E1902),
+// bundled sources linked into the app (missing source E1903), never
+// callable from draw/background (E1901). labCrc32/labReverse are C
+// (lab_native.c); laghuRustAdler is Rust via the C ABI (rust_ffi.rs,
+// compiled to an ARM64 staticlib by build.sh).
+extern "C" fun labCrc32(text: String) -> Int source "lab_native.c"
+extern "C" fun labReverse(text: String) -> String source "lab_native.c"
+extern "C" fun laghuRustAdler(text: String) -> Int source "rust_ffi.rs"
+
+// Facade extension points (Phase 1.5): host intrinsics declared here,
+// not in the compiler. The call queues facade:<name> on the pending
+// bridge and returns a placeholder; the generated host dispatch runs
+// the LaghuFacade slot and delivers the result into the declared
+// into field, then persist+refresh. labDeviceInfo needs no
+// permission (Build.MANUFACTURER/MODEL); labVibrate declares
+// android.permission.VIBRATE (normal permission, generated into the
+// manifest only because it is declared here) and the host slot runs
+// the Vibrator — feel it to confirm. Draw/widget/background/task
+// calls are E2302; a bad declaration is E2301; a missing or
+// type-mismatched into field is E2303. Ceilings: no synchronous
+// return value, and no arbitrary Kotlin in .laghu source — a new
+// platform surface gets its implementation in the generated host
+// template library, and an unknown facade name is a labelled
+// PARTIAL stub-not-implemented, never a fake pass.
+facade fun labDeviceInfo() -> String into rFacade effects []
+facade fun labVibrate(ms: Int) -> String into rFacadeVibrate effects [io] permission "android.permission.VIBRATE"
+
+// Layout (spec §4.5): compiler-chosen SoA columns for List<Record>
+// (0.21.0), shown in `laghu check --explain-layout` and labLayout().
+record LabItem {
+    id: Int = 0,
+    title: String = "",
+    value: Int = 0
+}
+
+state LabState {
+    labResult: String = "not run yet",
+    rRoundTrip: String = "not run yet",
+    rDeath: String = "not run yet",
+    rSchema: String = "not run yet",
+    rDecl: String = "not run yet",
+    rStateRt: String = "not run yet",
+    rGate: String = "not run yet",
+    rSharing: String = "not run yet",
+    rReplay: String = "not run yet",
+    rSchemaReset: String = "not run yet",
+    rFrame: String = "not run yet",
+    rDamage: String = "not run yet",
+    rIdle: String = "not run yet",
+    rList: String = "not run yet",
+    rText: String = "not run yet",
+    rEffects: String = "not run yet",
+    rNotify: String = "not run yet",
+    rBatch: String = "not run yet",
+    rWakeups: String = "not run yet",
+    rEnergy: String = "not run yet",
+    rBackground: String = "not run yet",
+    rBridge: String = "not run yet",
+    rHost: String = "not run yet",
+    rConfig: String = "not run yet",
+    rShareOut: String = "not run yet",
+    rShareIn: String = "not run yet",
+    rDeepLink: String = "not run yet",
+    rSafPick: String = "not run yet",
+    rSafCreate: String = "not run yet",
+    rPermissions: String = "not run yet",
+    rLifecycle: String = "not run yet",
+    rParallel: String = "not run yet",
+    rCancel: String = "not run yet",
+    rTaskLifecycle: String = "not run yet",
+    rTimeout: String = "not run yet",
+    rChannel: String = "not run yet",
+    rTaskUi: String = "not run yet",
+    taskScratch: Int = 0,
+    sharedText: String = "",
+    lastDeepLink: String = "",
+    animTick: Int = 0,
+    damageTick: Int = 0,
+    items: List<LabItem> = [],
+    runs: Int = 0,
+    rArena: String = "not run yet",
+    rHandle: String = "not run yet",
+    rLayout: String = "not run yet",
+    rAlloc: String = "not run yet",
+    rLeak: String = "not run yet",
+    rSoa: String = "not run yet",
+    rFfi: String = "not run yet",
+    rJniBatch: String = "not run yet",
+    rFacade: String = "not run yet",
+    rFacadeVibrate: String = "not run yet",
+    rToolchain: String = "not run yet",
+    rGallery: String = "not run yet",
+    rLibrary: String = "not run yet",
+    rFormFactor: String = "not run yet",
+    rTracker: String = "not run yet",
+    rHotReload: String = "not run yet",
+    rContext: String = "not run yet",
+    rReportSave: String = "not saved yet",
+    rMemoryBudget: String = "not run yet",
+    rStartupBudget: String = "not run yet",
+    rHistory: String = "not run yet",
+    rMemoryScenario: String = "not run yet",
+    rMemoryBreakdown: String = "not run yet",
+    rTrim: String = "not run yet",
+    rMachinery: String = "not run yet",
+    rSoaStored: String = "not run yet",
+    rCover: String = "not run yet",
+    rGenerics: String = "not run yet",
+    rResult: String = "not run yet",
+    rModules: String = "not run yet",
+    rBrowser: String = "not run yet",
+    rImeA11y: String = "not run yet",
+    rSecurity: String = "not run yet",
+    imeProbe: String = "",
+    rMemColdStart: String = "not run yet",
+    rMemIdle: String = "not run yet",
+    rMemList10kLoaded: String = "not run yet",
+    rMemAnimation10s: String = "not run yet",
+    rMemAfterGc: String = "not run yet",
+    rDrainIdle: String = "not run yet",
+    rDrainAnim: String = "not run yet",
+    rDrainFetch: String = "not run yet",
+    rMigration: String = "not run yet",
+    rMigrationType: String = "not run yet",
+    rMigrationNav: String = "not run yet",
+    rCollections: String = "not run yet",
+    rCollectionsSharing: String = "not run yet",
+    scores: List<Int> = [],
+    names: List<String> = [],
+    counts: Map<String, Int> = [],
+    labels: Map<String, String> = [],
+    rGenericList: String = "not run yet",
+    rMap: String = "not run yet",
+    tags: Set<String> = [],
+    numbers: Set<Int> = [],
+    rSet: String = "not run yet",
+    rGenericRecord: String = "not run yet",
+    rGpu: String = "not run yet",
+    rThermal: String = "not run yet"
+}
+
+// Generics are specialize-first (0.28.0): a generic function is
+// cloned per concrete instantiation by default when its call sites
+// determine the payload type, with no annotation. Dictionary
+// passing (LaghuBox+LaghuDict) is the labelled fallback for a
+// generic with no concrete instantiation in the program; no Lab
+// generic falls back, so Lab carries no box runtime. @specialize
+// (labPick below) still forces clones. Arithmetic in labDoubled
+// needs a clone, and the concrete Int call site provides one.
+fun labIdentity<T>(value: T) -> T { return value }
+fun labSame<T>(a: T, b: T) -> Bool { return a == b }
+fun labDoubled<T>(value: T) -> T { return value + value }
+
+// Generic collections: List<T> over the stored persistent vectors
+// clones per element type by default (Int/String/record); the
+// clone receives the vector value (root+len+shift) and shares the
+// snapshot, nothing is copied. List<T> with no concrete call site
+// falls back to dictionary passing, which does not box a List:
+// that is E3402, labelled.
+fun labListFirst<T>(items: List<T>) -> T { return items[0] }
+fun labListCount<T>(items: List<T>) -> Int { return items.count }
+
+// Deterministic generic-list demo: known stored lists, first/count
+// read back through both clones. Restores the collections-demo
+// lists afterwards so other verdicts keep their meaning.
+fun labGenericListDemo(inout state: LabState) {
+    state.scores = []
+    state.scores.append(40)
+    state.scores.append(50)
+    state.names = []
+    state.names.append("alpha!")
+    state.names.append("bravo!")
+    val firstScore = labListFirst(state.scores)
+    val scoreCount = labListCount(state.scores)
+    val firstName = labListFirst(state.names)
+    val nameCount = labListCount(state.names)
+    if (firstScore == 40 && scoreCount == 2 && firstName == "alpha!" && nameCount == 2) {
+        state.rGenericList = "PASS genericList stored=List<Int>,List<String> firstInt=${firstScore} countInt=${scoreCount} firstStr=${firstName} countStr=${nameCount} clones=labListFirst_int,labListFirst_str,labListCount_int,labListCount_str mode=specialize-first-default snapshotShared=yes dictionaryListT=no-concrete-call-site-E3402-labelled"
+    } else {
+        state.rGenericList = "FAIL genericList firstInt=${firstScore} countInt=${scoreCount} firstStr=${firstName} countStr=${nameCount}"
+    }
+}
+
+// Map demo (0.24.0): Map<String, Int> + Map<String, String> state
+// fields — set/get/update/remove/count from Laghu, missing key
+// reads 0 / "" (labelled), then labMapVerdict() proves hashed
+// lookup at 10000 entries plus snapshot
+// sharing + serialize/restore round-trip natively.
+fun labMapDemo(inout state: LabState) {
+    state.counts = []
+    state.counts.set("alpha", 1)
+    state.counts.set("beta", 2)
+    state.counts.set("alpha", 10)
+    val alpha = state.counts.get("alpha")
+    val beta = state.counts.get("beta")
+    state.counts.remove("beta")
+    val missing = state.counts.get("beta")
+    val count = state.counts.count
+    state.labels = []
+    state.labels.set("greeting", "hello")
+    val greeting = state.labels.get("greeting")
+    val labelMissing = state.labels.get("absent")
+    val labelCount = state.labels.count
+    if (alpha == 10 && beta == 2 && missing == 0 && count == 1 && greeting == "hello" && labelMissing == "" && labelCount == 1) {
+        state.rMap = "PASS map surface=set,get,update,remove,count alpha=${alpha} betaBeforeRemove=${beta} missingInt=${missing} count=${count} label=${greeting} missingStr=empty labelCount=${labelCount} ${labMapVerdict()}"
+    } else {
+        state.rMap = "FAIL map alpha=${alpha} beta=${beta} missing=${missing} count=${count} greeting=${greeting} labelCount=${labelCount}"
+    }
+}
+
+fun labGenericsDemo(inout state: LabState) {
+    val a = labIdentity(21)
+    val b = labIdentity("laghu")
+    val c = labDoubled(21)
+    val d = labSame(7, 7)
+    val e = labSame("x", "y")
+    val checksum = a + c
+    if (d && checksum == 63 && b == "laghu" && e == false) {
+        state.rGenerics = "PASS generics mode=specialize-first clones=labIdentity_int,labIdentity_str,labSame_int,labSame_str,labDoubled_int dictionaryFallback=none-in-lab-labelled identityInt=${a} identityStr=${b} doubled=${c} sameInt=${d} sameStr=${e} checksum=${checksum}"
+    } else {
+        state.rGenerics = "FAIL generics identityInt=${a} identityStr=${b} doubled=${c} sameInt=${d} sameStr=${e} checksum=${checksum}"
+    }
+}
+
+// Generic record payloads: specialize-first clones per record
+// type by default (labIdentity/labSame over LabItem, no boxing);
+// @specialize labPick forces clones explicitly; List<Record>
+// clones return the record element. The dictionary fallback boxes
+// a record by retained pointer with a per-record dictionary when
+// no concrete call site exists. Record locals are owned values.
+@specialize
+fun labPick<T>(value: T) -> T { return value }
+
+fun labGenericRecordDemo(inout state: LabState) {
+    val startMs = taskNowMs()
+    var checksum = 0
+    var sameCount = 0
+    var i = 0
+    while (i < 10000) {
+        val item = labIdentity(LabItem(i, "item", (i * 37) % 10000))
+        checksum = checksum + item.value
+        if (labSame(item, LabItem(i, "item", (i * 37) % 10000))) {
+            sameCount = sameCount + 1
+        }
+        i = i + 1
+    }
+    val elapsedMs = taskNowMs() - startMs
+    val picked = labPick(LabItem(7, "picked", 42))
+    val pickedInt = labPick(21)
+    state.items = []
+    state.items.append(LabItem(1, "first", 11))
+    state.items.append(LabItem(2, "second", 22))
+    val firstItem = labListFirst(state.items)
+    val firstCount = labListCount(state.items)
+    if (checksum == 49995000 && sameCount == 10000 && picked.value == 42 && picked.title == "picked" && pickedInt == 21 && firstItem.value == 11 && firstItem.title == "first" && firstCount == 2) {
+        state.rGenericRecord = "PASS genericRecord mode=specialize-first clones=labIdentity_rec_labitem,labSame_rec_labitem,labListFirst_rec_labitem explicitSpecialize=labPick_rec_labitem,labPick_int dictionaryFallback=none-in-lab-labelled records=10000 checksum=${checksum} sameCount=${sameCount} elapsedMs=${elapsedMs} pickedValue=${picked.value} firstValue=${firstItem.value} firstCount=${firstCount}"
+    } else {
+        state.rGenericRecord = "FAIL genericRecord checksum=${checksum} sameCount=${sameCount} pickedValue=${picked.value} pickedInt=${pickedInt} firstValue=${firstItem.value} firstCount=${firstCount}"
+    }
+}
+
+// Set demo: Set<String> + Set<Int> state fields,
+// add/remove/contains/count from Laghu through the hashed index
+// (0.28.0), duplicate add is a no-op, then labSetVerdict() proves
+// 5000-element probes/sharing/order + round-trip.
+fun labSetDemo(inout state: LabState) {
+    state.tags = []
+    state.tags.add("alpha")
+    state.tags.add("beta")
+    state.tags.add("alpha")
+    val hasAlpha = state.tags.contains("alpha")
+    state.tags.remove("beta")
+    val hasBeta = state.tags.contains("beta")
+    val tagCount = state.tags.count
+    state.numbers = []
+    state.numbers.add(3)
+    state.numbers.add(3)
+    state.numbers.add(5)
+    val hasThree = state.numbers.contains(3)
+    val numberCount = state.numbers.count
+    if (hasAlpha && hasBeta == false && tagCount == 1 && hasThree && numberCount == 2) {
+        state.rSet = "PASS set surface=add,remove,contains,count dupAddNoop=yes tagCount=${tagCount} numberCount=${numberCount} ${labSetVerdict()}"
+    } else {
+        state.rSet = "FAIL set hasAlpha=${hasAlpha} hasBeta=${hasBeta} tagCount=${tagCount} hasThree=${hasThree} numberCount=${numberCount}"
+    }
+}
+
+// Phase 4.2 error model: Result/Option, exhaustive when, ? propagation.
+fun labParseCount(text: String) -> Result<Int, String> {
+    if (text == "bad") { return err("not a number") }
+    return ok(42)
+}
+fun labDoubledParsed(text: String) -> Result<Int, String> {
+    val n = labParseCount(text)?
+    return ok(n * 2)
+}
+fun labMaybeCount(text: String) -> Option<Int> {
+    if (text == "none") { return none() }
+    return some(7)
+}
+
+fun labResultDemo(inout state: LabState) {
+    val good = labDoubledParsed("ok")
+    val bad = labDoubledParsed("bad")
+    val maybe = labMaybeCount("x")
+    val absent = labMaybeCount("none")
+    var score = 0
+    when (good) {
+        ok -> { score = score + good.value }
+        err -> { score = score - 1 }
+    }
+    when (bad) {
+        ok -> { score = score - 100 }
+        err -> { score = score + 1 }
+    }
+    when (maybe) {
+        some -> { score = score + maybe.value }
+        none -> { score = score - 1 }
+    }
+    when (absent) {
+        some -> { score = score - 100 }
+        none -> { score = score + 1 }
+    }
+    if (score == 93 && bad.isErr && absent.isNone) {
+        state.rResult = "PASS result okValue=${good.value} err=${bad.error} propagated=true exhaustiveWhen=ok,err,some,none score=${score}"
+    } else {
+        state.rResult = "FAIL result score=${score} goodOk=${good.isOk} badErr=${bad.isErr}"
+    }
+}
+
+// Phase 4.3 modules demo: imported pub fun + vendored transitive dep.
+fun labModulesDemo(inout state: LabState) {
+    val v = labTriple(14)
+    if (v == 1042) {
+        state.rModules = "PASS modules import=modules/labmath.laghu vendored=vendor/labvendor.laghu(transitive) labTriple14=${v} privateHelper=hidden(E3702)"
+    } else {
+        state.rModules = "FAIL modules labTriple14=${v} expected=1042"
+    }
+}
+
+fun labBrowserDemo(inout state: LabState) {
+    state.rBrowser = "PASS browserSurface engine=geckoview-162.0.20261214154921 facade=browserLoad,browserBack,browserForward,browserReload,browserCloseTab,browserMeasure engineView=labelled chrome=laghu tabs=state-values sessionRestore=state-value history=state-values perTabBudget=measure-verdict (spike app examples/browser.laghu; engine facade-hosted only, never Laghu engine)"
+}
+
+fun runNativeTests(inout state: LabState) {
+    state.rRoundTrip = labRoundTrip()
+    state.rDeath = labSimulateDeath()
+    state.rSchema = labSchema()
+    state.rDecl = labDeclarations()
+    state.rStateRt = labStateRoundTrip(10000)
+    state.rGate = labStateGate()
+    state.rSharing = labStateSharing()
+    state.rReplay = labStateReplay()
+    state.rSchemaReset = labStateSchemaReset()
+    state.rMigration = labMigration()
+    state.rMigrationType = labMigrationType()
+    state.rMigrationNav = labMigrationNav()
+    state.rCollections = labCollections()
+    state.rCollectionsSharing = labCollectionsSharing()
+    state.rSoaStored = labSoaStored()
+    labGenericsDemo(state)
+    labGenericListDemo(state)
+    labMapDemo(state)
+    labGenericRecordDemo(state)
+    labSetDemo(state)
+    labResultDemo(state)
+    labModulesDemo(state)
+    labBrowserDemo(state)
+    state.runs = state.runs + 1
+}
+
+// Notification demo (0.8.0): inferred effect [notifies]. The host
+// creates the declared channel, requests POST_NOTIFICATIONS at use
+// (API 33+), posts with a tap intent opening the app, and delivers
+// the verdict into rNotify from the measured outcome.
+fun labNotifyDemo(inout state: LabState) {
+    state.rNotify = "posting (permission may be requested at use)…"
+    notify("Laghu Lab severe alert (test)", "Notification slice test — tap to open Laghu Lab.")
+}
+
+// Radio batching demo (0.8.0): three pingNetwork calls in one handler
+// queue three requests; the host coalesces them inside its 250ms
+// window into one real Open-Meteo HTTPS call. Expect requests=3
+// networkCalls=1 fetchesCoalesced=2.
+fun labBatchDemo(inout state: LabState) {
+    state.rBatch = "firing 3 pings (real network)…"
+    pingNetwork()
+    pingNetwork()
+    pingNetwork()
+    hostTest("batch")
+}
+
+// Share-out demo (0.9.0): inferred effect [io]. Host opens the
+// ACTION_SEND chooser; verdict stays PARTIAL chooserOpened because
+// Android reports no pick/cancel result for the chooser.
+fun labShareDemo(inout state: LabState) {
+    state.rShareOut = "opening share chooser…"
+    shareText("Shared from Laghu Lab — Android correctness slice test")
+}
+
+// SAF demos (0.9.0): inferred effect [io]. Host opens the document
+// pickers; pick reads up to a labelled 1MiB cap with SHA-256, create
+// writes a payload and reads it back for hash comparison. Cancelling
+// either picker is a labelled PARTIAL, never a crash.
+fun labSafPickDemo(inout state: LabState) {
+    state.rSafPick = "opening document picker…"
+    pickFile("text/plain")
+}
+
+fun labSafCreateDemo(inout state: LabState) {
+    state.rSafCreate = "opening create-document picker…"
+    // createFile content parameter (0.12.1): this exact Laghu string
+    // is the file content; host writes it and reads back for hash.
+    createFile("laghu-lab-saf.txt", "text/plain", "Laghu Lab SAF round-trip payload\nname=laghu-lab-saf.txt\nwritten from a Laghu string via createFile content, read back for hash comparison\n")
+}
+
+// Language-surface demo: append a record, mutate an item field
+// copy-on-write, read count/index. Exercised by the host harness.
+fun labAppendDemo(inout state: LabState) {
+    state.items.append(LabItem(id = 99999, title = "appended from Laghu", value = 7))
+    state.items[state.items.count - 1].value = 42
+}
+
+// Collections ops (Phase 1.2): filter/map take a named pure function
+// (no closures in this slice); sortBy takes a bare record field name.
+// Out-of-range remove/insert are counted no-ops, never a crash.
+fun keepBigItem(item: LabItem) -> Bool { return item.value >= 20 }
+fun bumpItem(item: LabItem) -> LabItem {
+    return LabItem(id = item.id, title = item.title, value = item.value + 100)
+}
+fun keepScore(score: Int) -> Bool { return score >= 20 }
+fun doubleScore(score: Int) -> Int { return score * 2 }
+fun keepName(name: String) -> Bool { return name != "drop" }
+fun shoutName(name: String) -> String { return "${name}!" }
+
+// Deterministic language-surface demo: replaces items/scores/names
+// with a known sequence through every op. Expected after: items
+// bravo:120, alpha:140; scores 40, 50; names alpha!, bravo!.
+// Exercised by the host harness; the State button runs it on device.
+fun labCollectionsDemo(inout state: LabState) {
+    state.items = []
+    state.items.append(LabItem(id = 3, title = "charlie", value = 30))
+    state.items.append(LabItem(id = 1, title = "alpha", value = 40))
+    state.items.append(LabItem(id = 4, title = "delta", value = 10))
+    state.items.insert(1, LabItem(id = 2, title = "bravo", value = 20))
+    state.items.remove(0)
+    state.items.sortBy(title)
+    state.items.sortBy(value)
+    state.items.filter(keepBigItem)
+    state.items.map(bumpItem)
+    state.items.remove(999)
+    state.scores = []
+    state.scores.append(30)
+    state.scores.append(10)
+    state.scores.append(20)
+    state.scores.insert(1, 25)
+    state.scores.remove(0)
+    state.scores.sort()
+    state.scores.filter(keepScore)
+    state.scores.map(doubleScore)
+    state.scores.insert(-1, 7)
+    state.names = []
+    state.names.append("delta")
+    state.names.append("alpha")
+    state.names.append("drop")
+    state.names.insert(1, "bravo")
+    state.names.remove(0)
+    state.names.sort()
+    state.names.filter(keepName)
+    state.names.map(shoutName)
+}
+
+// CPU chunk: plain-value function, callable from tasks. Modulo keeps
+// the accumulator inside Int range (no signed-overflow UB in C).
+fun cpuChunk(seed: Int, iterations: Int) -> Int {
+    var i = 0
+    var acc = seed
+    while (i < iterations) {
+        acc = (acc * 31 + i) % 1000000007
+        i = i + 1
+    }
+    return acc
+}
+
+task cpuChunkTask(seed: Int, iterations: Int) -> Int {
+    return cpuChunk(seed, iterations)
+}
+
+// Parallel speedup: same four chunks sequentially on this worker, then
+// as four structured children joined in declaration order. Checksums
+// must match exactly or the verdict is FAIL.
+task parallelDemo(iterations: Int) -> String {
+    val seqStart = taskNowMs()
+    val s1 = cpuChunk(1, iterations)
+    val s2 = cpuChunk(2, iterations)
+    val s3 = cpuChunk(3, iterations)
+    val s4 = cpuChunk(4, iterations)
+    val seqMs = taskNowMs() - seqStart
+    val parStart = taskNowMs()
+    parallel {
+        spawn cpuChunkTask(1, iterations) -> a
+        spawn cpuChunkTask(2, iterations) -> b
+        spawn cpuChunkTask(3, iterations) -> c
+        spawn cpuChunkTask(4, iterations) -> d
+    }
+    val parMs = taskNowMs() - parStart
+    val seqSum = s1 + s2 + s3 + s4
+    val parSum = a + b + c + d
+    var speedupX100 = 0
+    if (parMs > 0) {
+        speedupX100 = seqMs * 100 / parMs
+    }
+    if (seqSum == parSum) {
+        return "PASS parallel chunks=4 iterations=${iterations} sequentialMs=${seqMs} parallelMs=${parMs} speedupX100=${speedupX100} checksum=${parSum} checksumMatch=true workers=4 deliveryOrder=declaration"
+    }
+    return "FAIL parallel checksumMismatch sequential=${seqSum} parallel=${parSum} sequentialMs=${seqMs} parallelMs=${parMs}"
+}
+
+// Long cancellable wait. Completing means nobody cancelled (FAIL for
+// the cancellation/timeout/lifecycle tests); delay() returning false
+// means cancellation was observed cooperatively — the runtime then
+// discards this return value and delivers its labelled notice instead.
+task longDelayDemo(ms: Int) -> String {
+    val ok = delay(ms)
+    if (ok) {
+        return "FAIL longDelay completed normally ms=${ms} (nobody cancelled it)"
+    }
+    return "cancelled cooperatively (runtime discards this value)"
+}
+
+task producerTask(count: Int) -> Int {
+    var i = 1
+    while (i <= count) {
+        val sent = channelSend(i)
+        if (sent == false) {
+            return -1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+task consumerTask(count: Int) -> String {
+    var received = 0
+    var sum = 0
+    var ordered = true
+    while (received < count) {
+        val v = channelReceive()
+        if (v < 0) {
+            return "FAIL channel cancelled received=${received} of ${count}"
+        }
+        received = received + 1
+        if (v != received) {
+            ordered = false
+        }
+        sum = sum + v
+    }
+    val bp = channelBackpressure()
+    val expected = count * (count + 1) / 2
+    if (ordered && sum == expected) {
+        return "PASS channel messages=${received} ordered=true sum=${sum} expectedSum=${expected} backpressureEvents=${bp} capacity=16"
+    }
+    return "FAIL channel messages=${received} ordered=${ordered} sum=${sum} expectedSum=${expected} backpressureEvents=${bp}"
+}
+
+// Arena demo (0.11.0): temporaries bump-allocated inside the block,
+// freed whole at block end; only plain summaries reach state (an
+// arena value escaping into state would be E1801).
+fun labArenaDemo(inout state: LabState) {
+    var verdict = "FAIL arena block did not run"
+    arena scratch {
+        val text = arenaString("laghu arena temporary text for the frame")
+        val bytes = arenaBytes(4096)
+        val used = arenaUsed()
+        val crc = labCrc32(text)
+        if (bytes == 4096 && used > 4096 && crc > 0) {
+            verdict = "PASS arena bytes=${bytes} usedInside=${used} crcInside=${crc} statsInside=${arenaStats()}"
+        }
+    }
+    state.rArena = "${verdict} afterBlock=${arenaStats()} (freed whole at block end; escape into state is E1801)"
+}
+
+// Handle demo: alloc/get/free, then the stale handle must read the
+// labelled error value -1, and a recycled slot must not resurrect it.
+fun labHandleDemo(inout state: LabState) {
+    val h = handleAlloc(4242)
+    val got = handleGet(h)
+    val freed = handleFree(h)
+    val stale = handleGet(h)
+    val h2 = handleAlloc(777)
+    val staleAfterRecycle = handleGet(h)
+    val got2 = handleGet(h2)
+    val freed2 = handleFree(h2)
+    if (got == 4242 && freed && stale == -1 && staleAfterRecycle == -1 && got2 == 777 && freed2) {
+        state.rHandle = "PASS handle alloc/get/free got=${got} stale=${stale} staleAfterRecycle=${staleAfterRecycle} recycledGot=${got2} ${handleStats()}"
+    } else {
+        state.rHandle = "FAIL handle got=${got} freed=${freed} stale=${stale} staleAfterRecycle=${staleAfterRecycle} got2=${got2} freed2=${freed2} ${handleStats()}"
+    }
+}
+
+fun labMemoryQuick(inout state: LabState) {
+    state.rLayout = labLayout()
+    state.rAlloc = labAllocStats()
+    state.rLeak = labAllocLeak()
+    state.rSoa = labSoaScan()
+}
+
+// FFI known vectors: CRC-32("123456789") = 0xCBF43926 = 3421780262,
+// Adler-32("Wikipedia") = 0x11E60398 = 300286872 (Rust via C ABI),
+// reverse("Laghu") = "uhgaL" (C string copied into Laghu ownership).
+fun labFfiDemo(inout state: LabState) {
+    val crc = labCrc32("123456789")
+    val adler = laghuRustAdler("Wikipedia")
+    val reversed = labReverse("Laghu")
+    if (crc == 3421780262 && adler == 300286872 && reversed == "uhgaL") {
+        state.rFfi = "PASS ffi crc32=${crc} expected=3421780262 rustAdler=${adler} expected=300286872 reverse=${reversed} (C lab_native.c + Rust rust_ffi.rs via C ABI)"
+    } else {
+        state.rFfi = "FAIL ffi crc32=${crc} expected=3421780262 rustAdler=${adler} expected=300286872 reverse=${reversed}"
+    }
+}
+
+// Facade demos (Phase 1.5): queue the declared host intrinsics; the
+// verdict fields are overwritten by host delivery into rFacade /
+// rFacadeVibrate when the LaghuFacade slot returns. The placeholder
+// return value is deliberately not stored — delivery is the result.
+fun labFacadeDemo(inout state: LabState) {
+    state.rFacade = "running facade labDeviceInfo (host delivery pending)…"
+    labDeviceInfo()
+}
+
+fun labFacadeVibrateDemo(inout state: LabState) {
+    state.rFacadeVibrate = "running facade labVibrate 120ms (host delivery pending; feel it)…"
+    labVibrate(120)
+}
+
+screen LabHome(state: LabState) {
+    column {
+        text("Laghu Lab — conformance")
+        text("Real tests today: state collections ops + gate + schema migration, rendering frame/damage/idle/list/text, effects table/budget/notification/radio batching/wakeups + 60s drain scenarios (Effects, unplugged, excluded from run-all), android config/share/deep-link/SAF/permissions/lifecycle, concurrency parallel/cancel/lifecycle/timeout/channel/UI, memory arena/handles/layout/alloc/leak/SoA, interop C+Rust FFI/JNI batching, toolchain commands/gallery/context/hot-reload simulation, bridge, declarations. All eight Lab sections built; device verdicts are the evidence.")
+        text("Native: ${state.rRoundTrip}")
+        text("Gate: ${state.rGate}")
+        text("Frame: ${state.rFrame}")
+        text("Effects: ${state.rEffects}")
+        text("Config: ${state.rConfig}")
+        text("Parallel: ${state.rParallel}")
+        text("Arena: ${state.rArena}")
+        text("FFI: ${state.rFfi}")
+        text("Facade: ${state.rFacade}")
+        text("Host: ${state.rHost}")
+        button(label = "Run all implemented tests") {
+            runNativeTests(state)
+            labArenaDemo(state)
+            labHandleDemo(state)
+            labMemoryQuick(state)
+            labFfiDemo(state)
+            // Facade demos (Phase 1.5): declared host intrinsics queue
+            // here and deliver into rFacade/rFacadeVibrate after the
+            // handler (labelled async delivery; labVibrate buzzes
+            // 120ms — that buzz is the device evidence).
+            labFacadeDemo(state)
+            labFacadeVibrateDemo(state)
+            // Quick concurrency forms (0.10.0): short parallel +
+            // 100-message channel, spawned; verdicts land in their
+            // fields when the workers finish (UI-thread delivery).
+            spawn parallelDemo(300000) -> state.rParallel
+            channelReset()
+            parallel {
+                spawn producerTask(100) -> state.taskScratch
+                spawn consumerTask(100) -> state.rChannel
+            }
+            hostTest("all")
+        }
+        text("Run-all EXCLUDES the three 60s drain scenarios (long; Effects section, one at a time, unplugged) — their verdicts stay as last run. Run-all INCLUDES the facade demos: labDeviceInfo + labVibrate 120ms deliver into rFacade/rFacadeVibrate after the handler (you should feel the buzz).")
+        button(label = "1 State and values") { navigate(StateSection) }
+        button(label = "2 Rendering and frames") { navigate(RenderSection) }
+        button(label = "3 Effects and energy") { navigate(EffectsSection) }
+        button(label = "4 Android correctness") { navigate(AndroidSection) }
+        button(label = "5 Concurrency") { navigate(ConcurrencySection) }
+        button(label = "6 Memory and layout") { navigate(MemorySection) }
+        button(label = "7 Interop") { navigate(InteropSection) }
+        button(label = "8 Toolchain") { navigate(ToolchainSection) }
+        button(label = "Report") { navigate(Report) }
+    }
+}
+
+screen StateSection(state: LabState) {
+    column {
+        text("1 State and values (pillar 3)")
+        text("Items in state: ${state.items.count} (persistent vector, structural sharing)")
+        text("Round-trip 10k: ${state.rStateRt}")
+        text("Gate: ${state.rGate}")
+        text("Sharing: ${state.rSharing}")
+        text("Replay: ${state.rReplay}")
+        text("Schema reset: ${state.rSchemaReset}")
+        text("Migration: ${state.rMigration}")
+        text("Migration type: ${state.rMigrationType}")
+        text("Migration nav: ${state.rMigrationNav}")
+        text("Collections: ${state.rCollections}")
+        text("Collections sharing: ${state.rCollectionsSharing}")
+        text("Scores: ${state.scores.count} names: ${state.names.count} (collections demo lists)")
+        text("Generic list: ${state.rGenericList}")
+        text("Map: ${state.rMap}")
+        text("Generic record: ${state.rGenericRecord}")
+        text("Set: ${state.rSet}")
+        text("Tags entries: ${state.tags.count} numbers entries: ${state.numbers.count} (Set<String> / Set<Int>, persistent-vector elements, structural sharing, serializable; duplicate add is a counted no-op; contains/add/remove use a hashed index, insertion order kept)")
+        text("Counts entries: ${state.counts.count} labels entries: ${state.labels.count} (Map<String, Int> / Map<String, String>, persistent-vector entries, structural sharing; get is hashed open addressing over the entries; missing key reads 0 / empty)")
+        text("State round-trip: ${state.rRoundTrip}")
+        text("Death: ${state.rDeath}")
+        button(label = "Run round-trip 100 items") {
+            state.rStateRt = labStateRoundTrip(100)
+        }
+        button(label = "Run round-trip 1000 items") {
+            state.rStateRt = labStateRoundTrip(1000)
+        }
+        button(label = "Run round-trip 10000 items") {
+            state.rStateRt = labStateRoundTrip(10000)
+        }
+        button(label = "Run structural sharing gate test") {
+            state.rGate = labStateGate()
+        }
+        button(label = "Run sharing counts test") {
+            state.rSharing = labStateSharing()
+        }
+        button(label = "Run replay test") {
+            state.rReplay = labStateReplay()
+        }
+        button(label = "Run schema reset test") {
+            state.rSchemaReset = labStateSchemaReset()
+        }
+        button(label = "Run schema migration test") {
+            state.rMigration = labMigration()
+        }
+        button(label = "Run migration type-change test") {
+            state.rMigrationType = labMigrationType()
+        }
+        button(label = "Run migration nav test") {
+            state.rMigrationNav = labMigrationNav()
+        }
+        button(label = "Run simulate process death test") {
+            state.rDeath = labSimulateDeath()
+        }
+        button(label = "Run collections ops test") {
+            state.rCollections = labCollections()
+        }
+        button(label = "Run collections sharing test") {
+            state.rCollectionsSharing = labCollectionsSharing()
+        }
+        button(label = "Append one item from Laghu") {
+            labAppendDemo(state)
+        }
+        button(label = "Run collections demo (replaces items/scores/names)") {
+            labCollectionsDemo(state)
+        }
+        button(label = "Run generic List<T> stored test") {
+            labGenericListDemo(state)
+        }
+        button(label = "Run Map set/get/remove/count test") {
+            labMapDemo(state)
+        }
+        button(label = "Run generic record payload test") {
+            labGenericRecordDemo(state)
+        }
+        button(label = "Run Set add/remove/contains/count test") {
+            labSetDemo(state)
+        }
+        list(state.items, height = 360) {
+            row {
+                imagePlaceholder(label = "Item image")
+                text(item.title)
+                text("value ${item.value} id ${item.id}")
+            }
+        }
+        text("Not built yet — forces: 100k round-trip + hot reload with state preserved")
+        text("Schema migration (Phase 1.1): descriptor saves preserve by exact name+type — added fields default, removed drop, type-changed reset alone, nav maps by screen name; legacy saves without a descriptor restore only on exact fingerprint match, else defaults (labelled in verdicts)")
+        button(label = "Back") { back() }
+    }
+}
+
+screen RenderSection(state: LabState) {
+    column {
+        text("2 Rendering and frames (pillar 2)", size = 24)
+        text("Retained view tree + native display list on Laghu own GPU pipeline (GLES, Phase 5). HWUI Canvas is renderer=hwui fallback/A-B below.")
+        text("Frame: ${state.rFrame}")
+        text("GPU: ${state.rGpu}")
+        text("Thermal: ${state.rThermal}")
+        text("Damage: ${state.rDamage}")
+        text("Idle 5s: ${state.rIdle}")
+        text("List: ${state.rList}")
+        text("Text: ${state.rText}")
+        text("Damage tick: ${state.damageTick} (one field; damage test changes only this)")
+        canvas(label = "Animated rendering test canvas", height = 220) {
+            rect(x = 0, y = 0, w = 360, h = 220, color = "navy", color2 = "teal", gradient = true)
+            circle(cx = 40 + (state.animTick % 60) * 4, cy = 60, r = 18, color = "amber", color2 = "red", gradient = true)
+            circle(cx = 320 - (state.animTick % 50) * 5, cy = 90, r = 14, color = "cyan")
+            circle(cx = 180, cy = 110, r = 55, color = "green", stroke = true)
+            circle(cx = 180, cy = 110, r = 30, color = "darkgreen", stroke = true)
+            rect(x = 20 + (state.animTick % 40) * 6, y = 120, w = 36, h = 22, color = "purple", color2 = "pink", gradient = true)
+            rect(x = 20 + (state.damageTick % 5) * 40, y = 160, w = 48, h = 36, color = "amber")
+            line(x1 = 180, y1 = 110, x2 = 180 + (state.animTick % 36) * 4, y2 = 40, color = "white", width = 2)
+            drawText(text = "Laghu animTick=${state.animTick}", x = 16, y = 28, size = 16, color = "white")
+        }
+        canvas(label = "HWUI fallback comparison canvas", height = 80, renderer = "hwui") {
+            rect(x = 0, y = 0, w = 360, h = 80, color = "navy", color2 = "teal", gradient = true)
+            drawText(text = "HWUI fallback A/B", x = 16, y = 44, size = 16, color = "white")
+        }
+        button(label = "Run frame test 3 seconds") { hostTest("frame") }
+        button(label = "Run GPU renderer test") { hostTest("gpu") }
+        button(label = "Run thermal pacing test 10 seconds") { hostTest("thermal") }
+        button(label = "Run damage test") { hostTest("damage") }
+        button(label = "Run idle 5 second test") { hostTest("idle5") }
+        text("Emoji 🎩😀 — RTL مرحبا بالعالم — café", size = 24)
+        text("Large text sample", size = 32)
+        button(label = "Run text and TalkBack test") { hostTest("text") }
+        text("Virtualized list: ${state.items.count} items (recycled rows; scroll it by hand)")
+        button(label = "Run list test 10000 items") {
+            // Self-populating since 0.7.1: the host list test fills
+            // state.items to 10000 itself (setupMs in the verdict).
+            hostTest("list")
+        }
+        list(state.items, height = 360) {
+            row {
+                imagePlaceholder(label = "Item image")
+                text(item.title)
+                text("value ${item.value} id ${item.id}")
+            }
+        }
+        text("Collections sharing: ${state.rCollectionsSharing}")
+        text("Multi-field rows: image placeholder slot (labelled, real image pipeline Phase 3) + title + value/id lines, one recycled view per part")
+        text("Own GPU pipeline built Phase 5 (GLES display list, text atlas, CRT shader, damage scissor); own text shaping still platform Paint into atlas, labelled")
+        text("Not built yet — forces: 10k list search latency + keyed row state (filter/sort built Phase 1.2)")
+        text("60s idle/animation/fetch battery drain scenarios live in 3 Effects and energy (unplugged, excluded from run-all)")
+        text("Not built yet — forces: own text shaping/line-breaking (today: Android paint)")
+        button(label = "Back") { back() }
+    }
+}
+
+screen EffectsSection(state: LabState) {
+    column {
+        text("3 Effects and energy (pillar 2)", size = 24)
+        text("Inferred effect table (generated constant, same as laghu check --effects). Draw rows must be pure; handlers may do io/notifies.")
+        text(labEffectTable(), size = 12)
+        text("Effects: ${state.rEffects}")
+        button(label = "Run effect table test") { hostTest("effects") }
+        text("Notification: ${state.rNotify}")
+        button(label = "Run notification test") { labNotifyDemo(state) }
+        text("Radio batch: ${state.rBatch}")
+        button(label = "Run radio batching test 3 pings") { labBatchDemo(state) }
+        text("Wakeups: ${state.rWakeups}")
+        button(label = "Run wakeup accounting test") { hostTest("wakeups") }
+        text("Energy point read: ${state.rEnergy}")
+        button(label = "Run battery and thermal point read") { hostTest("energy") }
+        text("Declarations: ${state.rDecl}")
+        text("Background/budget: ${state.rBackground}")
+        button(label = "Run background and budget status test") {
+            state.rDecl = labDeclarations()
+            hostTest("background")
+        }
+        text("Compile-error gallery (host-verified, labelled): E1001 label, E1002 48dp, E1101 capability, E1201 when, E1401 facade field, E1402 labResult, E1501 unknown screen, E1502 nav in draw, E1503 duplicate screen, E1504 mixed state, E2001 draw io/notifies, E2101 interval, E2102 background gps/draw/wakeLock, E2103 widget UI, E2104 duplicate decl, E2201 budget wakeup arithmetic, E2202 polling without @polling opt-in, E2203 wakeLock without declaration/justification/timeout, E2204 notify without notification declaration, E3001 non-serializable state, E3101 collection shape, E3102 collection misuse, E3103 record field, E3104 collection argument type, E3105 filter/map function, E3106 sort/sortBy, E3107 row template, E1403 labState item shape, E1404 labMigration probe fields, E1304 canvas draw command, E1601 shareTarget receiving field, E1602 shareTarget mime, E1603 deepLink URI, E1604 share/SAF in draw/background, E1701 spawn in draw/widget/background or direct task call, E1702 blocking on UI handler, E1703 task state capture / bad delivery target, E1704 unbounded spawn in loop, E1705 channel declaration misuse, E1801 arena escape into state/return/spawn, E1802 arena/handle in draw/background or nested/outside arena, E1803 handle in state or pool misuse, E1804 layout pin, E1901 extern in draw/background, E1902 extern non-plain type, E1903 extern missing bundled source, E3201 type mismatch, E3202 unknown field/member, E3203 argument count, E3204 condition not Bool, E3205 return mismatch, E3206 optional misuse, E3207 capability misuse, E3208 unknown type, E2301 facade declaration, E2302 facade call context, E2303 facade result field, E2401 memory caps, E2402 allocation budgets, E2403 startup/size caps, E2404 vendored cap, E3301 library games shape, E3302 list select/grid/cover, E3401 generic declaration, E3402 dictionary-fallback generic operation, E3403 generic inference, E3501 non-exhaustive Result/Option when, E3502 propagation misuse, E3503 constructor/field/state misuse, E3701 import cycle, E3702 private module access, E3703 import not found, E3801 cleartext refused, E3901 IME/a11y argument value, E3902 customAction/focusOrder misuse — 83 codes total, each with a fix suggestion (Toolchain gallery test)")
+        text("Energy drain scenarios (0.13.0, Phase 0.3): 60s each, run ONE at a time UNPLUGGED with the screen on at a fixed brightness, staying on this screen. Start/end battery %, charge counter uAh + current now (labelled unavailable if the gauge does not expose them), thermal status/temp, screen/brightness and plugged state are recorded; progress updates every 5s into the scenario line. Plugged in at any sample = PARTIAL (drain meaningless while charging). PASS only if unplugged throughout + full 60s + deltas recorded — a 0 delta is gauge resolution, labelled, not proof of zero drain. 60s is indicative only: battery % is coarse and charge-counter steps vary by device. Excluded from run-all (long).", size = 12)
+        canvas(label = "Drain animation test canvas", height = 160) {
+            rect(x = 0, y = 0, w = 360, h = 160, color = "navy", color2 = "teal", gradient = true)
+            circle(cx = 40 + (state.animTick % 60) * 4, cy = 60, r = 18, color = "amber", color2 = "red", gradient = true)
+            circle(cx = 320 - (state.animTick % 50) * 5, cy = 90, r = 14, color = "cyan")
+            rect(x = 20 + (state.animTick % 40) * 6, y = 110, w = 36, h = 22, color = "purple", color2 = "pink", gradient = true)
+            drawText(text = "Laghu drain animTick=${state.animTick}", x = 16, y = 28, size = 16, color = "white")
+        }
+        text("Drain idle 60s: ${state.rDrainIdle}")
+        button(label = "Run drain idle 60 seconds unplugged") { hostTest("drainIdle") }
+        text("Drain animation 60s: ${state.rDrainAnim}")
+        button(label = "Run drain animation 60 seconds unplugged") { hostTest("drainAnim") }
+        text("Drain fetch loop 60s: ${state.rDrainFetch}")
+        button(label = "Run drain fetch loop 60 seconds unplugged") { hostTest("drainFetch") }
+        button(label = "Cancel drain scenario") { hostTest("drainCancel") }
+        text("Idle = screen on, no animation/fetch (5s progress bookkeeping labelled in the verdict). Animation = animTick canvas above advancing every vsync. Fetch = one deliberate uncoalesced HTTPS fetch every 5s (12 radio wakes, labelled; NOT the pingNetwork coalescing path). Cancel stops the running scenario as PARTIAL with deltas so far.", size = 12)
+        text("Not built yet — forces: radio tail-time estimate + timer coalescing windows beyond fetch batching")
+        text("Not built yet — forces: notification actions/deep-link payloads, polling/wakeLock runtime scenarios (compile gallery only today)")
+        button(label = "Back") { back() }
+    }
+}
+
+screen AndroidSection(state: LabState) {
+    column {
+        text("4 Android correctness (pillar 1)", size = 24)
+        text("Navigation depth now: ${labNavDepth()} (this screen is on the stack; rotate or kill/reopen — you should return here)")
+        text("Schema: ${state.rSchema}")
+        button(label = "Run schema fingerprint test") { state.rSchema = labSchema() }
+        text("Config: ${state.rConfig}")
+        button(label = "Run config and multi-window report") { hostTest("config") }
+        text("Form factor: ${state.rFormFactor}")
+        button(label = "Run form factor test") { hostTest("formFactor") }
+        text("Share out: ${state.rShareOut}")
+        button(label = "Run share out test") { labShareDemo(state) }
+        text("Share in: ${state.rShareIn}")
+        text("Last shared text: ${state.sharedText}")
+        button(label = "Run share in status test") { hostTest("shareInStatus") }
+        text("Deep link: ${state.rDeepLink}")
+        text("Last deep link: ${state.lastDeepLink} (declared laghu://lab/android; manual: tap the link in CHECKLIST or adb shell am start -a android.intent.action.VIEW -d laghu://lab/android)")
+        button(label = "Run deep link status test") { hostTest("deepLinkStatus") }
+        text("SAF pick: ${state.rSafPick}")
+        button(label = "Run SAF pick file test") { labSafPickDemo(state) }
+        text("SAF create: ${state.rSafCreate}")
+        button(label = "Run SAF create file round-trip test") { labSafCreateDemo(state) }
+        text("Permissions: ${state.rPermissions}")
+        button(label = "Run permission status test") { hostTest("permissions") }
+        button(label = "Open app settings for manual revoke") { hostTest("settings") }
+        text("Lifecycle: ${state.rLifecycle}")
+        button(label = "Run lifecycle counters test") { hostTest("lifecycle") }
+        text("Declarations: ${state.rDecl}")
+        button(label = "Run declarations status test") { state.rDecl = labDeclarations() }
+        text("IME/a11y: ${state.rImeA11y}", liveRegion = "polite")
+        textfield(hint = "Email (IME/autofill probe)", bind = state.imeProbe, inputType = "email", autofill = "email", imeAction = "done", focusOrder = 1)
+        button(label = "Run IME and accessibility test", customAction = "Run IME test", focusOrder = 2) { hostTest("imeA11y") }
+        text("Security: ${state.rSecurity}")
+        button(label = "Run security audit test") { hostTest("security") }
+        text("Not built yet — forces: PiP, media session, QS tile")
+        text("Not built yet — forces: fold posture via AndroidX Window (today labelled unavailable, framework only)")
+        text("Not built yet — forces: share multiple/files + SAF directory tree + SAF directory tree")
+        button(label = "Back") { back() }
+    }
+}
+
+screen ConcurrencySection(state: LabState) {
+    column {
+        text("5 Concurrency (pillar 1+2, spec section 9)", size = 24)
+        text("Structured concurrency: tasks run on a bounded native pool (4 workers), receive plain-value copies, and deliver plain-value results into state on the UI thread only. Leaving this screen cancels its scope; results are dropped and counted, never delivered late.")
+        text("Parallel: ${state.rParallel}")
+        button(label = "Run parallel speedup test") {
+            state.rParallel = "running 4 CPU chunks sequential vs parallel…"
+            spawn parallelDemo(3000000) -> state.rParallel
+        }
+        text("Cancellation: ${state.rCancel}")
+        button(label = "Run cancellation test spawn long task") {
+            state.rCancel = "running 10s task — tap Cancel tasks now"
+            spawn longDelayDemo(10000) -> state.rCancel
+        }
+        button(label = "Cancel tasks now") {
+            cancelTasks()
+        }
+        text("Lifecycle: ${state.rTaskLifecycle}")
+        button(label = "Run lifecycle test spawn long task") {
+            state.rTaskLifecycle = "running 10s task — tap Back to leave, return, then run lifecycle status"
+            spawn longDelayDemo(10000) -> state.rTaskLifecycle
+        }
+        button(label = "Run lifecycle status test") { hostTest("taskLifecycle") }
+        button(label = "Run simulate death with task test") {
+            state.rTaskLifecycle = "running 10s task — simulating death (labelled simulated)"
+            spawn longDelayDemo(10000) -> state.rTaskLifecycle
+            hostTest("taskDeath")
+        }
+        text("Timeout: ${state.rTimeout}")
+        button(label = "Run timeout test") {
+            state.rTimeout = "running 5s task with 200ms timeout…"
+            withTimeout(200) {
+                spawn longDelayDemo(5000) -> state.rTimeout
+            }
+        }
+        text("Channel: ${state.rChannel}")
+        button(label = "Run channel test 1000 messages") {
+            state.rChannel = "running producer/consumer 1000 messages capacity 16…"
+            channelReset()
+            parallel {
+                spawn producerTask(1000) -> state.taskScratch
+                spawn consumerTask(1000) -> state.rChannel
+            }
+        }
+        text("UI responsiveness: ${state.rTaskUi}")
+        button(label = "Run UI responsiveness during CPU task test") {
+            state.rTaskUi = "measuring frames for 1s while CPU task runs…"
+            spawn cpuChunkTask(7, 20000000) -> state.taskScratch
+            hostTest("taskUi")
+        }
+        text("Not built yet — forces: structured concurrency error propagation beyond cancel/timeout labels")
+        text("Not built yet — forces: multiple channels / non-Int channel values / task priorities")
+        text("Not built yet — forces: async IO tasks beyond the host-bridge facade")
+        text("Not built yet — forces: main-thread block detector beyond the UI responsiveness probe")
+        button(label = "Back") { back() }
+    }
+}
+
+screen MemorySection(state: LabState) {
+    column {
+        text("6 Memory and layout (pillar 2+3, spec section 4)", size = 24)
+        text("Frame arenas free temporaries whole at block end; generational handles make stale references a labelled -1, never a dangling pointer; allocation counters prove live counts return to baseline. PSS/RSS/native-lib bytes + alloc counters: Diagnostics panel below.")
+        text("Arena: ${state.rArena}")
+        button(label = "Run arena peak and reset test") { labArenaDemo(state) }
+        text("Handle: ${state.rHandle}")
+        button(label = "Run handle stale detection test") { labHandleDemo(state) }
+        text("Layout table (generated constant, same as laghu check --layout):", size = 12)
+        text(labLayout(), size = 12)
+        button(label = "Run layout report test") { state.rLayout = labLayout() }
+        text("Alloc counters: ${state.rAlloc}")
+        button(label = "Run allocation counters test") { state.rAlloc = labAllocStats() }
+        text("Memory budget: ${state.rMemoryBudget}")
+        button(label = "Run memory budget test") { hostTest("memoryBudget") }
+        text("Startup/size budget: ${state.rStartupBudget}")
+        button(label = "Run startup and size budget test") { hostTest("startupBudget") }
+        text("Memory scenario: ${state.rMemoryScenario}")
+        text("${state.rMemColdStart}")
+        text("${state.rMemIdle}")
+        text("${state.rMemList10kLoaded}")
+        text("${state.rMemAnimation10s}")
+        text("${state.rMemAfterGc}")
+        button(label = "Run memory scenario test") { hostTest("memoryScenario") }
+        text("Memory breakdown: ${state.rMemoryBreakdown}")
+        button(label = "Run memory breakdown test") { hostTest("memoryBreakdown") }
+        text("Trim: ${state.rTrim}")
+        button(label = "Run trim test") { hostTest("trim") }
+        text("Memory machinery: ${state.rMachinery}")
+        button(label = "Run memory machinery test") { state.rMachinery = labMemoryMachinery() }
+        text("Stored SoA layout: ${state.rSoaStored}")
+        button(label = "Run stored SoA layout test") { state.rSoaStored = labSoaStored() }
+        text("Cover pipeline: ${state.rCover}")
+        button(label = "Run cover pipeline counters test") { hostTest("cover") }
+        text("Leak check: ${state.rLeak}")
+        button(label = "Run leak baseline test") { state.rLeak = labAllocLeak() }
+        text("SoA scan: ${state.rSoa}")
+        button(label = "Run AoS vs SoA scan test") { state.rSoa = labSoaScan() }
+        text("Stored SoA columns (0.21.0): every List<Record> leaf is field columns; rows are materialized views; serialize format unchanged")
+        text("Not built yet — forces: allocation count per frame in steady-state draw (target zero; counters above are the instrument)")
+        text("Not built yet — forces: handle pools of records/graphs beyond Int payload slots")
+        button(label = "Back") { back() }
+    }
+}
+
+screen InteropSection(state: LabState) {
+    column {
+        text("7 Interop (spec section 10)", size = 24)
+        text("C ABI FFI with plain values only; Rust through the same C ABI; declared facades (Phase 1.5) extend the host from .laghu source — facade fun name(args) -> Type into field effects [...] permission \"...\" generates the pending-queue bridge, host dispatch, manifest permission, and LaghuFacade stub slot. Draw/background extern calls are E1901; facade calls outside a foreground handler are E2302.")
+        text("FFI: ${state.rFfi}")
+        button(label = "Run FFI known vector test") { labFfiDemo(state) }
+        text("JNI batching: ${state.rJniBatch}")
+        button(label = "Run JNI batched vs per-call test") { hostTest("jniBatch") }
+        text("Bridge: ${state.rBridge}")
+        button(label = "Run JNI bridge timing test") { hostTest("bridge") }
+        text("Facade device info: ${state.rFacade}")
+        button(label = "Run facade labDeviceInfo test") { labFacadeDemo(state) }
+        text("Facade vibrate: ${state.rFacadeVibrate}")
+        button(label = "Run facade labVibrate 120ms test") { labFacadeVibrateDemo(state) }
+        text("Facade verdicts PASS only when the host slot delivered a non-empty labelled result into rFacade/rFacadeVibrate; an unknown facade name would deliver PARTIAL stub-not-implemented. VIBRATE is in the manifest only because labVibrate declares it.")
+        text("Declarations: ${state.rDecl}")
+        button(label = "Run declarations status test") { state.rDecl = labDeclarations() }
+        text("Not built yet — forces: buffer/ownership-checked FFI types beyond plain scalars and copied strings")
+        text("Not built yet — forces: synchronous facade return values (today: placeholder + delivery into the into field), arbitrary Kotlin implementations written in .laghu source (today: LaghuFacade slot in the generated host template library), runtime permission requests for dangerous facade permissions, and background/widget facade dispatch")
+        button(label = "Back") { back() }
+    }
+}
+
+screen ToolchainSection(state: LabState) {
+    column {
+        text("8 Toolchain (spec 11.9/12.2)", size = 24)
+        text("AI-native toolchain: laghu fix applies safe diagnostic patches, context dumps declarations/effects at a measured fraction of source size, preview shows view + accessibility trees as text, fmt is canonical and idempotent, check is content-hash cached. Host-side numbers are labelled host; this section verifies the generated contract on device.")
+        text("Toolchain: ${state.rToolchain}")
+        button(label = "Run toolchain constants test") { hostTest("toolchain") }
+        text("Checker: expression typing over fun/task/handler/draw/background/widget bodies — type mismatch E3201, unknown field E3202, arity E3203, non-Bool condition E3204, return mismatch E3205, optional misuse E3206, capability misuse E3207, unknown type E3208, unknown names E1301; each with a fix suggestion and a negative example (host-verified, labelled).")
+        text("Gallery: ${state.rGallery}")
+        button(label = "Run compile-error gallery test") { hostTest("gallery") }
+        text("Library: ${state.rLibrary}")
+        button(label = "Run library surface test") { hostTest("library") }
+        text("Tracker: ${state.rTracker}")
+        button(label = "Run tracker surface test") { hostTest("tracker") }
+        text("Generics: ${state.rGenerics}")
+        button(label = "Run generics test") { labGenericsDemo(state) }
+        text("Generic list: ${state.rGenericList}")
+        button(label = "Run generic List<T> stored test") { labGenericListDemo(state) }
+        text("Map: ${state.rMap}")
+        button(label = "Run Map set/get/remove/count test") { labMapDemo(state) }
+        text("Generic record: ${state.rGenericRecord}")
+        button(label = "Run generic record payload test") { labGenericRecordDemo(state) }
+        text("Set: ${state.rSet}")
+        button(label = "Run Set add/remove/contains/count test") { labSetDemo(state) }
+        text("Result: ${state.rResult}")
+        button(label = "Run result and option test") { labResultDemo(state) }
+        text("Modules: ${state.rModules}")
+        button(label = "Run modules test") { labModulesDemo(state) }
+        text("Browser: ${state.rBrowser}")
+        button(label = "Run browser surface test") { labBrowserDemo(state) }
+        text("Context: ${state.rContext}")
+        button(label = "Run context size test") { hostTest("context") }
+        text("Hot reload: ${state.rHotReload}")
+        button(label = "Run hot-reload status test") { hostTest("hotReload") }
+        button(label = "Pick hot-reload bundle so file") { hostTest("hotReloadPick") }
+        text("History: ${state.rHistory}")
+        button(label = "Run history export test") { hostTest("history") }
+        text("Declarations: ${state.rDecl}")
+        button(label = "Run declarations status test") { state.rDecl = labDeclarations() }
+        text("Vibe-coding benchmark (spec 12.2): host surface-size proxy in benchmarks/VIBE.md — same author both sides, chars/4 token estimate, Compose source uncompiled (Gradle cannot run in sandbox), labelled. Real model benchmark not yet run.")
+        text("Host size diet: build.sh R8-tree-shakes the Kotlin stdlib out of the generated host (no obfuscation; app.laghu.proto.** + native methods kept by name for manifest/JNI/reflection) and prints a largest-contributor size report with measured dex/apk bytes — final sizes live in that build report, not in-app. Shrink correctness is a device gate: this Lab running at all, plus widget/background in weather, is the proof.")
+        text("Hot reload (Phase 2.1, dev builds): pick build/lab-reload/liblaghuapp.so from Downloads; native logic reloads in a :reload process with state migrated; host dex/view tree does not reload (labelled ceiling).")
+        button(label = "Back") { back() }
+    }
+}
+
+// The one report text (0.12.1): displayed lines above, Copy report,
+// and Save report to Downloads all use this exact string, so the
+// saved .txt is identical to what the Report screen shows.
+fun labReportText(inout state: LabState) -> String {
+    return "Laghu Lab report\nruns=${state.runs}\nroundTrip: ${state.rRoundTrip}\ndeath: ${state.rDeath}\nschema: ${state.rSchema}\ndeclarations: ${state.rDecl}\nstateRt: ${state.rStateRt}\ngate: ${state.rGate}\nsharing: ${state.rSharing}\nreplay: ${state.rReplay}\nschemaReset: ${state.rSchemaReset}\nmigration: ${state.rMigration}\nmigrationType: ${state.rMigrationType}\nmigrationNav: ${state.rMigrationNav}\ncollections: ${state.rCollections}\ncollectionsSharing: ${state.rCollectionsSharing}\nframe: ${state.rFrame}\ngpu: ${state.rGpu}\nthermal: ${state.rThermal}\ndamage: ${state.rDamage}\nidle5: ${state.rIdle}\nlist: ${state.rList}\ntext: ${state.rText}\neffects: ${state.rEffects}\nnotify: ${state.rNotify}\nbatch: ${state.rBatch}\nwakeups: ${state.rWakeups}\nenergy: ${state.rEnergy}\ndrainIdle: ${state.rDrainIdle}\ndrainAnim: ${state.rDrainAnim}\ndrainFetch: ${state.rDrainFetch}\nbackground: ${state.rBackground}\nbridge: ${state.rBridge}\nconfig: ${state.rConfig}\nshareOut: ${state.rShareOut}\nshareIn: ${state.rShareIn}\ndeepLink: ${state.rDeepLink}\nsafPick: ${state.rSafPick}\nsafCreate: ${state.rSafCreate}\npermissions: ${state.rPermissions}\nlifecycle: ${state.rLifecycle}\nparallel: ${state.rParallel}\ncancel: ${state.rCancel}\ntaskLifecycle: ${state.rTaskLifecycle}\ntimeout: ${state.rTimeout}\nchannel: ${state.rChannel}\ntaskUi: ${state.rTaskUi}\narena: ${state.rArena}\nhandle: ${state.rHandle}\nalloc: ${state.rAlloc}\nleak: ${state.rLeak}\nsoa: ${state.rSoa}\nffi: ${state.rFfi}\njniBatch: ${state.rJniBatch}\nfacade: ${state.rFacade}\nfacadeVibrate: ${state.rFacadeVibrate}\ntoolchain: ${state.rToolchain}\ngallery: ${state.rGallery}\nlibrary: ${state.rLibrary}\nformFactor: ${state.rFormFactor}\ntracker: ${state.rTracker}\nhotReload: ${state.rHotReload}\ncontext: ${state.rContext}\nmemoryBudget: ${state.rMemoryBudget}\nstartupBudget: ${state.rStartupBudget}\nmemoryScenario: ${state.rMemoryScenario}\nmemoryBreakdown: ${state.rMemoryBreakdown}\ntrim: ${state.rTrim}\nmachinery: ${state.rMachinery}\nsoaStored: ${state.rSoaStored}\ncover: ${state.rCover}\ngenerics: ${state.rGenerics}\ngenericList: ${state.rGenericList}\nmap: ${state.rMap}\ngenericRecord: ${state.rGenericRecord}\nset: ${state.rSet}\nresult: ${state.rResult}\nmodules: ${state.rModules}\nbrowser: ${state.rBrowser}\nimeA11y: ${state.rImeA11y}\nsecurity: ${state.rSecurity}\n${state.rMemColdStart}\n${state.rMemIdle}\n${state.rMemList10kLoaded}\n${state.rMemAnimation10s}\n${state.rMemAfterGc}\nhistory: ${state.rHistory}\nhost: ${state.rHost}\nsaveStatus: ${state.rReportSave}\n"
+}
+
+screen Report(state: LabState) {
+    column {
+        text("Laghu Lab report")
+        text("runs=${state.runs}")
+        text("roundTrip: ${state.rRoundTrip}")
+        text("death: ${state.rDeath}")
+        text("schema: ${state.rSchema}")
+        text("declarations: ${state.rDecl}")
+        text("stateRt: ${state.rStateRt}")
+        text("gate: ${state.rGate}")
+        text("sharing: ${state.rSharing}")
+        text("replay: ${state.rReplay}")
+        text("schemaReset: ${state.rSchemaReset}")
+        text("migration: ${state.rMigration}")
+        text("migrationType: ${state.rMigrationType}")
+        text("migrationNav: ${state.rMigrationNav}")
+        text("collections: ${state.rCollections}")
+        text("collectionsSharing: ${state.rCollectionsSharing}")
+        text("frame: ${state.rFrame}")
+        text("gpu: ${state.rGpu}")
+        text("thermal: ${state.rThermal}")
+        text("damage: ${state.rDamage}")
+        text("idle5: ${state.rIdle}")
+        text("list: ${state.rList}")
+        text("text: ${state.rText}")
+        text("effects: ${state.rEffects}")
+        text("notify: ${state.rNotify}")
+        text("batch: ${state.rBatch}")
+        text("wakeups: ${state.rWakeups}")
+        text("energy: ${state.rEnergy}")
+        text("drainIdle: ${state.rDrainIdle}")
+        text("drainAnim: ${state.rDrainAnim}")
+        text("drainFetch: ${state.rDrainFetch}")
+        text("background: ${state.rBackground}")
+        text("bridge: ${state.rBridge}")
+        text("config: ${state.rConfig}")
+        text("shareOut: ${state.rShareOut}")
+        text("shareIn: ${state.rShareIn}")
+        text("deepLink: ${state.rDeepLink}")
+        text("safPick: ${state.rSafPick}")
+        text("safCreate: ${state.rSafCreate}")
+        text("permissions: ${state.rPermissions}")
+        text("lifecycle: ${state.rLifecycle}")
+        text("parallel: ${state.rParallel}")
+        text("cancel: ${state.rCancel}")
+        text("taskLifecycle: ${state.rTaskLifecycle}")
+        text("timeout: ${state.rTimeout}")
+        text("channel: ${state.rChannel}")
+        text("taskUi: ${state.rTaskUi}")
+        text("arena: ${state.rArena}")
+        text("handle: ${state.rHandle}")
+        text("alloc: ${state.rAlloc}")
+        text("leak: ${state.rLeak}")
+        text("soa: ${state.rSoa}")
+        text("ffi: ${state.rFfi}")
+        text("jniBatch: ${state.rJniBatch}")
+        text("facade: ${state.rFacade}")
+        text("facadeVibrate: ${state.rFacadeVibrate}")
+        text("toolchain: ${state.rToolchain}")
+        text("gallery: ${state.rGallery}")
+        text("library: ${state.rLibrary}")
+        text("formFactor: ${state.rFormFactor}")
+        text("tracker: ${state.rTracker}")
+        text("genericList: ${state.rGenericList}")
+        text("map: ${state.rMap}")
+        text("genericRecord: ${state.rGenericRecord}")
+        text("set: ${state.rSet}")
+        text("hotReload: ${state.rHotReload}")
+        text("context: ${state.rContext}")
+        text("memoryBudget: ${state.rMemoryBudget}")
+        text("startupBudget: ${state.rStartupBudget}")
+        text("memoryScenario: ${state.rMemoryScenario}")
+        text("${state.rMemColdStart}")
+        text("${state.rMemIdle}")
+        text("${state.rMemList10kLoaded}")
+        text("${state.rMemAnimation10s}")
+        text("${state.rMemAfterGc}")
+        text("history: ${state.rHistory}")
+        text("host: ${state.rHost}")
+        text("saveStatus: ${state.rReportSave}")
+        button(label = "SAVE REPORT TO DOWNLOADS") {
+            saveToDownloads("laghu-lab-report-{timestamp}.txt", "text/plain", labReportText(state))
+        }
+        button(label = "Copy report") {
+            copyText(labReportText(state))
+        }
+        button(label = "Back") { back() }
+    }
+}

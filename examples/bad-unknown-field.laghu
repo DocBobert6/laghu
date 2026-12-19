@@ -1,0 +1,8 @@
+// Negative: reading a state field that does not exist — E3202.
+state S { count: Int = 0 }
+screen M(state: S) {
+    column {
+        text("count is ${state.count}")
+        button(label = "Go") { state.count = state.total + 1 }
+    }
+}

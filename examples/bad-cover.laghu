@@ -1,0 +1,22 @@
+// Negative: cover row part must bind a String record field (E3302).
+record Game {
+    title: String = "",
+    system: String = "",
+    uri: String = "",
+    coverUri: String = "",
+    sizeKb: Int = 0,
+    favourite: Bool = false,
+    lastPlayedDay: Int = 0,
+    playCount: Int = 0
+}
+state S { games: List<Game> = [] }
+screen Main(state: S) {
+    column {
+        list(state.games) {
+            row {
+                cover(item.sizeKb, label = "Cover art")
+                text(item.title)
+            }
+        }
+    }
+}

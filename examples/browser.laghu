@@ -1,0 +1,93 @@
+// Laghu Browser spike (0.24.0) — facade-hosted GeckoView only.
+// Laghu owns chrome, tabs, address, history as state values;
+// Mozilla's engine renders pages. Never a Laghu web engine,
+// never a GeckoView conversion. Working label only.
+app "Laghu Browser"
+budget {
+    memoryPssCapMb = 1024,
+    memoryHeapCapMb = 256,
+    coldStartCapMs = 5000
+}
+facade fun browserLoad(url: String, tab: Int) -> String into rBrowser effects [io]
+facade fun browserBack() -> String into rBrowser effects [io]
+facade fun browserForward() -> String into rBrowser effects [io]
+facade fun browserReload() -> String into rBrowser effects [io]
+facade fun browserCloseTab(tab: Int) -> String into rBrowser effects [io]
+facade fun browserMeasure(tabs: Int) -> String into rBrowser effects [io]
+record Tab { url: String = "", title: String = "" }
+record Hist { url: String = "" }
+state BrowserState {
+    tabs: List<Tab> = [],
+    history: List<Hist> = [],
+    address: String = "https://example.org",
+    activeTab: Int = 0,
+    status: String = "Type an address and tap Go",
+    rBrowser: String = "not run yet"
+}
+fun ensureTab(inout state: BrowserState) {
+    if (state.tabs.count == 0) {
+        state.tabs.append(Tab(url = state.address, title = ""))
+        state.activeTab = 0
+    }
+}
+fun go(inout state: BrowserState) {
+    ensureTab(state)
+    state.tabs[state.activeTab].url = state.address
+    state.history.append(Hist(url = state.address))
+    state.status = "Loading ${state.address} in tab ${state.activeTab} of ${state.tabs.count}"
+    browserLoad(state.address, state.activeTab)
+}
+fun newTab(inout state: BrowserState) {
+    state.tabs.append(Tab(url = "https://example.org", title = ""))
+    state.activeTab = state.tabs.count - 1
+    state.address = "https://example.org"
+    go(state)
+}
+fun nextTab(inout state: BrowserState) {
+    ensureTab(state)
+    state.activeTab = state.activeTab + 1
+    if (state.activeTab >= state.tabs.count) { state.activeTab = 0 }
+    state.address = state.tabs[state.activeTab].url
+    state.status = "Tab ${state.activeTab} of ${state.tabs.count} (session restore from state value)"
+    browserLoad(state.address, state.activeTab)
+}
+fun closeTab(inout state: BrowserState) {
+    ensureTab(state)
+    browserCloseTab(state.activeTab)
+    state.tabs.remove(state.activeTab)
+    if (state.tabs.count == 0) {
+        state.tabs.append(Tab(url = "https://example.org", title = ""))
+    }
+    state.activeTab = 0
+    state.address = state.tabs[0].url
+    state.status = "Closed tab; ${state.tabs.count} tab(s) remain"
+}
+fun measure(inout state: BrowserState) {
+    state.status = "Measuring: PSS per tab count ${state.tabs.count}; scroll the page, tap Measure again in 2s for frames"
+    browserMeasure(state.tabs.count)
+}
+screen Browser(state: BrowserState) {
+    column {
+        text("Laghu Browser (spike, working label)", size = 22)
+        text(state.status)
+        textfield(hint = "Address", bind = state.address)
+        row {
+            button(label = "Go") { go(state) }
+            button(label = "Back") { browserBack() }
+            button(label = "Forward") { browserForward() }
+            button(label = "Reload") { browserReload() }
+        }
+        row {
+            button(label = "New tab") { newTab(state) }
+            button(label = "Next tab") { nextTab(state) }
+            button(label = "Close tab") { closeTab(state) }
+            button(label = "Measure") { measure(state) }
+        }
+        text("Tabs: ${state.tabs.count} active=${state.activeTab} history=${state.history.count} (tabs/history are Laghu state values; restore = state restore)")
+        engineView(label = "Web content (GeckoView engine)", height = 520)
+        text("Browser: ${state.rBrowser}")
+        list(state.history, height = 160) {
+            row { text(item.url) }
+        }
+    }
+}

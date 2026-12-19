@@ -1,0 +1,12 @@
+// Negative example: extern with a List parameter — the C ABI boundary
+// carries plain values only — E1902 (spec §10.1).
+extern "C" fun sumAll(values: List<Int>) -> Int source "lab_native.c"
+
+state S { x: Int = 0 }
+
+screen M(state: S) {
+    column {
+        text("x=${state.x}")
+        button(label = "Go") { state.x = 1 }
+    }
+}

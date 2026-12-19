@@ -1,0 +1,17 @@
+// Negative example: arena temporary stored into state — the arena is
+// freed whole at block end, so the stored value would dangle — E1801.
+state S { x: String = "" }
+
+fun stash(inout state: S) {
+    arena scratch {
+        val tmp = arenaString("temporary")
+        state.x = tmp
+    }
+}
+
+screen M(state: S) {
+    column {
+        text(state.x)
+        button(label = "Go") { stash(state) }
+    }
+}

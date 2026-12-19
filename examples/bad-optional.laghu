@@ -1,0 +1,9 @@
+// Negative: using an Int? value as a plain Int without handling
+// the absent case — E3206.
+state S { maybe: Int? = 3, count: Int = 0 }
+screen M(state: S) {
+    column {
+        text("x")
+        button(label = "Go") { state.count = state.maybe + 1 }
+    }
+}

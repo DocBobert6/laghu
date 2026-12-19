@@ -1,0 +1,3 @@
+state S { n: Int = 0 }
+fun g() -> String { return httpGet("http://example.com/data") }
+screen Home(state: S) { column { text("x") } }

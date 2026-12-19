@@ -1,0 +1,118 @@
+// Weather bench screen — live data via the host bridge (0.3.0).
+// State is a plain serializable value (pillar 3), including loading/error
+// and the last fetched weather, so offline and process death keep showing
+// the cached forecast. Permissions arrive as capabilities (pillar 1);
+// io/gps effects are inferred and kept out of the draw path (pillar 2).
+// fetchWeather/searchCity/currentLocation are host-bridge intrinsics:
+// handlers express intent, the generated host performs the work on a
+// background thread and delivers the result back into this state value.
+
+state WeatherState {
+    location: String = "Dry Ridge, KY",
+    latMicro: Int = 38682010,
+    lonMicro: Int = -84589940,
+    tempF: Int = 72,
+    condition: String = "Clear",
+    useFahrenheit: Bool = true,
+    query: String = "",
+    loading: Bool = false,
+    error: String = "",
+    status: String = "Not fetched yet — tap Refresh",
+    hourly: List<String> = ["Now 72°", "1 PM 74°", "2 PM 75°", "3 PM 73°", "4 PM 70°"]
+}
+
+fun displayTemp(state: WeatherState) -> String {
+    if (state.useFahrenheit) {
+        return "${state.tempF}°F"
+    } else {
+        return "${(state.tempF - 32) * 5 / 9}°C"
+    }
+}
+
+fun statusLine(state: WeatherState) -> String {
+    if (state.loading) {
+        return "Loading…"
+    } else {
+        return state.status
+    }
+}
+
+// Inferred effects: io, wakesRadio. Legal in an event handler, illegal in draw.
+fun refresh(inout state: WeatherState) {
+    state.loading = true
+    state.error = ""
+    state.status = "Fetching…"
+    fetchWeather(state.location)
+}
+
+fun search(inout state: WeatherState) {
+    state.loading = true
+    state.error = ""
+    state.status = "Searching…"
+    searchCity(state.query)
+}
+
+// Inferred effect: gps. Only callable where a Location capability is in scope.
+fun locate(inout state: WeatherState, cap location: Location) {
+    state.loading = true
+    state.error = ""
+    state.status = "Locating…"
+    currentLocation(location)
+}
+
+// Energy contract (pillar 2): declared, constrained, budgeted background
+// work. Inexact periodic JobScheduler with a network constraint and flex
+// window — Android batches the wakeup; no exact alarms, no wake locks.
+// Intervals under 15m are compile error E2101; gps/draw/block/polling in
+// here are E2102. Refresh uses the place stored in state, never GPS.
+background refresh every 3h {
+    refresh(state)
+}
+
+// Home-screen widget: text lines rendered from the persisted state value.
+// Tapping it opens the app. Updated when state changes and after each
+// background refresh; no periodic widget wakeups of its own. The host
+// adds exactly one generated "Updated HH:mm" line (render metadata), so
+// state.status — transient fetch progress for the screen — is NOT a
+// widget line; declaring it duplicated the updated line on device.
+widget Weather {
+    text(state.location)
+    text(displayTemp(state))
+    text(state.condition)
+}
+
+screen Weather(state: WeatherState, cap location: Location) {
+    column {
+        text(state.location)
+        text(displayTemp(state))
+        text(state.condition)
+        text(statusLine(state))
+        text(state.error)
+        canvas(label = "Radar preview", height = 180) {
+            rect(x = 0, y = 0, w = 360, h = 220, color = "navy", color2 = "teal", gradient = true)
+            circle(cx = 180, cy = 110, r = 80, color = "green", stroke = true)
+            circle(cx = 180, cy = 110, r = 55, color = "darkgreen", stroke = true)
+            circle(cx = 180, cy = 110, r = 30, color = "green", stroke = true)
+            circle(cx = 140, cy = 85, r = 16, color = "green", color2 = "amber", gradient = true)
+            circle(cx = 215, cy = 130, r = 12, color = "amber")
+            line(x1 = 180, y1 = 110, x2 = 245, y2 = 55, color = "white", width = 2)
+            drawText(text = "Radar (synthetic)", x = 16, y = 28, size = 16, color = "white")
+        }
+        list(state.hourly, height = 220) {
+            text(item)
+        }
+        textfield(hint = "Search city", bind = state.query)
+        button(label = "Search") {
+            search(state)
+        }
+        button(label = "Toggle °F/°C") {
+            state.useFahrenheit = !state.useFahrenheit
+        }
+        button(label = "Refresh") {
+            refresh(state)
+        }
+        button(label = "Use my location") {
+            locate(state, location)
+        }
+    }
+}

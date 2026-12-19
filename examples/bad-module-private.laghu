@@ -1,0 +1,4 @@
+import "modules/labmath.laghu"
+state S { n: Int = 0 }
+fun g() -> Int { return labmathHelper(2) }
+screen Home(state: S) { column { text("x") } }
