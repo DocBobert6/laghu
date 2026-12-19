@@ -10,7 +10,7 @@ Frames: GPU canvas 120.1fps, p99 8.35ms, zero jank. Sustained 10s at 120.0fps, t
 
 Energy drain: 60s idle, animation, and fetch scenarios each showed -2500uAh, one gauge step. Indistinguishable at that length. No drain claim is made. A 10 minute plus run is owed.
 
-Source size: five small apps, 8,959 bytes Laghu in 5 files, 30,100 bytes Kotlin/Compose in 15 files, ratio 3.36x. Same author wrote briefs and both sides. Bias labelled. Cold-contestant protocol exists and has not been run. Do not quote the ratio without the caveat.
+Source size: five small apps, 8,959 bytes Laghu in 5 files, 30,100 bytes Kotlin/Compose in 15 files, ratio 3.36x. Same author wrote briefs and both sides. Bias labelled. Do not quote the ratio without the caveat. A cold run followed on 2026-12-18: ten fresh model sessions, five unseen briefs, Laghu source 10,247 bytes in 5 files against Kotlin/Compose 76,356 bytes in 33 files, about 7.5x, with Laghu taking 4 to 8 checker runs to get clean where Kotlin mostly passed first try. Method and limits in TOKEN-COLD-RUN.md. Both halves belong in any quote.
 
 Sizes: hello APK 62KB, Lab 254KB, library 111KB, tracker 107KB, browser 200MB of which nearly all is GeckoView. Engine startup 2,024ms, PSS 190MB one tab, 219MB five tabs, roughly 7MB per extra tab, main process point sample, child processes not summed.
 
@@ -24,4 +24,4 @@ Map: 10,000 entries, 10,100 gets in 0.921ms, 1.19 probes per get, checksum 149,9
 
 Generic records: 10,000 records, checksum 49,995,000 both sides. Kotlin erased generics 0.8ms median. Laghu specialize-first clones 3ms elapsed in the Lab verdict. Kotlin wins that workload as measured.
 
-Latest Lab run: version 0.28.0, 53 PASS, 0 FAIL, saved in reports/. Token efficiency and battery drain claims remain labelled pending. The cold-contestant run and a 10 minute plus drain run have not happened yet.
+Latest Lab run: version 0.28.0, 53 PASS, 0 FAIL, saved in reports/. Battery drain claim remains labelled pending a 10 minute plus drain run. The cold-contestant token run has happened; see TOKEN-COLD-RUN.md.

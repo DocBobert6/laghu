@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Laghu CI gate (win slice, 0.28.0) — local script file only.
-# No repository, no hosted CI, no publication: this is the exact
-# command set a future CI would run, runnable here today.
+# Laghu CI gate. GitHub Actions runs this on every push to main;
+# it also runs locally exactly as CI does.
 #
 #   ./ci.sh            cargo test + example tests + docs regen check
 #   ./ci.sh --apk      additionally build the Lab dev APK

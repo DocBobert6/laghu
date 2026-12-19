@@ -183,3 +183,5 @@ closure with Phase 0–5 evidence, 6.3 launch prerequisites only on
 explicit word (attorney search, licence, repo). Collect the Phase 5
 run-all + thermal verdict before or alongside 6.1 so the saved-report
 chain has no gap.
+
+Addendum, 2026-12-18: the cold-contestant token run listed above as owed has since run. Results and limits are in TOKEN-COLD-RUN.md. The drain, hardware, and other items above still stand.
