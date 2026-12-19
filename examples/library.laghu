@@ -1,0 +1,211 @@
+// Laghu Library — Phase 3 first real app (0.19.0 async covers + detail cover), working label
+// only (no public name chosen or screened). Game library frontend
+// written in Laghu: SAF folder grant + scan (names/URIs/metadata
+// only — ROM bytes are never read, copied, or stored), catalogue as
+// a serializable state value, search/filter/sort/favourites, detail
+// screen, cover art from adjacent image files (budget-capped decode
+// cache, placeholder labelled), and launch into Atomic only — the
+// emulator is never recreated here. Atomic (app.atomic) declares a
+// launcher-only MainActivity with no VIEW intent filter (checked in
+// workspace 2026-12-18), so launch is an explicit component intent
+// carrying the game URI + read grant; whether Atomic honours the URI
+// is labelled in the launch verdict, with a chooser fallback.
+
+app "Laghu Library"
+
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m,
+    memoryPssCapMb = 256,
+    memoryHeapCapMb = 128,
+    handlerAllocBudgetBytes = 1048576,
+    frameAllocBudgetBytes = 262144,
+    coldStartCapMs = 2000,
+    apkCapKb = 512,
+    nativeLibCapKb = 256
+}
+
+record Game {
+    title: String = "",
+    system: String = "",
+    uri: String = "",
+    coverUri: String = "",
+    sizeKb: Int = 0,
+    favourite: Bool = false,
+    lastPlayedDay: Int = 0,
+    playCount: Int = 0
+}
+
+state LibraryState {
+    games: List<Game> = [],
+    visible: List<Game> = [],
+    query: String = "",
+    filterMode: Int = 0,
+    sortMode: Int = 0,
+    selectedIndex: Int = 0,
+    folderUri: String = "",
+    selectedTitle: String = "none selected",
+    selectedMeta: String = "",
+    selectedCover: String = "",
+    status: String = "No folder yet — tap Pick game folder (SAF grant; names/URIs only, ROM bytes never read)",
+    rLibrary: String = "not run yet",
+    rLaunch: String = "not run yet",
+    rCover: String = "not run yet",
+}
+
+// Rebuild the visible list from the catalogue value: search text,
+// filter (0 all, 1 favourites, 2 GBA), sort (0 title, 1 size,
+// 2 recently played). Pure Laghu over state values.
+fun rebuildVisible(inout state: LibraryState) {
+    state.visible = []
+    var i = 0
+    while (i < state.games.count) {
+        var keep = true
+        if (state.filterMode == 1) {
+            if (state.games[i].favourite == false) { keep = false }
+        }
+        if (state.filterMode == 2) {
+            if (state.games[i].system != "GBA") { keep = false }
+        }
+        if (containsText(state.games[i].title, state.query) == false) { keep = false }
+        if (keep) {
+            state.visible.append(Game(title = state.games[i].title, system = state.games[i].system, uri = state.games[i].uri, coverUri = state.games[i].coverUri, sizeKb = state.games[i].sizeKb, favourite = state.games[i].favourite, lastPlayedDay = state.games[i].lastPlayedDay, playCount = state.games[i].playCount))
+        }
+        i = i + 1
+    }
+    if (state.sortMode == 0) { state.visible.sortBy(title) }
+    if (state.sortMode == 1) { state.visible.sortBy(sizeKb) }
+    if (state.sortMode == 2) { state.visible.sortBy(lastPlayedDay) }
+    if (state.selectedIndex >= state.visible.count) { state.selectedIndex = 0 }
+    syncSelected(state)
+    if (state.visible.count == 0) {
+        if (state.games.count == 0) { state.status = "PARTIAL emptyLibrary games=0 (pick a folder with .gba/.gb/.gbc/.zip/.7z files)" }
+        else { state.status = "PARTIAL emptySearch visible=0 of ${state.games.count} games query=${state.query} filter=${state.filterMode} (no matches; clear search or filter)" }
+    } else {
+        state.status = "${state.visible.count} of ${state.games.count} games shown"
+    }
+}
+
+fun syncSelected(inout state: LibraryState) {
+    if (state.visible.count == 0) {
+        state.selectedTitle = "none selected"
+        state.selectedMeta = "Pick a folder, then tap a game row"
+        state.selectedCover = ""
+    } else {
+        state.selectedTitle = state.visible[state.selectedIndex].title
+        state.selectedMeta = "${state.visible[state.selectedIndex].system} · ${state.visible[state.selectedIndex].sizeKb} KB · favourite ${state.visible[state.selectedIndex].favourite} · plays ${state.visible[state.selectedIndex].playCount} · last played day ${state.visible[state.selectedIndex].lastPlayedDay}"
+        state.selectedCover = state.visible[state.selectedIndex].coverUri
+    }
+}
+
+// Host row-tap convention (0.18.0): list(..., select = state.field)
+// sets the index natively, then calls onListSelect if declared.
+fun onListSelect(inout state: LibraryState) {
+    syncSelected(state)
+}
+
+fun pickFolder(inout state: LibraryState) {
+    state.rLibrary = "opening folder picker (SAF tree grant; scan reads names/URIs/metadata only)…"
+    pickLibraryFolder()
+}
+
+fun rescan(inout state: LibraryState) {
+    state.rLibrary = "rescanning granted folder…"
+    rescanLibraryFolder()
+}
+
+fun toggleFavourite(inout state: LibraryState) {
+    if (state.visible.count == 0) {
+        state.status = "Nothing selected to favourite"
+    } else {
+        var uri = state.visible[state.selectedIndex].uri
+        var i = 0
+        while (i < state.games.count) {
+            if (state.games[i].uri == uri) {
+                state.games[i].favourite = !state.games[i].favourite
+            }
+            i = i + 1
+        }
+        rebuildVisible(state)
+    }
+}
+
+fun launchSelected(inout state: LibraryState) {
+    if (state.visible.count == 0) {
+        state.rLaunch = "PARTIAL launch nothing-selected (pick a folder and select a game first)"
+    } else {
+        state.rLaunch = "launching Atomic with ${state.visible[state.selectedIndex].title} (explicit app.atomic intent + URI read grant)…"
+        launchAtomic(state.visible[state.selectedIndex].uri, state.visible[state.selectedIndex].title)
+    }
+}
+
+screen Library(state: LibraryState) {
+    column {
+        text("Laghu Library (working label)", size = 24)
+        text("Game library in Laghu. Folder scan stores names/URIs/metadata only — ROM bytes are never read or copied. Launch goes to Atomic; no emulator lives here.")
+        text(state.status)
+        text("Folder: ${state.folderUri}")
+        button(label = "Pick game folder") { pickFolder(state) }
+        button(label = "Rescan folder") { rescan(state) }
+        textfield(hint = "Search titles", bind = state.query)
+        button(label = "Apply search") { rebuildVisible(state) }
+        row {
+            button(label = "All") {
+                state.filterMode = 0
+                rebuildVisible(state)
+            }
+            button(label = "Favourites") {
+                state.filterMode = 1
+                rebuildVisible(state)
+            }
+            button(label = "GBA only") {
+                state.filterMode = 2
+                rebuildVisible(state)
+            }
+        }
+        row {
+            button(label = "Sort title") {
+                state.sortMode = 0
+                rebuildVisible(state)
+            }
+            button(label = "Sort size") {
+                state.sortMode = 1
+                rebuildVisible(state)
+            }
+            button(label = "Sort recent") {
+                state.sortMode = 2
+                rebuildVisible(state)
+            }
+        }
+        text("Games: ${state.visible.count} shown of ${state.games.count} (tap a row to select; grid on expanded width, list on compact)")
+        list(state.visible, height = 420, grid = true, select = state.selectedIndex) {
+            row {
+                cover(item.coverUri, label = "Cover art")
+                text(item.title)
+                text("${item.system} · ${item.sizeKb} KB · plays ${item.playCount}")
+            }
+        }
+        button(label = "Open selected game") { navigate(Detail) }
+        button(label = "Launch selected in Atomic") { launchSelected(state) }
+        text("Library: ${state.rLibrary}")
+        text("Launch: ${state.rLaunch}")
+        text("Cover: ${state.rCover}")
+        button(label = "Cover pipeline counters") { hostTest("cover") }
+    }
+}
+
+screen Detail(state: LibraryState) {
+    column {
+        text("Game detail", size = 24)
+        text(state.selectedTitle, size = 20)
+        text(state.selectedMeta)
+        cover(state.selectedCover, label = "Cover art")
+        text("Cover: ${state.selectedCover}")
+        text("Selected index: ${state.selectedIndex} of ${state.visible.count} shown")
+        button(label = "Toggle favourite") { toggleFavourite(state) }
+        button(label = "Launch in Atomic") { launchSelected(state) }
+        text("Launch: ${state.rLaunch}")
+        text("Library: ${state.rLibrary}")
+        button(label = "Back") { back() }
+    }
+}

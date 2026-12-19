@@ -1,0 +1,4 @@
+state S { n: Int = 0 }
+fun same<T>(a: T, b: T) -> Bool { return a == b }
+fun g() -> Bool { return same(1, "x") }
+screen Home(state: S) { column { text("x") } }

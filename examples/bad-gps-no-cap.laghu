@@ -1,0 +1,10 @@
+state S { location: String = "Unknown" }
+fun locate(inout state: S, cap location: Location) {
+    state.location = currentLocation(location)
+}
+screen Main(state: S) {
+    column {
+        text(state.location)
+        button(label = "Locate") { locate(state) }
+    }
+}

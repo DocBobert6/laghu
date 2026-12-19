@@ -1,0 +1,4 @@
+// E1602: shareTarget mime the host cannot deliver as a text value.
+state A { sharedText: String = "" }
+shareTarget { mime = "image/png", field = "sharedText" }
+screen H(state: A) { column { text("hi") } }

@@ -1,0 +1,5 @@
+// E3402: generic Set<T> parameters are not built in this slice,
+// in any mode; clones cover scalar/String/record and List<T>.
+state S { tags: Set<String> = [] }
+fun firstOf<T>(items: Set<T>) -> Int { return items.count }
+screen Home(state: S) { column { text("x") } }

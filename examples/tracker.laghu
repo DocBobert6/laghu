@@ -1,0 +1,247 @@
+// Laghu Tracker — Phase 3 utility-class second app (0.21.0),
+// working label only (no public name chosen or screened).
+// Habit/journal tracker in Laghu: forms, epoch-day dates, streaks,
+// persistence as a state value, search/filter, SAF export, and a
+// daily reminder through the declared notification + background
+// surface (inexact JobScheduler, no exact alarm/wake lock; POST_
+// NOTIFICATIONS requested at use, never at launch).
+
+app "Laghu Tracker"
+
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m,
+    memoryPssCapMb = 256,
+    memoryHeapCapMb = 128,
+    handlerAllocBudgetBytes = 1048576,
+    frameAllocBudgetBytes = 262144,
+    coldStartCapMs = 2000,
+    apkCapKb = 512,
+    nativeLibCapKb = 256
+}
+
+notification reminders {
+    channel = "reminders",
+    name = "Laghu reminders"
+}
+
+record Entry {
+    title: String = "",
+    note: String = "",
+    day: Int = 0,
+    done: Bool = false,
+    mood: Int = 0
+}
+
+state TrackerState {
+    entries: List<Entry> = [],
+    visible: List<Entry> = [],
+    draftTitle: String = "",
+    draftNote: String = "",
+    query: String = "",
+    filterMode: Int = 0,
+    selectedIndex: Int = 0,
+    streak: Int = 0,
+    doneToday: Int = 0,
+    status: String = "Add your first entry below",
+    rTracker: String = "not run yet",
+    rExport: String = "not run yet"
+}
+
+fun rebuild(inout state: TrackerState) {
+    state.visible = []
+    var i = 0
+    var doneCount = 0
+    while (i < state.entries.count) {
+        if (state.entries[i].done) { doneCount = doneCount + 1 }
+        var keep = true
+        if (state.filterMode == 1) {
+            if (state.entries[i].done == false) { keep = false }
+        }
+        if (state.filterMode == 2) {
+            if (state.entries[i].done) { keep = false }
+        }
+        if (containsText(state.entries[i].title, state.query) == false) {
+            if (containsText(state.entries[i].note, state.query) == false) { keep = false }
+        }
+        if (keep) {
+            state.visible.append(Entry(title = state.entries[i].title, note = state.entries[i].note, day = state.entries[i].day, done = state.entries[i].done, mood = state.entries[i].mood))
+        }
+        i = i + 1
+    }
+    state.visible.sortBy(day)
+    // Streak: consecutive epoch days ending today (or yesterday)
+    // with at least one done entry. Pure over the state value.
+    var today = todayDay()
+    var cursor = today
+    var streak = 0
+    var searching = true
+    while (searching) {
+        var found = false
+        var j = 0
+        while (j < state.entries.count) {
+            if (state.entries[j].done) {
+                if (state.entries[j].day == cursor) { found = true }
+            }
+            j = j + 1
+        }
+        if (found) {
+            streak = streak + 1
+            cursor = cursor - 1
+        } else {
+            if (cursor == today) {
+                cursor = cursor - 1
+            } else {
+                searching = false
+            }
+        }
+        if (streak > 3650) { searching = false }
+    }
+    state.streak = streak
+    state.doneToday = 0
+    var k = 0
+    while (k < state.entries.count) {
+        if (state.entries[k].day == today) {
+            if (state.entries[k].done) { state.doneToday = state.doneToday + 1 }
+        }
+        k = k + 1
+    }
+    if (state.selectedIndex >= state.visible.count) { state.selectedIndex = 0 }
+    if (state.visible.count == 0) {
+        if (state.entries.count == 0) { state.status = "PARTIAL emptyTracker entries=0 (add your first entry below)" }
+        else { state.status = "PARTIAL emptySearch visible=0 of ${state.entries.count} entries query=${state.query} filter=${state.filterMode} (no matches; clear search or filter)" }
+    } else {
+        state.status = "${state.visible.count} of ${state.entries.count} entries · ${doneCount} done · streak ${state.streak} day(s) · today epochDay ${today} (UTC)"
+    }
+    state.rTracker = "PASS tracker entries=${state.entries.count} visible=${state.visible.count} done=${doneCount} streak=${state.streak} doneToday=${state.doneToday} epochDayUtc=${today} persistence=state-value reminder=background-24h-inexact"
+}
+
+fun onListSelect(inout state: TrackerState) {
+    rebuild(state)
+}
+
+fun addEntry(inout state: TrackerState) {
+    if (state.draftTitle == "") {
+        state.status = "Title needed — type a habit or journal title first"
+    } else {
+        state.entries.append(Entry(title = state.draftTitle, note = state.draftNote, day = todayDay(), done = false, mood = 0))
+        state.draftTitle = ""
+        state.draftNote = ""
+        rebuild(state)
+    }
+}
+
+fun toggleDone(inout state: TrackerState) {
+    if (state.visible.count == 0) {
+        state.status = "Nothing selected"
+    } else {
+        var title = state.visible[state.selectedIndex].title
+        var day = state.visible[state.selectedIndex].day
+        var i = 0
+        var flipped = false
+        while (i < state.entries.count) {
+            if (flipped == false) {
+                if (state.entries[i].title == title) {
+                    if (state.entries[i].day == day) {
+                        state.entries[i].done = !state.entries[i].done
+                        flipped = true
+                    }
+                }
+            }
+            i = i + 1
+        }
+        rebuild(state)
+    }
+}
+
+fun cycleMood(inout state: TrackerState) {
+    if (state.visible.count > 0) {
+        var title = state.visible[state.selectedIndex].title
+        var i = 0
+        var done = false
+        while (i < state.entries.count) {
+            if (done == false) {
+                if (state.entries[i].title == title) {
+                    state.entries[i].mood = state.entries[i].mood + 1
+                    if (state.entries[i].mood > 5) { state.entries[i].mood = 0 }
+                    done = true
+                }
+            }
+            i = i + 1
+        }
+        rebuild(state)
+    }
+}
+
+fun exportEntries(inout state: TrackerState) {
+    if (state.entries.count == 0) {
+        state.rExport = "PARTIAL emptyExport entries=0 (nothing to export; add an entry first, no picker opened)"
+    } else {
+    var out = "Laghu Tracker export\nepochDayUtc=${todayDay()} entries=${state.entries.count} streak=${state.streak}\n"
+    var i = 0
+    while (i < state.entries.count) {
+        out = "${out}day=${state.entries[i].day} done=${state.entries[i].done} mood=${state.entries[i].mood} title=${state.entries[i].title} note=${state.entries[i].note}\n"
+        i = i + 1
+    }
+    state.rExport = "opening SAF create-document picker…"
+    createFile("laghu-tracker-export.txt", "text/plain", out)
+    }
+}
+
+fun remindNow(inout state: TrackerState) {
+    rebuild(state)
+    notify("Laghu Tracker reminder", "Streak ${state.streak} day(s); ${state.doneToday} done today. Tap to open.")
+}
+
+fun dailyReminder(inout state: TrackerState) {
+    rebuild(state)
+    if (state.doneToday == 0) {
+        notify("Laghu Tracker reminder", "Nothing marked done today yet — streak ${state.streak} day(s).")
+    }
+}
+
+// Inexact daily background reminder: JobScheduler batches the
+// wakeup; no exact alarm, no wake lock, no GPS.
+background refresh every 24h {
+    dailyReminder(state)
+}
+
+screen Tracker(state: TrackerState) {
+    column {
+        text("Laghu Tracker (working label)", size = 24)
+        text("Habit/journal tracker in Laghu. Entries persist as a state value; reminder is inexact daily background work, notification permission asked at use.")
+        text(state.status)
+        textfield(hint = "Habit or journal title", bind = state.draftTitle)
+        textfield(hint = "Note (optional)", bind = state.draftNote)
+        button(label = "Add entry") { addEntry(state) }
+        textfield(hint = "Search entries", bind = state.query)
+        button(label = "Apply search") { rebuild(state) }
+        row {
+            button(label = "All") {
+                state.filterMode = 0
+                rebuild(state)
+            }
+            button(label = "Done") {
+                state.filterMode = 1
+                rebuild(state)
+            }
+            button(label = "Open") {
+                state.filterMode = 2
+                rebuild(state)
+            }
+        }
+        text("Entries: ${state.visible.count} shown (tap/D-pad to select; grid on expanded/TV width)")
+        list(state.visible, height = 380, grid = true, select = state.selectedIndex) {
+            row {
+                text(item.title)
+                text("day ${item.day} · done ${item.done} · mood ${item.mood}/5 · ${item.note}")
+            }
+        }
+        button(label = "Toggle done selected") { toggleDone(state) }
+        button(label = "Cycle mood selected") { cycleMood(state) }
+        button(label = "Remind me now") { remindNow(state) }
+        button(label = "Export entries (SAF)") { exportEntries(state) }
+        text("Tracker: ${state.rTracker}")
+        text("Export: ${state.rExport}")
+    }
+}

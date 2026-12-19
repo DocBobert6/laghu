@@ -1,0 +1,17 @@
+// Negative example: generational handle stored in state — persisting
+// a runtime pool reference resurrects a stale slot — E1803.
+pool scratch capacity 64
+
+state S { x: Int = 0 }
+
+fun stash(inout state: S) {
+    val h = handleAlloc(42)
+    state.x = h
+}
+
+screen M(state: S) {
+    column {
+        text("x=${state.x}")
+        button(label = "Go") { stash(state) }
+    }
+}

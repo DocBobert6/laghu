@@ -1,0 +1,14 @@
+state HelloState {
+    count: Int = 0,
+    name: String = "the maintainer"
+}
+
+screen Hello(state: HelloState) {
+    column {
+        text("Hello, ${state.name}")
+        text("Count: ${state.count}")
+        button(label = "Increment") {
+            state.count = state.count + 1
+        }
+    }
+}

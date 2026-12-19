@@ -1,0 +1,7 @@
+// E3402: List<T> with no concrete call site falls back to
+// dictionary passing, which does not box a List. A call with a
+// concrete List<...> specializes by default (0.28.0); @specialize
+// also clones per element type.
+state S { scores: List<Int> = [] }
+fun firstOf<T>(items: List<T>) -> T { return items[0] }
+screen Home(state: S) { column { text("x") } }

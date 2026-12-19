@@ -1,0 +1,8 @@
+enum Units { Fahrenheit, Celsius }
+state S { units: Units = Fahrenheit }
+fun label(state: S) -> String {
+    when (state.units) {
+        Fahrenheit -> return "°F"
+    }
+}
+screen Main(state: S) { column { text(label(state)) } }

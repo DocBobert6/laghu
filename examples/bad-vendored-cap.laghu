@@ -1,0 +1,5 @@
+// E2404: transitive vendor/ bytes over budget vendoredCapKb.
+import "vendor/bigvendor.laghu"
+state S { x: Int = 0 }
+budget { vendoredCapKb: 1 }
+screen Home(state: S) { column { text("x ${bigVendorBase()}") } }

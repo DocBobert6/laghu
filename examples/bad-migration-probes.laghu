@@ -1,0 +1,12 @@
+// E1404: labMigration* needs two String + two Int probe fields.
+state S {
+    x: String = ""
+}
+
+screen M(state: S) {
+    column {
+        button(label = "Go") {
+            state.x = labMigration()
+        }
+    }
+}

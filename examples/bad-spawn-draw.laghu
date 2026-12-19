@@ -1,0 +1,20 @@
+// Negative example: spawn in draw code — no screen scope owns the
+// task and it would repeat every frame — E1701 (spec §9).
+state S { x: String = "" }
+
+task slow() -> String {
+    val ok = delay(1000)
+    return "done"
+}
+
+fun drawLabel(inout state: S) -> String {
+    spawn slow() -> state.x
+    return state.x
+}
+
+screen M(state: S) {
+    column {
+        text(drawLabel(state))
+        button(label = "Go") { state.x = "go" }
+    }
+}

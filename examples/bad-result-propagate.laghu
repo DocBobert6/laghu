@@ -1,0 +1,5 @@
+state S { n: Int = 0 }
+fun p() -> Result<Int, String> { return ok(1) }
+fun g() -> Int { val n = p()? 
+    return n }
+screen Home(state: S) { column { text("x") } }

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Laghu",
+  "scopeName": "source.laghu",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#annotations"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.laghu",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.laghu",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.laghu",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.laghu",
+          "match": "\\\\."
+        },
+        {
+          "name": "variable.interpolation.laghu",
+          "match": "\\$\\{[^}]*\\}"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.laghu",
+          "match": "\\b(state|screen|fun|task|when|if|else|while|return|import|module|pub|private|cap|facade|extern|budget|background|widget|spawn|parallel|arena|pool|navigate|back|inout|sink|true|false|null|ok|err|some|none)\\b"
+        },
+        {
+          "name": "keyword.operator.laghu",
+          "match": "->|=>"
+        }
+      ]
+    },
+    "types": {
+      "match": "\\b(Int|Long|Double|Bool|String|List|Map|Set|Result|Option|Unit)\\b",
+      "name": "support.type.laghu"
+    },
+    "numbers": {
+      "match": "\\b[0-9]+(\\.[0-9]+)?\\b",
+      "name": "constant.numeric.laghu"
+    },
+    "annotations": {
+      "match": "@[A-Za-z]+",
+      "name": "entity.name.function.laghu"
+    }
+  }
+}

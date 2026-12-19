@@ -1,0 +1,11 @@
+state S { x: Int = 0 }
+draw fun sneaky(state: S) -> String {
+    navigate(Other)
+    return "x"
+}
+screen Home(state: S) {
+    column { text(sneaky(state)) }
+}
+screen Other(state: S) {
+    column { text("other") }
+}

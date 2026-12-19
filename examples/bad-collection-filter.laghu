@@ -1,0 +1,9 @@
+// Negative: filter function must be (item: Item) -> Bool (E3105).
+record Item { id: Int = 0, title: String = "", value: Int = 0 }
+state S { items: List<Item> = [] }
+fun keepWrong(item: Item) -> Int { return item.value }
+screen Main(state: S) {
+    column {
+        button(label = "Go") { state.items.filter(keepWrong) }
+    }
+}

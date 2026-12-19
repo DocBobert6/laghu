@@ -1,0 +1,69 @@
+Laghu Lab report
+runs=2
+roundTrip: PASS round-trip bytes=428307 ms=5.348 hash=match (whole current state; bytes vary with retained items/verdicts)
+death: PASS simulated process death: defaults+restore hash=match navDepth=1 screen=0
+schema: laghustate1:6e7936bc8c9678e0
+declarations: screens=10 background=none widget=none weatherFacade=none notification=declared budget=declared wakeLock=none shareTarget=declared deepLink=declared saf=declared tasks=5 channel=mailbox:16 pool=scratch:64 externs=3 facades=2 facadeNames=labDeviceInfo,labVibrate
+stateRt: PASS rt10000 bytes=416669 serMs=1.831 resMs=1.586 hash=match
+gate: PASS gate10k ms=50.6 vsKotlinHost566.1 checksum=399537 copiedNodes=300000 setupMs=1.2 isolated=true stateItemsPreserved=10000 statePreserved=true (device ms vs host baseline)
+sharing: PASS sharing sharedNodes=213/324 copiedNodes=300 retainNs=4.3 snapHash=unchanged changed=100 isolated=true stateItemsPreserved=10000 statePreserved=true
+replay: PASS replay ops=200 items=1000 hash=match base=unchanged
+schemaReset: PASS schemaReset(simulated) foreignHeaderWithDescriptor->preservedByNameType=yes legacyForeignNoDescriptor->defaults=yes restoredItems=10000 statePreserved=true hash=match
+migration: PASS migration(simulated old->new) preserved=labResult:String+taskScratch:Int addedDefault=rRoundTrip removedDropped=removedProbe navPreserved=depth2/screen1 mode=descriptor-migration preservedCount=2 addedCount=76 droppedCount=1 typeChangedCount=0 statePreserved=true hash=match
+migrationType: PASS migrationType(simulated) typeChangedResetOnly=taskScratch:Int->String resetToDefault=0 preservedOther=labResult:String+animTick:Int addedDefault=rRoundTrip mode=descriptor-migration preservedCount=2 addedCount=75 droppedCount=0 typeChangedCount=1 statePreserved=true hash=match
+migrationNav: PASS migrationNav(simulated) navMappedByScreenName=depth2/screen1 removedScreenDropped=yes preserved=labResult:String mode=descriptor-migration preservedCount=1 addedCount=77 droppedCount=0 typeChangedCount=0 statePreserved=true hash=match
+collections: PASS collections ops=remove/insert/sortBy(value)/filter(value>=5000)/map(value+100) n=1000->460 checksum=3419305 expected=3419305 snapHash=unchanged sharedElements=459 copiedNodes=131 oobNoops=2 diff=1000 isolated=true statePreserved=true
+collectionsSharing: PASS collectionsSharing sharedTrieNodes=160/324 sharedAfterRemove=160 copiedNodes=328 diffAfterRemoveInsert=0 sharedElements=5000/5000 sharedTitlesAfterMap=5000 snapHash=unchanged isolated=true statePreserved=true
+frame: not run yet
+damage: not run yet
+idle5: not run yet
+list: PASS list10k simulatedBindScroll binds=1000 avgBindMs=0.0010 items=10000 selfPopulated=false setupMs=0.0 noListViewOnScreen=true (open Rendering for scroll)
+text: PASS text emojiWidthPx=284 rtlWidthPx=230 large48spWidthPx=626 a11yNodes=34 labelledNodes=30 shaping=AndroidPaint(platform)
+effects: PASS effects rows=57 drawPure=true backgroundSafe=true notifyDeclared=true notifyInTable=true radioInTable=true budgetWakeupsPerDay=8 budgetIntervalFloorMinutes=15 budgetOk=true wakeLockDeclared=false (generated table displayed in section; host-verified gallery E2201-E2204)
+notify: not run yet
+batch: not run yet
+wakeups: PASS wakeups=0 bgJobs=0 widgetUpdates=0 notificationsPosted=2 fetches=1 fetchesCoalesced=2 pingNetworkCalls=1 wakeLocksAcquired=0 backgroundDeclared=false (all-time persisted counters; Lab declares no background/widget)
+energy: PASS energyPointRead batteryPct=73 batteryStatus=3 plugged=0 batteryTempC=30.5 thermalStatus=0 powerSave=false deviceIdle=false idle5Verdict=not run yet (point-in-time read, not a drain claim; 60s drain scenarios in Effects section, excluded from run-all)
+drainIdle: PASS jniBatch crossings=1000 perCallMs=0.521 batchedMs=0.009 perCallUsEach=0.52 speedupX100=5873 workSums perCall=89080685 batched=89080685 sumsMatch=true (same native work; facade batches crossings by design)
+drainAnim: PASS facade labDeviceInfo manufacturer=Google model=Pixel 10a device=stallion sdk=37 (declared in .laghu, host slot LaghuFacade.labDeviceInfo, no permission)
+drainFetch: PASS facade labVibrate vibrated=true ms=120 permission=android.permission.VIBRATE hasVibrator=true (declared in .laghu, host slot LaghuFacade.labVibrate; feel it to confirm)
+background: not run yet
+bridge: not run yet
+config: PASS config orientation=portrait widthDp=411 heightDp=923 smallestWidthDp=411 sizeClass=compact multiWindow=false pip=false foldPosture=unavailable(framework-only,no AndroidX Window) darkMode=true fontScale=1.0 locale=en-US densityDpi=420 predictiveBack=callbackRegistered(API33+) stateBytes=429725 navDepth=1 screen=0 (rotate/resize, rerun: stateBytes/nav/screen must survive)
+shareOut: not run yet
+shareIn: PASS shareIn declared=true mime=text/plain field=sharedText receivedCount=1 currentChars=0 preview=
+deepLink: PASS deepLink declared=true uri=laghu://lab/android screenIndex=4 receivedCount=1 last=laghu://lab/android
+safPick: not run yet
+safCreate: not run yet
+permissions: PASS permissions locationDeclared=false locationGranted=false locationRationale=false locationRequestedBefore=false locationPermanentlyDeniedLikely=false notificationDeclared=true notificationGranted=true notificationRationale=false notificationRequestedBefore=false notificationPermanentlyDeniedLikely=false recheckBeforeUse=true codePath=host re-checks grant before each locate/notify; revoked -> error/PARTIAL state, never crash settingsDeepLink=available (manual revoke: Open app settings, revoke, return, r
+lifecycle: PASS lifecycle creates=20 resumes=74 pauses=73 destroys=3 simulatedDeaths=0 saves=17 restores=1 stateBytes=429725 navDepth=1 screen=0 (counters persisted all-time; real process death may skip onDestroy, labelled)
+parallel: PASS parallel chunks=4 iterations=300000 sequentialMs=17 parallelMs=10 speedupX100=170 checksum=1656341800 checksumMatch=true workers=4 deliveryOrder=declaration
+cancel: not run yet
+taskLifecycle: not run yet
+timeout: not run yet
+channel: PASS channel messages=100 ordered=true sum=5050 expectedSum=5050 backpressureEvents=8 capacity=16
+taskUi: not run yet
+arena: PASS arena bytes=4096 usedInside=4144 crcInside=345271889 statsInside=arenaUsed=4144 arenaPeak=4144 arenaResets=0 arenaAllocs=2 arenaActive=1 afterBlock=arenaUsed=0 arenaPeak=4144 arenaResets=1 arenaAllocs=2 arenaActive=0 (freed whole at block end; escape into state is E1801)
+handle: PASS handle alloc/get/free got=4242 stale=-1 staleAfterRecycle=-1 recycledGot=777 pool=scratch capacity=64 live=0 allocs=2 frees=2 staleReads=2
+alloc: allocs strings=142050 nodes=306179 records=237963 tasksSpawned=0 arena=2 handles=2 frees strings=132049 nodes=305853 records=227963 handles=2 live strings=10001 nodes=326 records=10000 tasksActive=0 arenaUsed=0 handles=0 liveBytesApprox=1208720 stateItemsRetained=10000 (live includes retained state)
+leak: PASS leakCheck baseline nodes=326 strings=10001 records=10000 handles=0 arenaUsed=0 after nodes=326 strings=10001 records=10000 handles=0 arenaUsed=0 (workload: arena+100 handles+pv build/release)
+soa: PASS soaScan n=100000 reps=20 aosMs=1.24 soaMs=0.93 checksum=3333666600 checksumMatch=true (measured intrinsic comparison; stored layout remains AoS this slice)
+ffi: PASS ffi crc32=3421780262 expected=3421780262 rustAdler=300286872 expected=300286872 reverse=uhgaL (C lab_native.c + Rust rust_ffi.rs via C ABI)
+jniBatch: PASS jniBatch crossings=1000 perCallMs=0.183 batchedMs=0.004 perCallUsEach=0.18 speedupX100=4417 workSums perCall=89080685 batched=89080685 sumsMatch=true (same native work; facade batches crossings by design)
+facade: PASS facade labDeviceInfo manufacturer=Google model=Pixel 10a device=stallion sdk=37 (declared in .laghu, host slot LaghuFacade.labDeviceInfo, no permission)
+facadeVibrate: PASS facade labVibrate vibrated=true ms=120 permission=android.permission.VIBRATE hasVibrator=true (declared in .laghu, host slot LaghuFacade.labVibrate; feel it to confirm)
+toolchain: PASS toolchain commands=6/6 checkTargetMs=250 hostShrink=r8-tree-shaken(no-obfuscation;keep=app.laghu.proto.**+native;dex/apkBytes in build.sh size report, not knowable in-app) reportExportBytesApprox=429725 (serialized state bytes as proxy) info=commands=check,build,fix,context,preview,fmt,reload-sim,replay,docs checkTargetMs=250 galleryCodes=68 galleryFixes=68 contextBytes=11281 sourceBytes=52942 contextRatioPct=21 decls=51 hostShrink=r8(no-obfuscation;keep=app.laghu.proto.**+native;sizeReport=build.sh) 
+gallery: PASS gallery codes=68 fixSuggestions=68 checker=expression-typing(E3201-E3208)+facade(E2301-E2303) hostVerified=true (every E-code has a fix suggestion; negative examples in tests/run_tests.sh)
+hotReload: PARTIAL hotReload devBuild=true process=app.laghu.proto probe=base-0.16.2 bundleLoaded=false preReloadStateHash=cbd2942917457cb0 currentStateHash=80052abec76678d3 preNavDepth=2 navDepth=1 screen=0 mechanism=picked-native-bundle-in-reload-process,state-via-descriptor-migration ceiling=host-view-tree-dex-not-reloaded,native-logic-only next=Run-pick-hot-reload-bundle with build/lab-reload/liblaghuapp.so
+context: PASS context contextBytes=11281 sourceBytes=52942 contextRatioPct=21 approxTokens=2820 (chars/4 estimate, labelled)
+memoryBudget: PASS memoryBudget pssMb=166 pssCapMb=256 heapMb=51 heapCapMb=128 handlerAllocProxyBytes=0 handlerAllocBudgetBytes=1048576 frameAllocBudgetBytes=262144 (point-in-time PSS/heap; alloc proxy = global alloc delta around 10 serializes, labelled not per-handler trace)
+startupBudget: PASS startupBudget coldStartMs=46 coldStartCapMs=2000 apkKb=188 apkCapKb=512 nativeLibKb=181 nativeLibCapKb=256 (process start to first frame callback, approx; warm relaunch understates cold)
+memoryScenario: PASS memoryScenario protocol=benchmarks/MEMORY-PROTOCOL.md stages=coldStart,idle,list10kLoaded,animation10s,afterGc sample=totalPssKb,dalvikPssKb,nativePssKb,rssKb,javaHeapUsedKb,javaHeapMaxKb animationFrames=951 launch=7 (point samples, not peaks; stage lines in report)
+memoryScenario stage=coldStart totalPssKb=19462 dalvikPssKb=2761 nativePssKb=6134 rssKb=120812 javaHeapUsedKb=5438 javaHeapMaxKb=262144 processStartToFirstFrameCallbackMs=46 launch=7 hostShrink=r8-shrunk(KotlinBench-unshrunk-stdlib,asymmetry-labelled)
+memoryScenario stage=idle totalPssKb=104915 dalvikPssKb=7781 nativePssKb=12790 rssKb=177012 javaHeapUsedKb=10966 javaHeapMaxKb=262144 idleMs=2000 retainedItems=0
+memoryScenario stage=list10kLoaded totalPssKb=106524 dalvikPssKb=9205 nativePssKb=12822 rssKb=169080 javaHeapUsedKb=2605 javaHeapMaxKb=262144 retainedItems=10000 settleMs=250 stateBytes=427092 loadedDetail=items=10000_setupMs=0.0_stateItemsReplaced=false
+memoryScenario stage=animation10s totalPssKb=90179 dalvikPssKb=4313 nativePssKb=13346 rssKb=164748 javaHeapUsedKb=6677 javaHeapMaxKb=262144 durationMs=10300 frames=951 retainedItems=10000 renderer=LaghuCanvasDisplayListHWUI
+memoryScenario stage=afterGc totalPssKb=39244 dalvikPssKb=6405 nativePssKb=13294 rssKb=166940 javaHeapUsedKb=9085 javaHeapMaxKb=262144 optional=true forcedGc=false retainedReleased=true settleMs=1000 release=unavailable leakAccounting=allocs_strings=10001_nodes=326_records=10000_tasksSpawned=0_arena=0_handles=0_frees_strings=0_nodes=0_records=0_handles=0_live_strings=10001_nodes=326_records=10000_tasksActive=0_arenaUsed=0_handles=0_liveBytesApprox=1208720_stateItemsRetained=10000_(live_includes_retained_st
+history: PARTIAL history entries=23 ringCap=32 chainValid=false fullStates=0 hashOnly=23 lastHash=4d9bc9004d5db467 export=Downloads/laghu-history-*.txt hostTool=laghu-replay
+host: PASS idleDelta=0 bookkeepingRefreshes=1 excluded settleMs=163 settleTimedOut=false bridgeAvgMs=4.4586 bridgeStateBytes=429725 (idle window opens after run-all async deliveries settle; frame/damage/idle5: Rendering; notify/batch: Effects; concurrency quick parallel+channel spawned from Run all; drain60s excluded from run-all (long, Effects, unplugged))
+saveStatus: PASS ffi crc32=3421780262 expected=3421780262 rustAdler=300286872 expected=300286872 reverse=uhgaL (C lab_native.c + Rust rust_ffi.rs via C ABI)

@@ -1,0 +1,15 @@
+// Negative example: channel intrinsics with no channel declaration —
+// the bound must be in the source — E1705 (spec §9).
+state S { x: Int = 0 }
+
+task producer() -> Int {
+    val sent = channelSend(1)
+    return 1
+}
+
+screen M(state: S) {
+    column {
+        text("x=${state.x}")
+        button(label = "Go") { spawn producer() -> state.x }
+    }
+}

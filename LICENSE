@@ -1,0 +1,52 @@
+> Prepared in Phase 6 (0.26.0, 2026-12-18) so the licensing
+> decision (Spec §14.2 item 5, `../DECISIONS-14.2.md`) has a
+> concrete text to decide on. This file grants no rights, creates
+> no licence, and must not be copied into any repository, release,
+> or distribution as if it were in force. Adoption — choice of
+> licence, copyright holder line, and timing — is the maintainer's
+> decision, alongside the attorney trademark search and any repo
+> decision (Phase 6.3). Until the maintainer adopts a licence, Laghu is
+> all-rights-reserved by default and unpublished.
+
+## Recommended text (MIT-style, permissive)
+
+```
+MIT License
+
+Copyright (c) [year] [copyright holder — to be set by the maintainer on adoption]
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Scope notes for the adoption decision (not part of the licence text)
+
+- **Intended scope if adopted:** the `laghu` compiler, runtime,
+  generated host/native code, examples, and documentation — so
+  apps built with Laghu ship unencumbered, including the maintainer's own.
+- **Alternative considered:** Apache-2.0, if an explicit patent
+  grant is wanted; longer, with NOTICE mechanics. Recommendation
+  in `../DECISIONS-14.2.md` item 5 is MIT-style for simplicity at
+  one-maintainer scale.
+  rights (attorney search still owed before public launch);
+  third-party components vendored or pinned by apps (e.g.
+  GeckoView and its dependencies keep their own licences, recorded
+  in `geckoview-deps.txt`).
+- **On adoption:** replace this file with a plain `LICENSE`
+  containing only the adopted text with the holder line filled in,
+  and record the adoption in README release notes. Do not adopt

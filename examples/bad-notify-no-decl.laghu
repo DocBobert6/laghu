@@ -1,0 +1,14 @@
+// Negative example: notify() with no notification declaration —
+// no channel to post on — E2204 (spec §7.6).
+state S { x: String = "" }
+
+fun alert(inout state: S) {
+    notify("Severe alert", "Storm approaching")
+}
+
+screen M(state: S) {
+    column {
+        text(state.x)
+        button(label = "Alert") { alert(state) }
+    }
+}

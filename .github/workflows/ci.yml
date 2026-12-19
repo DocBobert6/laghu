@@ -1,0 +1,20 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compiler tests, example tests, fuzz, docs check
+        run: ./ci.sh
+      - name: VS Code extension validation
+        run: |
+          python3 -m json.tool vscode-laghu/package.json > /dev/null
+          python3 -m json.tool vscode-laghu/language-configuration.json > /dev/null
+          for f in vscode-laghu/syntaxes/*.json; do python3 -m json.tool "$f" > /dev/null; done
+          node --check vscode-laghu/src/extension.js
+          echo "extension validation ok"

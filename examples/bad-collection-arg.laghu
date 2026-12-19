@@ -1,0 +1,7 @@
+// Negative: insert element type does not match List<Int> (E3104).
+state S { scores: List<Int> = [] }
+screen Main(state: S) {
+    column {
+        button(label = "Go") { state.scores.insert(0, "not a score") }
+    }
+}

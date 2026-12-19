@@ -1,0 +1,3 @@
+// Negative: List<Bool> is not a persistent-vector element type (E3101).
+state S { flags: List<Bool> = [] }
+screen Main(state: S) { column { text("hi") } }

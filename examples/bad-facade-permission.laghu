@@ -1,0 +1,13 @@
+// Negative example: facade permission without the
+// android.permission. prefix — generated into the manifest
+// verbatim, it would request nothing — E2301.
+facade fun labBuzz(ms: Int) -> String into rFacade effects [io] permission "VIBRATE"
+
+state S { rFacade: String = "" }
+
+screen M(state: S) {
+    column {
+        text(state.rFacade)
+        button(label = "Go") { labBuzz(10) }
+    }
+}

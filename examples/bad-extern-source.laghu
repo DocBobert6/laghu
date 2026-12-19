@@ -1,0 +1,12 @@
+// Negative example: extern with no bundled source — a link error
+// waiting for the device — E1903 (spec §10.1).
+extern "C" fun labCrc32(text: String) -> Int
+
+state S { x: Int = 0 }
+
+screen M(state: S) {
+    column {
+        text("x=${state.x}")
+        button(label = "Go") { state.x = 1 }
+    }
+}

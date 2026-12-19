@@ -1,0 +1,7 @@
+state S { condition: String = "Clear" }
+fun refresh(inout state: S) { state.condition = fetchWeather("Dry Ridge") }
+draw fun header(state: S) -> String {
+    refresh(state)
+    return state.condition
+}
+screen Main(state: S) { column { text(header(state)) } }

@@ -1,0 +1,10 @@
+host preview (no device; state expressions unevaluated)
+screen Hello
+  column
+    text("Hello, ${state.name}")
+    text("Count: ${state.count}")
+    button(label="Increment") {handler}
+  accessibility tree:
+    text "Hello, ${state.name}"
+    text "Count: ${state.count}"
+    button "Increment"

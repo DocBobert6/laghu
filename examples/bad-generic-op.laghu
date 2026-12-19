@@ -1,0 +1,3 @@
+state S { n: Int = 0 }
+fun f<T>(value: T) -> T { return value + value }
+screen Home(state: S) { column { text("x") } }

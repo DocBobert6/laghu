@@ -1,0 +1,17 @@
+// Negative example: extern C call from draw code — FFI cost is
+// invisible to the frame budget — E1901 (spec §10.1).
+extern "C" fun labCrc32(text: String) -> Int source "lab_native.c"
+
+state S { x: String = "" }
+
+fun drawLabel(inout state: S) -> String {
+    val crc = labCrc32(state.x)
+    return "crc=${crc}"
+}
+
+screen M(state: S) {
+    column {
+        text(drawLabel(state))
+        button(label = "Go") { state.x = "go" }
+    }
+}

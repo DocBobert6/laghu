@@ -1,0 +1,4 @@
+// Negative: a parameter type that is not declared anywhere — E3208.
+state S { x: String = "" }
+fun f(n: Banana) -> Int { return 1 }
+screen M(state: S) { column { text(state.x) } }

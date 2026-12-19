@@ -1,0 +1,13 @@
+// Negative: row template binds a record field that does not exist (E3107).
+record Item { id: Int = 0, title: String = "", value: Int = 0 }
+state S { items: List<Item> = [] }
+screen Main(state: S) {
+    column {
+        list(state.items) {
+            row {
+                text(item.title)
+                text("${item.weight}")
+            }
+        }
+    }
+}

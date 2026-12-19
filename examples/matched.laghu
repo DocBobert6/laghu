@@ -1,0 +1,78 @@
+// Laghu Matched — Phase 2.6 matched-comparison app (0.17.0).
+// Minimal Laghu twin of benchmarks/matched-kotlin-app: identical
+// screens/data — counter, canonical 10k list, canvas animation —
+// running the shared MEMORY-PROTOCOL stages
+// (coldStart,idle,list10kLoaded,animation10s,afterGc) so the memory
+// comparison is app-for-app, not Lab-complexity vs bench. Lab remains
+// the conformance suite; this app is the fair baseline. Same package
+// app.laghu.proto as Lab/weather/hello (installs over them; state
+// migrates by name+type, foreign fields default — labelled).
+// No permissions. Renderer ceiling labelled: Canvas/HWUI display list.
+
+app "Laghu Matched"
+
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m,
+    memoryPssCapMb = 256,
+    memoryHeapCapMb = 128,
+    handlerAllocBudgetBytes = 1048576,
+    frameAllocBudgetBytes = 262144,
+    coldStartCapMs = 2000,
+    apkCapKb = 512,
+    nativeLibCapKb = 256
+}
+
+record MatchedItem {
+    id: Int = 0,
+    title: String = "",
+    value: Int = 0
+}
+
+state MatchedState {
+    count: Int = 0,
+    animTick: Int = 0,
+    items: List<MatchedItem> = [],
+    labResult: String = "not run yet",
+    rMemoryScenario: String = "not run yet",
+    rMemoryBreakdown: String = "not run yet",
+    rMemColdStart: String = "not run yet",
+    rMemIdle: String = "not run yet",
+    rMemList10kLoaded: String = "not run yet",
+    rMemAnimation10s: String = "not run yet",
+    rMemAfterGc: String = "not run yet"
+}
+
+screen Matched(state: MatchedState) {
+    column {
+        text("Laghu Matched", size = 24)
+        text("Matched memory comparison: counter + 10k list + animation, MEMORY-PROTOCOL stages. Twin: Kotlin Matched, identical screens/data.")
+        text("Count: ${state.count}")
+        button(label = "Increment") {
+            state.count = state.count + 1
+        }
+        canvas(label = "Matched animation canvas", height = 220) {
+            rect(x = 0, y = 0, w = 360, h = 220, color = "navy", color2 = "teal", gradient = true)
+            circle(cx = 40 + (state.animTick % 60) * 4, cy = 60, r = 18, color = "amber", color2 = "red", gradient = true)
+            circle(cx = 320 - (state.animTick % 50) * 5, cy = 90, r = 14, color = "cyan")
+            rect(x = 20 + (state.animTick % 40) * 6, y = 120, w = 36, h = 22, color = "purple", color2 = "pink", gradient = true)
+            drawText(text = "Laghu animTick=${state.animTick}", x = 16, y = 28, size = 16, color = "white")
+        }
+        text("Items: ${state.items.count} (canonical 10k retained by memory scenario)")
+        list(state.items, height = 360) {
+            row {
+                text(item.title)
+                text("value ${item.value} id ${item.id}")
+            }
+        }
+        text("Memory scenario: ${state.rMemoryScenario}")
+        text("${state.rMemColdStart}")
+        text("${state.rMemIdle}")
+        text("${state.rMemList10kLoaded}")
+        text("${state.rMemAnimation10s}")
+        text("${state.rMemAfterGc}")
+        button(label = "Run memory scenario test") { hostTest("memoryScenario") }
+        text("Memory breakdown: ${state.rMemoryBreakdown}")
+        button(label = "Run memory breakdown test") { hostTest("memoryBreakdown") }
+    }
+}

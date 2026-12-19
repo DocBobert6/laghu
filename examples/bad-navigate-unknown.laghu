@@ -1,0 +1,6 @@
+state S { x: Int = 0 }
+screen Home(state: S) {
+    column {
+        button(label = "Go") { navigate(Nowhere) }
+    }
+}

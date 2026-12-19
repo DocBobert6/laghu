@@ -1,0 +1,12 @@
+// Negative example: facade declaring an unknown effect — the effect
+// contract must name only declarable platform effects — E2301.
+facade fun labTeleport() -> String into rFacade effects [teleport]
+
+state S { rFacade: String = "" }
+
+screen M(state: S) {
+    column {
+        text(state.rFacade)
+        button(label = "Go") { labTeleport() }
+    }
+}

@@ -1,0 +1,2 @@
+state S { n: Int = 0 }
+screen Home(state: S) { column { text("x", customAction = "Do it") } }

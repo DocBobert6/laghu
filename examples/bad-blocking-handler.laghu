@@ -1,0 +1,13 @@
+// Negative example: blocking delay on the UI handler — freezes
+// frames and input — E1702 (spec §9). Move it into a task.
+state S { x: String = "" }
+
+screen M(state: S) {
+    column {
+        text(state.x)
+        button(label = "Wait") {
+            val ok = delay(5000)
+            state.x = "waited"
+        }
+    }
+}

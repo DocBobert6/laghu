@@ -1,0 +1,4 @@
+// E3104: map set value must match the declared value type.
+state S { counts: Map<String, Int> = [] }
+fun bad(inout state: S) { state.counts.set("alpha", "one") }
+screen Home(state: S) { column { text("x") } }

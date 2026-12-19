@@ -1,0 +1,9 @@
+// Negative: assigning a String to an Int state field — E3201
+// (Phase 1.3 expression typing; previously a C compile failure).
+state S { count: Int = 0, name: String = "x" }
+screen M(state: S) {
+    column {
+        text(state.name)
+        button(label = "Go") { state.count = state.name }
+    }
+}

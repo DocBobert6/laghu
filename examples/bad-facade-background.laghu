@@ -1,0 +1,16 @@
+// Negative example: facade call from background refresh — facade
+// dispatch is foreground host work — E2302.
+facade fun labBuzz(ms: Int) -> String into rFacade effects [io] permission "android.permission.VIBRATE"
+
+state S { rFacade: String = "" }
+
+background refresh every 3h {
+    labBuzz(10)
+}
+
+screen M(state: S) {
+    column {
+        text(state.rFacade)
+        button(label = "Go") { state.rFacade = "go" }
+    }
+}

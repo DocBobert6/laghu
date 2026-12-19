@@ -1,0 +1,18 @@
+// Negative example: arena block in draw code — draw is pure, no
+// allocation effects in the frame — E1802 (spec §4.2).
+state S { x: String = "" }
+
+fun drawLabel(inout state: S) -> String {
+    arena scratch {
+        val tmp = arenaString("temporary")
+        return "label"
+    }
+    return state.x
+}
+
+screen M(state: S) {
+    column {
+        text(drawLabel(state))
+        button(label = "Go") { state.x = "go" }
+    }
+}

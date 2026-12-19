@@ -1,0 +1,32 @@
+// Negative example: background every 15m wakes ~96 times/day, over the
+// declared budget wakeupsPerDay = 8 — E2201 (energy budget arithmetic).
+state S {
+    location: String = "Dry Ridge, KY",
+    latMicro: Int = 38682010,
+    lonMicro: Int = -84589940,
+    tempF: Int = 72,
+    condition: String = "Clear",
+    hourly: List<String> = ["Now 72°"],
+    loading: Bool = false,
+    error: String = "",
+    status: String = ""
+}
+
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m
+}
+
+fun refresh(inout state: S) {
+    fetchWeather(state.location)
+}
+
+background refresh every 15m {
+    refresh(state)
+}
+
+screen W(state: S) {
+    column {
+        text(state.location)
+    }
+}

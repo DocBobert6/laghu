@@ -1,0 +1,12 @@
+// Negative example: facade delivers into a state field that does
+// not exist — the host result would have nowhere to land — E2303.
+facade fun labDeviceInfo() -> String into rMissing effects []
+
+state S { rFacade: String = "" }
+
+screen M(state: S) {
+    column {
+        text(state.rFacade)
+        button(label = "Go") { labDeviceInfo() }
+    }
+}
