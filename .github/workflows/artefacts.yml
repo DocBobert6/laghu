@@ -1,0 +1,26 @@
+name: Artefacts
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build compiler
+        run: |
+          cargo build --release
+          mkdir -p dist
+          cp target/release/laghu dist/laghu-linux-x86_64
+      - name: Package VS Code extension
+        run: |
+          cd vscode-laghu
+          npx --yes @vscode/vsce package --out ../dist/laghu-0.1.0.vsix
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: laghu-artefacts
+          path: dist/
