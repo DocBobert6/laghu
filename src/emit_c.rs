@@ -1679,8 +1679,12 @@ static void laghu_unescape_inplace(char* s) {
                     "Int" => out.push_str("        laghu_items[laghu_idx++] = strtoll(laghu_p, NULL, 10);\n"),
                     rec => {
                         let rfs = gen.record_fields(rec).cloned().unwrap_or_default();
-                        out.push_str("        char* laghu_f[16]; int laghu_nf = 0; laghu_f[laghu_nf++] = laghu_p;\n");
-                        out.push_str("        for (char* q = laghu_p; *q && laghu_nf < 16; q++) if (*q == '\\x1f') { *q = 0; laghu_f[laghu_nf++] = q + 1; }\n");
+                        // Field array sized to the record: a fixed
+                        // 16 overflowed on wider records (Clock Alarm
+                        // has 19 fields) and truncated restore.
+                        let cap = rfs.len().max(1);
+                        let _ = writeln!(out, "        char* laghu_f[{}]; int laghu_nf = 0; laghu_f[laghu_nf++] = laghu_p;", cap);
+                        let _ = writeln!(out, "        for (char* q = laghu_p; *q && laghu_nf < {}; q++) if (*q == '\\x1f') {{ *q = 0; laghu_f[laghu_nf++] = q + 1; }}", cap);
                         let args: Vec<String> = rfs.iter().enumerate().map(|(ri, rf)| {
                             match cat_of_type(&rf.ty) {
                                 Cat::Str => format!("(laghu_unescape_inplace({} < laghu_nf ? laghu_f[{}] : (char*)\"\"), {} < laghu_nf ? laghu_f[{}] : \"\")", ri, ri, ri, ri),

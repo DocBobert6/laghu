@@ -327,7 +327,9 @@ impl<'a> KGen<'a> {
                         let _ = writeln!(out, "{}val {} = LaghuListAdapter({{ nativeGet{}Count() }}, {{ i -> nativeGet{}Row(i) }}, {{ ns, recycled -> listBinds++; listBindNs += ns; if (recycled) listRecycledBinds++ }}) {{ rel, position -> when (rel) {{ {} }}; afterEvent() }}",
                             indent, av, cap, cap, arms);
                     } else {
-                        let _ = writeln!(out, "{}val {} = LaghuListAdapter({{ nativeGet{}Count() }}, {{ i -> nativeGet{}Row(i) }}) {{ ns, recycled -> listBinds++; listBindNs += ns; if (recycled) listRecycledBinds++ }}",
+                        // Named onBind: a trailing lambda would bind
+                        // to onRowAction (the last parameter).
+                        let _ = writeln!(out, "{}val {} = LaghuListAdapter({{ nativeGet{}Count() }}, {{ i -> nativeGet{}Row(i) }}, onBind = {{ ns, recycled -> listBinds++; listBindNs += ns; if (recycled) listRecycledBinds++ }})",
                             indent, av, cap, cap);
                     }
                     if grid {

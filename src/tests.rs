@@ -2222,3 +2222,16 @@ fn record_ctor_named_args_bind_by_name() {
     let (c, _kt, _m) = generate(&prog).unwrap();
     assert!(c.contains("laghu_rec_alarm_new(1, \"\", 9, 1)"), "ctor misaligned");
 }
+
+#[test]
+fn wide_record_restore_and_plain_list_adapter() {
+    // Clock-found: 19-field record restore overflowed laghu_f[16];
+    // plain list adapter trailing lambda bound to onRowAction.
+    let mut fields = String::new();
+    for i in 0..19 { fields.push_str(&format!("f{}: Int = {}, ", i, i)); }
+    let src = format!("record Wide {{ {} }}\nstate S {{ items: List<Wide> = [], sel: Int = 0, status: String = \"\" }}\nscreen Main(state: S) {{ column {{ list(state.items, select = state.sel) {{ row {{ text(\"${{item.f0}}\") }} }} }} }}", fields);
+    let prog = check_source(&src).expect("wide record checks");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    assert!(c.contains("char* laghu_f[19]"), "restore field array not sized to record");
+    assert!(kt.contains("onBind = { ns, recycled"), "plain adapter must name onBind");
+}
