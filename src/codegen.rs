@@ -1310,8 +1310,13 @@ impl<'a> CCtx<'a> {
         let fields = self.gen.record_fields(name).cloned().unwrap_or_default();
         let mut vals: Vec<String> = Vec::new();
         for (i, f) in fields.iter().enumerate() {
+            // Named constructor arguments bind by field name; the
+            // positional fallback applies only to wholly positional
+            // calls. (Mixing them shifted values into wrong fields:
+            // Alarm(id = 1, hour = 7) put 7 in the label slot.)
+            let any_named = args.iter().any(|a| a.name.is_some());
             let arg = args.iter().find(|a| a.name.as_deref() == Some(f.name.as_str()))
-                .or_else(|| args.get(i));
+                .or_else(|| if any_named { None } else { args.get(i) });
             match arg {
                 Some(a) => vals.push(self.expr(&a.expr)),
                 None => vals.push(match (&f.default, cat_of_type(&f.ty)) {

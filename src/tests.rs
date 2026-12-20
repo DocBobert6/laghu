@@ -2212,3 +2212,13 @@ fn foreground_tick_declaration() {
         "state S { n: Int = 0 }\ntick every 1s { state.n = 1 }\ntick every 2s { state.n = 2 }\nscreen Main(state: S) { column { text(\"x\") } }",
     ] { assert!(check_source(bad).is_err(), "bad tick accepted"); }
 }
+
+#[test]
+fn record_ctor_named_args_bind_by_name() {
+    // Regression: Alarm(id = 1, hour = 7) once generated the hour
+    // value in the label (String) slot via positional fallback.
+    let src = "record Alarm { id: Int = 0, label: String = \"\", hour: Int = 7, enabled: Bool = true }\nstate S { alarms: List<Alarm> = [], status: String = \"\" }\nfun add(inout state: S) { state.alarms.append(Alarm(id = 1, hour = 9)) }\nscreen Main(state: S) { column { text(state.status) button(label = \"Add\") { add(state) } } }";
+    let prog = check_source(src).expect("ctor checks");
+    let (c, _kt, _m) = generate(&prog).unwrap();
+    assert!(c.contains("laghu_rec_alarm_new(1, \"\", 9, 1)"), "ctor misaligned");
+}
