@@ -46,6 +46,7 @@ pub(crate) struct Gen<'a> {
     pub(crate) records: Vec<(String, Vec<Field>, Option<String>)>, // record element types + @layout pin (0.6.0/0.11.0)
     pub(crate) background: Option<(i64, Vec<Stmt>)>, // interval minutes + handler
     pub(crate) widgets: Vec<(String, String, Vec<UiNode>)>, // (name, picker label, lines)
+    pub(crate) tick: Option<(i64, Vec<Stmt>)>,
     pub(crate) budget: Option<(Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>)>, // wakeups, floor, pssMb, heapMb, handlerAlloc, frameAlloc, coldStartMs, apkKb, nativeKb, vendoredKb
     pub(crate) notification: Option<(String, String, String)>, // decl name, channel, display name
     pub(crate) wake_lock: Option<(String, Option<i64>)>, // justification, timeout minutes
@@ -119,6 +120,10 @@ impl<'a> Gen<'a> {
                     Decl::Background { interval_minutes, body, .. } => Some((*interval_minutes, body.clone())),
                     _ => None,
                 });
+                let tick = prog.decls.iter().find_map(|d| match d {
+                    Decl::Tick { seconds, body, .. } => Some((*seconds, body.clone())),
+                    _ => None,
+                });
                 let widgets: Vec<(String, String, Vec<UiNode>)> = prog.decls.iter().filter_map(|d| match d {
                     Decl::Widget { name, label, body, .. } => Some((
                         name.clone(),
@@ -178,7 +183,7 @@ impl<'a> Gen<'a> {
                 return Ok(Gen {
                     prog, records, state_name: state_param.ty.name.clone(), fields,
                     screen_name: name.clone(), screen_params: params.clone(),
-                    screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widgets,
+                    screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widgets, tick,
                     budget, notification, wake_lock, share_target, deep_link, tasks, channel, pool, externs, facades,
                     generic_modes: generic_modes(&prog.decls), dev_reload,
                 });

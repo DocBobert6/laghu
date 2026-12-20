@@ -1234,6 +1234,9 @@ import org.json.JSONObject
     for i in 0..gen.row_actions().len() {
         let _ = writeln!(out, "    external fun nativeRowEvent{}(position: Int)", i);
     }
+    if gen.tick.is_some() {
+        out.push_str("    external fun nativeTick()\n");
+    }
     out.push_str("    external fun nativeSerialize(): String\n");
     if gen.uses_time_intrinsics() {
         out.push_str("    external fun nativeInitTimeBridge()\n");
@@ -1453,6 +1456,29 @@ import org.json.JSONObject
         "companion object { @Volatile var reloadLoadError = \"\"; @Volatile var reloadBundleLoaded = false; fun ensureNativeLoaded(context: Context) { System.loadLibrary(\"laghuapp\") } }"
     });
     host = host.replace("__RELOAD_ONCREATE__", if gen.dev_reload { RELOAD_ONCREATE } else { "" });
+    // Foreground tick (0.29.0): Handler loop while resumed only.
+    // Honest energy: periodic work only while the screen is on and
+    // the app is foreground; stops on pause, never wakes the device,
+    // and is not a background wakeup in the budget arithmetic.
+    if let Some((secs, _)) = &gen.tick {
+        let ms = secs * 1000;
+        host = host.replace("__TICK_START__",
+            "        startLaghuTick()\n");
+        host = host.replace("__TICK_STOP__",
+            "        stopLaghuTick()\n");
+        let tick_host = format!(concat!(
+            "    private val laghuTickHandler = android.os.Handler(android.os.Looper.getMainLooper())\n",
+            "    private val laghuTickRunnable = object : Runnable {{\n",
+            "        override fun run() {{ nativeTick(); afterEvent(); laghuTickHandler.postDelayed(this, {}L) }}\n",
+            "    }}\n",
+            "    private fun startLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable); laghuTickHandler.postDelayed(laghuTickRunnable, {}L) }}\n",
+            "    private fun stopLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable) }}\n"), ms, ms);
+        host = host.replace("__TICK_HOST__", &tick_host);
+    } else {
+        host = host.replace("__TICK_START__", "");
+        host = host.replace("__TICK_STOP__", "");
+        host = host.replace("__TICK_HOST__", "");
+    }
     host = host.replace("__TIME_INIT__",
         if gen.uses_time_intrinsics() { "        nativeInitTimeBridge()\n" } else { "" });
     host = host.replace("__RELOAD_HOST__", if gen.dev_reload { RELOAD_HOST } else { RELOAD_STUB });

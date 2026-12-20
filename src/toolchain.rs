@@ -95,6 +95,7 @@ pub(crate) const ERROR_CODE_FIXES: &[(&str, &str)] = &[
     ("E3902", "customAction on a button; distinct integer focusOrder ranks"),
     ("E3903", "theme = \"material\" is the only preset; declare it once"),
     ("E3904", "app identity: one app declaration; package is dotted lowercase segments; version non-empty; code a positive integer"),
+    ("E3905", "tick: one foreground tick declaration per app, interval at least 1s"),
 ];
 
 pub(crate) fn expr_summary(e: &Expr) -> String {

@@ -442,7 +442,7 @@ fn collections_ops_filter_map_sort_rows_and_lab_verdicts() {
     for code in ["E3104", "E3105", "E3106", "E3107"] {
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 85);
+    assert_eq!(ERROR_CODE_FIXES.len(), 86);
     // Misuse shapes: sort() on records, sortBy on scalars, impure
     // filter function, mutation in draw.
     let sort_rec = "record Item { id: Int = 0, title: String = \"\", value: Int = 0 } state S { items: List<Item> = [] } screen M(state: S) { column { button(label = \"G\") { state.items.sort() } } }";
@@ -1383,7 +1383,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     assert!(load_program_file("examples/lab.laghu").is_ok());
     // Gallery: every E-code literal in this file has a fix entry,
     // and every entry has non-empty fix text.
-    assert_eq!(ERROR_CODE_FIXES.len(), 85);
+    assert_eq!(ERROR_CODE_FIXES.len(), 86);
     for (code, fix) in ERROR_CODE_FIXES { assert!(!fix.is_empty(), "{}", code); }
     let own = include_str!("main.rs");
     let mut i = 0;
@@ -1409,7 +1409,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     let (c, kt, manifest) = generate(&lab).unwrap();
     assert!(kt.contains("toolchainInfo"));
     assert!(kt.contains("hostShrink=r8"), "Phase 1.4 host diet constant");
-    assert!(kt.contains("galleryCodes=85"));
+    assert!(kt.contains("galleryCodes=86"));
     assert!(kt.contains("toolchainVerdict()"));
     assert!(kt.contains("galleryVerdict()"));
     assert!(kt.contains("hotReloadVerdict()"));
@@ -1440,7 +1440,7 @@ fn checker_depth_phase13_expression_typing() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 85);
+    assert_eq!(ERROR_CODE_FIXES.len(), 86);
     // Previously-C-failing ill-typed snippets now get E-codes.
     let base = "state S { count: Int = 0, name: String = \"x\", flag: Bool = true, ratio: F64 = 1, items: List<Int> = [] } ";
     let screen = |body: &str| format!(
@@ -1580,7 +1580,7 @@ fn facade_extension_points_phase15() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 85);
+    assert_eq!(ERROR_CODE_FIXES.len(), 86);
     let base = "state S { r: String = \"\", n: Int = 0 } ";
     for (src, code) in [
         // widget context
@@ -1620,7 +1620,7 @@ fn memory_startup_size_budgets_phase16_17() {
         "nativeSetRMemoryBudget", "nativeSetRStartupBudget"] {
         assert!(kt.contains(needle), "missing {}", needle);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 85);
+    assert_eq!(ERROR_CODE_FIXES.len(), 86);
     // Weather/hello declare no memory/size caps: constants -1.
     for src in [include_str!("../examples/weather.laghu"), include_str!("../examples/hello.laghu")] {
         let prog = check_source(src).expect("checks");
@@ -1723,7 +1723,7 @@ fn phase4_generics_result_modules_ime_security() {
             "{} expected {} got {:?}", file, code, diags.iter().map(|d| d.code).collect::<Vec<_>>());
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 85);
+    assert_eq!(ERROR_CODE_FIXES.len(), 86);
 }
 
 
@@ -2192,4 +2192,23 @@ fn multiple_widgets_with_picker_labels() {
     // Duplicate widget name is E2104; unlabelled widget falls back to app label.
     let dup = "state S { n: String = \"\" }\nwidget A { text(state.n) }\nwidget A { text(state.n) }\nscreen Main(state: S) { column { text(state.n) } }";
     assert!(check_source(dup).is_err());
+}
+
+#[test]
+fn foreground_tick_declaration() {
+    let src = "state S { n: Int = 0 }\nfun onTick(inout state: S) { state.n = state.n + 1 }\ntick every 1s { onTick(state) }\nscreen Main(state: S) { column { text(\"${state.n}\") } }";
+    let prog = check_source(src).expect("tick checks");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    assert!(c.contains("nativeTick"));
+    for needle in ["external fun nativeTick()", "startLaghuTick()", "stopLaghuTick()",
+                   "postDelayed(laghuTickRunnable, 1000L)"] {
+        assert!(kt.contains(needle), "host missing {}", needle);
+    }
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, kt2, _m2) = generate(&plain).unwrap();
+    assert!(!kt2.contains("LaghuTick") && !kt2.contains("nativeTick"));
+    for bad in [
+        "state S { n: Int = 0 }\ntick every 0s { state.n = 1 }\nscreen Main(state: S) { column { text(\"x\") } }",
+        "state S { n: Int = 0 }\ntick every 1s { state.n = 1 }\ntick every 2s { state.n = 2 }\nscreen Main(state: S) { column { text(\"x\") } }",
+    ] { assert!(check_source(bad).is_err(), "bad tick accepted"); }
 }

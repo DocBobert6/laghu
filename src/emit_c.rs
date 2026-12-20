@@ -1469,6 +1469,15 @@ static void laghu_unescape_inplace(char* s) {
         ctx.stmts(&act.handler, &mut out, "    ");
         out.push_str("}\n");
     }
+    // Foreground tick handler (0.29.0): host calls nativeTick() on a
+    // Handler loop while resumed only; never wakes the device.
+    if let Some((_secs, body)) = &gen.tick {
+        let _ = writeln!(out, "JNIEXPORT void JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)env; (void)thiz; LAGHU_JNI_GUARD;", jni("nativeTick"));
+        let caps: BTreeSet<String> = gen.screens.iter().flat_map(|(_, ps, _)| ps.iter()).filter(|p| p.kind == ParamKind::Cap).map(|p| p.name.clone()).collect();
+        let mut ctx = CCtx { gen, state_var: None, locals: HashMap::new(), caps, in_task: false, spawn_seq: 0, record_locals: HashMap::new(), ret_record: None, phase4: Default::default() };
+        ctx.stmts(body, &mut out, "    ");
+        out.push_str("}\n");
+    }
     // Background refresh handler (declared in .laghu; run by the generated
     // JobService, which then drains the queued host-bridge request).
     if let Some((_, body)) = &gen.background {

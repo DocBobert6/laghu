@@ -174,7 +174,7 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
     }
     for d in decls {
         match d {
-            Decl::Fun { body, .. } | Decl::Task { body, .. } | Decl::Background { body, .. } => scan_stmts(body, allow_cleartext, &mut diags),
+            Decl::Fun { body, .. } | Decl::Task { body, .. } | Decl::Background { body, .. } | Decl::Tick { body, .. } => scan_stmts(body, allow_cleartext, &mut diags),
             Decl::Screen { body, .. } | Decl::Widget { body, .. } => scan_ui(body, allow_cleartext, &mut diags),
             _ => {}
         }
@@ -418,7 +418,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                     diags.push(Diag::new("E2301", format!("facade '{}' is declared twice — the generated dispatch table would have two host slots for one name", name), *line, *col, "rename one of them; one facade declaration per host intrinsic"));
                 }
             }
-            Decl::Screen { .. } | Decl::Background { .. } | Decl::Widget { .. } | Decl::App { .. }
+            Decl::Screen { .. } | Decl::Background { .. } | Decl::Tick { .. } | Decl::Widget { .. } | Decl::App { .. }
             | Decl::Budget { .. } | Decl::Notification { .. } | Decl::WakeLock { .. }
             | Decl::ShareTarget { .. } | Decl::DeepLink { .. } | Decl::Channel { .. }
             | Decl::Pool { .. } | Decl::Import { .. } | Decl::Module { .. } | Decl::AllowCleartext { .. }
@@ -931,6 +931,22 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             if let Decl::Background { line, col, .. } = bgs[1] {
                 diags.push(Diag::new("E2104", "only one background refresh declaration per app — merge them so the wakeup budget is one number",
                     *line, *col, "keep a single background refresh declaration"));
+            }
+        }
+        let ticks: Vec<&Decl> = decls.iter().filter(|d| matches!(d, Decl::Tick { .. })).collect();
+        if ticks.len() > 1 {
+            if let Decl::Tick { line, col, .. } = ticks[1] {
+                diags.push(Diag::new("E3905", "only one tick declaration per app — one foreground heartbeat, merged",
+                    *line, *col, "keep a single tick declaration"));
+            }
+        }
+        for d in &decls {
+            if let Decl::Tick { seconds, line, col, .. } = d {
+                if *seconds < 1 {
+                    diags.push(Diag::new("E3905",
+                        format!("tick every {}s is not a heartbeat — the minimum foreground tick is 1s; faster animation belongs in canvas", seconds),
+                        *line, *col, "write tick every 1s { ... }"));
+                }
             }
         }
         let mut widget_names: BTreeSet<&str> = BTreeSet::new();

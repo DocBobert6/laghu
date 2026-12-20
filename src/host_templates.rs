@@ -2044,11 +2044,12 @@ __SCHEDULE_BG__        if (Build.VERSION.SDK_INT >= 33) {
         persist(); refresh()
     }
 
-    override fun onResume() {
+__TICK_HOST__    override fun onResume() {
         super.onResume()
         for (v in canvasViews) (v as? android.opengl.GLSurfaceView)?.onResume()
         lifecycleResumes++; saveDiagCounters()
         startCrtAnimation()
+__TICK_START__
     }
 
     // Lab host tests (0.5.0; Rendering section 0.7.0): measurements only
@@ -3144,7 +3145,7 @@ __DRAIN_HOST__
     }
 
     override fun onPause() {
-        stopCrtAnimation()
+__TICK_STOP__        stopCrtAnimation()
         lifecyclePauses++; saveDiagCounters()
         for (v in canvasViews) (v as? android.opengl.GLSurfaceView)?.onPause()
         super.onPause()

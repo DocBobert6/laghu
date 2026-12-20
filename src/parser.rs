@@ -216,6 +216,21 @@ impl Parser {
             };
             let body = self.parse_block()?;
             Ok(Decl::Background { interval_minutes, body, line: t.line, col: t.col })
+        } else if self.at_ident("tick") {
+            let t = self.bump();
+            if !self.eat_ident("every") {
+                return Err(self.err("expected 'every' and an interval", "write: tick every 1s { onTick(state) }"));
+            }
+            let n = match self.cur().tok.clone() {
+                Tok::Int(n) => { self.bump(); n }
+                _ => return Err(self.err("expected an interval like 1s", "write: tick every 1s { onTick(state) }")),
+            };
+            let (unit, _, _) = self.expect_ident()?;
+            if unit != "s" {
+                return Err(self.err("tick interval unit must be s (seconds)", "write: tick every 1s { onTick(state) }"));
+            }
+            let body = self.parse_block()?;
+            Ok(Decl::Tick { seconds: n, body, line: t.line, col: t.col })
         } else if self.at_ident("theme") {
             let t = self.bump();
             self.expect_sym("=")?;

@@ -1829,6 +1829,11 @@ pub(crate) fn type_diags(decls: &[Decl]) -> Vec<Diag> {
                 env.entry("state".to_string()).or_insert((Ty::Unknown, 0));
                 ctx.stmts(body, &mut env, 0, (*line, *col), &mut diags);
             }
+            Decl::Tick { body, line, col, .. } => {
+                let ctx = TyCtx { info: &info, specialize: false, ret: Ty::Unit, ret_what: "this tick".into() };
+                let mut env = state_env(&info);
+                ctx.stmts(body, &mut env, 0, (*line, *col), &mut diags);
+            }
             Decl::Background { body, line, col, .. } => {
                 let ctx = TyCtx { info: &info, specialize: false, ret: Ty::Unit, ret_what: "background refresh".into() };
                 let mut env = state_env(&info);
