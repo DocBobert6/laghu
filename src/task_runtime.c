@@ -10,12 +10,20 @@
 #include <stdatomic.h>
 #define LAGHU_TASK_WORKERS 4
 #define LAGHU_TASK_MAX_ACTIVE 64
+/* Fixed caps, labelled: group branches, task string payloads and the
+   channel ring are bounded by design. Every write below is guarded
+   against its cap; an over-cap request is refused and counted as a
+   dropped/cancelled result, never written past the array. */
+#define LAGHU_TASK_GROUP_MAX 16
+#define LAGHU_TASK_STRING_CAP 512
+#define LAGHU_CHANNEL_RING 1024
 #define LAGHU_CHANNEL_CAPACITY __CHANNEL_CAPACITY__
+#define LAGHU_CHANNEL_EFFECTIVE (LAGHU_CHANNEL_CAPACITY < LAGHU_CHANNEL_RING ? LAGHU_CHANNEL_CAPACITY : LAGHU_CHANNEL_RING)
 typedef struct LaghuTaskJob LaghuTaskJob;
 typedef struct LaghuTaskGroup LaghuTaskGroup;
 typedef struct {
     long long ll;
-    char str[512];
+    char str[LAGHU_TASK_STRING_CAP];
     int status; // 0 ok, 1 cancelled, 2 timeout, 3 dropped
 } LaghuTaskResult;
 struct LaghuTaskGroup {
@@ -26,7 +34,7 @@ struct LaghuTaskGroup {
     double deadline_ms;
     int timeout_fired;
     LaghuTaskJob* parent;
-    LaghuTaskJob* jobs[16];
+    LaghuTaskJob* jobs[LAGHU_TASK_GROUP_MAX];
 };
 struct LaghuTaskJob {
     int id;
@@ -44,12 +52,12 @@ struct LaghuTaskJob {
     double cancel_req_ms;
     double end_ms;
     long long args[4];
-    char sargs[4][512];
+    char sargs[4][LAGHU_TASK_STRING_CAP];
     int target_kind; // 0 = state field, 1 = parent-task local slot
     int target_id;
     int result_kind; // 0 int/bool, 1 string
     long long result_ll;
-    char result_str[512];
+    char result_str[LAGHU_TASK_STRING_CAP];
     LaghuTaskGroup* group;
     int group_index;
     LaghuTaskJob* queue_next;
@@ -62,11 +70,20 @@ typedef struct LaghuTaskCompletion {
     int status;
     int result_kind;
     long long result_ll;
-    char result_str[512];
+    char result_str[LAGHU_TASK_STRING_CAP];
     struct LaghuTaskCompletion* next;
 } LaghuTaskCompletion;
+/* Nav stack writes happen under the recursive JNI mutex (generated
+   host entry points). Task spawns can also originate on a worker
+   thread (parallel inside a task), so this read takes the same
+   recursive mutex: re-entrant on the UI thread, excluding nav
+   writes when called from a worker. */
 static int laghu_current_screen(void) {
-    return (g_nav_depth >= 1 && g_nav_depth <= 32) ? g_nav[g_nav_depth - 1] : 0;
+    pthread_once(&g_laghu_jni_once, laghu_jni_mu_init);
+    pthread_mutex_lock(&g_laghu_jni_mu);
+    int screen = (g_nav_depth >= 1 && g_nav_depth <= 32) ? g_nav[g_nav_depth - 1] : 0;
+    pthread_mutex_unlock(&g_laghu_jni_mu);
+    return screen;
 }
 static pthread_mutex_t g_task_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_task_work_cond = PTHREAD_COND_INITIALIZER;
@@ -114,7 +131,7 @@ static int laghu_task_delay(LaghuTaskJob* ctx, long long ms) {
 // blocks when empty. Both wake on cancellation within ~5ms.
 static pthread_mutex_t g_chan_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_chan_cond = PTHREAD_COND_INITIALIZER;
-static long long g_chan_buf[1024];
+static long long g_chan_buf[LAGHU_CHANNEL_RING];
 static int g_chan_head = 0, g_chan_tail = 0, g_chan_count = 0;
 static _Atomic long long g_chan_backpressure = 0;
 static _Atomic long long g_chan_sent = 0;
@@ -128,14 +145,14 @@ static void laghu_channel_wait_locked(void) {
 static int laghu_task_channel_send(LaghuTaskJob* ctx, long long v) {
     int counted = 0;
     pthread_mutex_lock(&g_chan_mu);
-    while (g_chan_count >= LAGHU_CHANNEL_CAPACITY) {
+    while (g_chan_count >= LAGHU_CHANNEL_EFFECTIVE) {
         if (laghu_task_cancelled(ctx)) { if (ctx) ctx->observed_cancel = 1; pthread_mutex_unlock(&g_chan_mu); return 0; }
         if (!counted) { atomic_fetch_add(&g_chan_backpressure, 1); counted = 1; }
         laghu_channel_wait_locked();
     }
     if (laghu_task_cancelled(ctx)) { if (ctx) ctx->observed_cancel = 1; pthread_mutex_unlock(&g_chan_mu); return 0; }
     g_chan_buf[g_chan_tail] = v;
-    g_chan_tail = (g_chan_tail + 1) % 1024;
+    g_chan_tail = (g_chan_tail + 1) % LAGHU_CHANNEL_RING;
     g_chan_count++;
     atomic_fetch_add(&g_chan_sent, 1);
     pthread_cond_broadcast(&g_chan_cond);
@@ -149,7 +166,7 @@ static long long laghu_task_channel_receive(LaghuTaskJob* ctx) {
         laghu_channel_wait_locked();
     }
     long long v = g_chan_buf[g_chan_head];
-    g_chan_head = (g_chan_head + 1) % 1024;
+    g_chan_head = (g_chan_head + 1) % LAGHU_CHANNEL_RING;
     g_chan_count--;
     atomic_fetch_add(&g_chan_received, 1);
     pthread_cond_broadcast(&g_chan_cond);
@@ -202,7 +219,7 @@ static void laghu_task_group_maybe_done_locked(LaghuTaskGroup* g) {
         if (atomic_load(&job->cancel)) {
             if (!strcmp(job->drop_reason, "explicit")) {
                 double latency = job->cancel_req_ms > 0 ? job->end_ms - job->cancel_req_ms : 0;
-                char notice[512];
+                char notice[LAGHU_TASK_STRING_CAP];
                 snprintf(notice, sizeof(notice),
                     "%s cancel cancelled=true task=%s resultDiscarded=true deliveredAfterCancel=false workerObservedCancel=%s cancelLatencyMs=%.1f droppedResults=%lld",
                     latency <= 1000.0 ? "PASS" : "FAIL", job->name,
@@ -258,13 +275,18 @@ static void* laghu_task_worker(void* arg) {
     return NULL;
 }
 static pthread_once_t g_task_once = PTHREAD_ONCE_INIT;
+static _Atomic int g_task_workers_started = 0;
+static _Atomic int g_task_worker_create_failures = 0;
 static void laghu_task_pool_init(void) {
     for (int i = 0; i < LAGHU_TASK_WORKERS; i++) {
         pthread_t th;
-        if (pthread_create(&th, NULL, laghu_task_worker, NULL) == 0) pthread_detach(th);
+        int rc = pthread_create(&th, NULL, laghu_task_worker, NULL);
+        if (rc == 0) { pthread_detach(th); atomic_fetch_add(&g_task_workers_started, 1); }
+        else atomic_fetch_add(&g_task_worker_create_failures, 1);
     }
 }
 static LaghuTaskGroup* laghu_task_group_new(int size, long long timeout_ms, LaghuTaskJob* parent) {
+    if (size < 0 || size > LAGHU_TASK_GROUP_MAX) return NULL;
     LaghuTaskGroup* g = (LaghuTaskGroup*)calloc(1, sizeof(LaghuTaskGroup));
     if (!g) return NULL;
     pthread_mutex_lock(&g_task_mu);
@@ -278,7 +300,7 @@ static LaghuTaskGroup* laghu_task_group_new(int size, long long timeout_ms, Lagh
     return g;
 }
 static void laghu_task_spawn(int task_idx, const char* name, int target_kind, int target_id,
-                             long long* args, char (*sargs)[512], LaghuTaskGroup* group, int group_index) {
+                             long long* args, char (*sargs)[LAGHU_TASK_STRING_CAP], LaghuTaskGroup* group, int group_index) {
     pthread_once(&g_task_once, laghu_task_pool_init);
     LaghuTaskJob* job = (LaghuTaskJob*)calloc(1, sizeof(LaghuTaskJob));
     if (!job) {
@@ -305,9 +327,14 @@ static void laghu_task_spawn(int task_idx, const char* name, int target_kind, in
     job->group_index = group_index;
     pthread_mutex_lock(&g_task_mu);
     job->id = g_task_next_id++;
-    if (group && group_index >= 0 && group_index < 16) group->jobs[group_index] = job;
+    if (group && group_index >= 0 && group_index < LAGHU_TASK_GROUP_MAX) group->jobs[group_index] = job;
     atomic_fetch_add(&g_task_spawned, 1);
-    if (atomic_load(&g_task_active) >= LAGHU_TASK_MAX_ACTIVE) {
+    if (atomic_load(&g_task_active) >= LAGHU_TASK_MAX_ACTIVE ||
+        atomic_load(&g_task_workers_started) == 0 ||
+        (group && (group_index < 0 || group_index >= LAGHU_TASK_GROUP_MAX))) {
+        /* No worker could be created, the active cap is full, or the
+           group slot is out of range: refuse labelled, complete the
+           group accounting via finish, never queue work nobody runs. */
         // Bounded scope: refuse rather than queue unbounded work.
         atomic_store(&job->cancel, 1);
         snprintf(job->drop_reason, sizeof(job->drop_reason), "explicit");
@@ -378,7 +405,7 @@ static void laghu_task_check_timeouts(void) {
                 snprintf(job->drop_reason, sizeof(job->drop_reason), "timeout");
             }
             if (!g->parent && job->target_kind == 0) {
-                char notice[512];
+                char notice[LAGHU_TASK_STRING_CAP];
                 snprintf(notice, sizeof(notice),
                     "PASS timeout timedOut=true task=%s timeoutMs=%d elapsedMs=%.0f resultDiscarded=true lateResultDropped=true",
                     job->name, g->timeout_ms, now - job->spawn_ms);
@@ -475,11 +502,11 @@ static const char* laghu_task_stats(void) {
     double latency = g_task_last_cancel_latency_ms;
     pthread_mutex_unlock(&g_task_mu);
     snprintf(buf, sizeof(buf),
-        "spawned=%lld completed=%lld cancelled=%lld timedOut=%lld droppedResults=%lld delivered=%lld active=%lld workers=%d lastDropReason=%s lastCancelLatencyMs=%.1f channelCapacity=%d channelSent=%lld channelReceived=%lld backpressureEvents=%lld generation=%lld",
+        "spawned=%lld completed=%lld cancelled=%lld timedOut=%lld droppedResults=%lld delivered=%lld active=%lld workers=%d workerCreateFailures=%d lastDropReason=%s lastCancelLatencyMs=%.1f channelCapacity=%d channelSent=%lld channelReceived=%lld backpressureEvents=%lld generation=%lld",
         atomic_load(&g_task_spawned), atomic_load(&g_task_completed),
         atomic_load(&g_task_cancelled), atomic_load(&g_task_timed_out),
         atomic_load(&g_task_dropped), atomic_load(&g_task_delivered),
-        atomic_load(&g_task_active), LAGHU_TASK_WORKERS, drop, latency,
+        atomic_load(&g_task_active), atomic_load(&g_task_workers_started), atomic_load(&g_task_worker_create_failures), drop, latency,
         LAGHU_CHANNEL_CAPACITY, atomic_load(&g_chan_sent),
         atomic_load(&g_chan_received), atomic_load(&g_chan_backpressure),
         atomic_load(&g_task_generation));

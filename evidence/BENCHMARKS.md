@@ -2,7 +2,7 @@
 
 Device numbers are from a Pixel 10a unless marked host. Point samples are labelled. Full reports are in `reports/`.
 
-UI-state gate, 10k items, 1,000 iterations: Laghu 48.0ms on 2026-12-18; latest saved run 72.9ms on 2026-12-19. Idiomatic Kotlin on ART 348.1ms. Hand-optimised Kotlin with shallow snapshot and identity diff 46.4ms warm, which is parity. Laghu's claim is that the fast shape is the default, not that Kotlin cannot reach it.
+UI-state gate, 10k items, 1,000 iterations: Laghu 48.0ms on 2026-12-18; latest saved run 72.9ms on 2026-12-19. Idiomatic Kotlin on ART 348.1ms. Hand-optimised Kotlin with shallow snapshot and identity diff 46.4ms warm, which is parity. Laghu's claim is that the fast shape is the default, not that Kotlin cannot reach it. Saved runs show a 54.2ms to 74.1ms step between builds that has not been bisected; no cause is claimed. A fresh 0.28.2 device report (gallery codes=84) is owed from the maintainer's phone.
 
 Matched memory, same screens and data both sides: rest 92.6MB PSS Laghu, 94.6MB Kotlin. Animation 94.0MB Laghu after buffer pooling, 98.3MB Kotlin. Before pooling Laghu animation was 142.7MB. See defect log.
 
