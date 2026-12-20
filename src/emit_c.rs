@@ -735,6 +735,24 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
     out.push_str("static const char* laghu_builtin_rescanLibraryFolder(void) { laghu_queue_request(\"rescanlibrary\", NULL, NULL); return \"\"; }\n");
     out.push_str("static const char* laghu_builtin_launchAtomic(const char* uri, const char* title) { laghu_queue_request(\"launchatomic\", uri, title); return \"\"; }\n");
     out.push_str("static long long laghu_builtin_todayDay(void) { return (long long)(time(NULL) / 86400); }\n");
+    // Wall-clock / timezone intrinsics (0.29.0, Clock Phase 0.5 item
+    // 3): nowEpochMs is a plain clock read. localEpochMs /
+    // epochLocalDay / epochLocalMinute convert through the host's
+    // java.time zone rules on device (LaghuTime, bound by
+    // nativeInitTimeBridge at onCreate); the C fallback below (libc
+    // localtime/mktime) serves host harnesses and any call before
+    // the bridge binds. DST policy both paths: a nonexistent local
+    // time (spring-forward gap) advances to the first valid minute;
+    // an ambiguous local time (fall-back overlap) fires once, on
+    // its first occurrence.
+    out.push_str("static JavaVM* g_laghu_vm = NULL;\nstatic jclass g_laghu_time_cls = NULL;\n");
+    out.push_str("static long long laghu_time_call(const char* name, const char* sig, long long a, long long b, long long c, int nargs, int* ok) { *ok = 0; if (!g_laghu_vm || !g_laghu_time_cls) return 0; JNIEnv* env = NULL; jint r = (*g_laghu_vm)->GetEnv(g_laghu_vm, (void**)&env, JNI_VERSION_1_6); int attached = 0; if (r == JNI_EDETACHED) { if ((*g_laghu_vm)->AttachCurrentThread(g_laghu_vm, (void**)&env, NULL) != 0) return 0; attached = 1; } else if (r != JNI_OK || !env) return 0; jmethodID m = (*env)->GetStaticMethodID(env, g_laghu_time_cls, name, sig); long long v = 0; if (m) { v = nargs == 3 ? (long long)(*env)->CallStaticLongMethod(env, g_laghu_time_cls, m, (jlong)a, (jlong)b, (jlong)c) : (long long)(*env)->CallStaticLongMethod(env, g_laghu_time_cls, m, (jlong)a); if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); } else { *ok = 1; } } if (attached) (*g_laghu_vm)->DetachCurrentThread(g_laghu_vm); return v; }\n");
+    out.push_str("static long long laghu_civil_days(long long y, long long m, long long d) { y -= m <= 2; long long era = (y >= 0 ? y : y - 399) / 400; long long yoe = y - era * 400; long long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; return era * 146097 + doe - 719468; }\n");
+    out.push_str("static long long laghu_wall_minutes(struct tm* t) { return laghu_civil_days(t->tm_year + 1900, t->tm_mon + 1, t->tm_mday) * 1440 + t->tm_hour * 60 + t->tm_min; }\n");
+    out.push_str("static long long laghu_builtin_nowEpochMs(void) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }\n");
+    out.push_str("static long long laghu_builtin_localEpochMs(long long day, long long hour, long long minute) { int ok = 0; long long v = laghu_time_call(\"localEpochMs\", \"(JJJ)J\", day, hour, minute, 3, &ok); if (ok) return v; time_t base = (time_t)(day * 86400); struct tm tmv; gmtime_r(&base, &tmv); tmv.tm_hour = (int)hour; tmv.tm_min = (int)minute; tmv.tm_sec = 0; tmv.tm_isdst = -1; time_t cand = mktime(&tmv); long long want = day * 1440 + hour * 60 + minute; struct tm back; localtime_r(&cand, &back); if (laghu_wall_minutes(&back) == want) { for (;;) { time_t prev = cand - 3600; struct tm pb; localtime_r(&prev, &pb); if (laghu_wall_minutes(&pb) == want) cand = prev; else break; } return (long long)cand * 1000; } time_t lo = cand - 4 * 3600, hi = cand + 4 * 3600; while (lo < hi) { time_t mid = lo + (hi - lo) / 2; struct tm mb; localtime_r(&mid, &mb); if (laghu_wall_minutes(&mb) >= want) hi = mid; else lo = mid + 1; } return (long long)lo * 1000; }\n");
+    out.push_str("static long long laghu_builtin_epochLocalDay(long long epochMs) { int ok = 0; long long v = laghu_time_call(\"epochLocalDay\", \"(J)J\", epochMs, 0, 0, 1, &ok); if (ok) return v; time_t t = (time_t)(epochMs / 1000); struct tm tmv; localtime_r(&t, &tmv); return laghu_civil_days(tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday); }\n");
+    out.push_str("static long long laghu_builtin_epochLocalMinute(long long epochMs) { int ok = 0; long long v = laghu_time_call(\"epochLocalMinute\", \"(J)J\", epochMs, 0, 0, 1, &ok); if (ok) return v; time_t t = (time_t)(epochMs / 1000); struct tm tmv; localtime_r(&t, &tmv); return tmv.tm_hour * 60 + tmv.tm_min; }\n");
     out.push_str("static int laghu_builtin_containsText(const char* hay, const char* needle) { if (!needle || !needle[0]) return 1; if (!hay) return 0; size_t nl = strlen(needle); for (const char* h = hay; *h; h++) { size_t i = 0; while (i < nl && h[i] && tolower((unsigned char)h[i]) == tolower((unsigned char)needle[i])) i++; if (i == nl) return 1; } return 0; }\n");
     // createFile content parameter (0.12.1): the Laghu string is the
     // exact file content the host writes via SAF (previously a
@@ -1426,6 +1444,14 @@ static void laghu_unescape_inplace(char* s) {
         out.push_str("}\n");
     }
     // Host-bridge + diagnostics surface (generated for every app).
+    if gen.uses_time_intrinsics() {
+        // Bind the java.time bridge (0.29.0): capture the VM and the
+        // LaghuTime class once at onCreate. FindClass uses the app
+        // package path; the JNI symbol itself is renamed with every
+        // other MainActivity symbol for non-default packages.
+        let cls_path = format!("{}/LaghuTime", gen.package.replace('.', "/"));
+        let _ = writeln!(out, "JNIEXPORT void JNICALL Java_app_laghu_proto_MainActivity_nativeInitTimeBridge(JNIEnv* env, jobject thiz) {{ (void)thiz; if ((*env)->GetJavaVM(env, &g_laghu_vm) != 0) {{ g_laghu_vm = NULL; return; }} jclass cls = (*env)->FindClass(env, \"{}\"); if (cls) g_laghu_time_cls = (jclass)(*env)->NewGlobalRef(env, cls); }}", cls_path);
+    }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativePendingRequest(JNIEnv* env, jobject thiz) { (void)thiz; LAGHU_JNI_GUARD; return (*env)->NewStringUTF(env, g_pending ? g_pending : \"\"); }\n");
     out.push_str("JNIEXPORT void JNICALL Java_app_laghu_proto_MainActivity_nativeClearPending(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; laghu_clear_pending(); }\n");
     if gen.has_tasks() {

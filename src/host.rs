@@ -1170,6 +1170,9 @@ import org.json.JSONObject
         let _ = writeln!(out, "    external fun nativeEvent{}()", i);
     }
     out.push_str("    external fun nativeSerialize(): String\n");
+    if gen.uses_time_intrinsics() {
+        out.push_str("    external fun nativeInitTimeBridge()\n");
+    }
     if gen.uses_intrinsic("pickLibraryFolder") {
         out.push_str("    external fun nativeImportLibrary(catalogue: String): String\n");
         out.push_str("    external fun nativeMarkLibraryPlayed(uri: String, epochDay: Long): String\n");
@@ -1385,6 +1388,8 @@ import org.json.JSONObject
         "companion object { @Volatile var reloadLoadError = \"\"; @Volatile var reloadBundleLoaded = false; fun ensureNativeLoaded(context: Context) { System.loadLibrary(\"laghuapp\") } }"
     });
     host = host.replace("__RELOAD_ONCREATE__", if gen.dev_reload { RELOAD_ONCREATE } else { "" });
+    host = host.replace("__TIME_INIT__",
+        if gen.uses_time_intrinsics() { "        nativeInitTimeBridge()\n" } else { "" });
     host = host.replace("__RELOAD_HOST__", if gen.dev_reload { RELOAD_HOST } else { RELOAD_STUB });
     host = host.replace("__RELOAD_RESULT__", if gen.dev_reload {
         "        if (requestCode == 61) { handleReloadPick(resultCode, data); return }\n"
@@ -1400,11 +1405,37 @@ import org.json.JSONObject
     if gen.has_weather_facade() || has_bg || has_widget {
         out.push_str(&gen_bridge(gen, interval_ms));
     }
+    if gen.uses_time_intrinsics() {
+        out.push_str(TIME_BRIDGE);
+    }
     if gen.package != "app.laghu.proto" {
         out = out.replace("app.laghu.proto", &gen.package);
     }
     out
 }
+
+// java.time bridge for the wall-clock intrinsics (0.29.0), generated
+// only for apps using them. DST policy: gap advances to the first
+// valid minute (the transition instant); overlap uses the earlier
+// offset, i.e. the first occurrence.
+pub(crate) const TIME_BRIDGE: &str = r#"
+object LaghuTime {
+    @JvmStatic fun localEpochMs(day: Long, hour: Long, minute: Long): Long {
+        val zone = java.time.ZoneId.systemDefault()
+        val ldt = java.time.LocalDate.ofEpochDay(day).atTime(hour.toInt(), minute.toInt())
+        val transition = zone.rules.getTransition(ldt)
+        if (transition != null && transition.isGap) return transition.instant.toEpochMilli()
+        val offsets = zone.rules.getValidOffsets(ldt)
+        return ldt.toInstant(offsets[0]).toEpochMilli()
+    }
+    @JvmStatic fun epochLocalDay(epochMs: Long): Long =
+        java.time.Instant.ofEpochMilli(epochMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
+    @JvmStatic fun epochLocalMinute(epochMs: Long): Long {
+        val zdt = java.time.Instant.ofEpochMilli(epochMs).atZone(java.time.ZoneId.systemDefault())
+        return (zdt.hour * 60 + zdt.minute).toLong()
+    }
+}
+"#;
 
 // Generated facade host surface (Phase 1.5), emitted only when the
 // .laghu source declares a facade: the dispatch table drained from

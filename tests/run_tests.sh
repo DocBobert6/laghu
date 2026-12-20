@@ -173,6 +173,23 @@ else
 fi
 rm -rf "$schema_tmp"
 
+# Wall-clock intrinsics DST vectors (0.29.0, Clock Phase 0): C
+# fallback path in two zones — America/New_York spring 2026-03-08
+# 2:30 gap -> 3:00, fall 2026-11-01 1:30 first occurrence;
+# Pacific/Auckland spring 2026-09-27 2:30 -> 3:00, fall
+# 2026-04-05 2:30 first occurrence. Days are local epoch days.
+time_tmp="$(mktemp -d)"
+"$LAGHU" build examples/hello.laghu -o "$time_tmp/hello-gen" >/dev/null
+if cc -std=c11 -Wall -Wextra -Wno-unused-function -I tests/jni_stub -DLAGHU_NATIVE_C="\"$time_tmp/hello-gen/native.c\"" -o "$time_tmp/time_harness" \
+        tests/time_harness.c \
+   && TZ=America/New_York "$time_tmp/time_harness" America/New_York 20520 2 30 180 20758 1 30 \
+   && TZ=Pacific/Auckland "$time_tmp/time_harness" Pacific/Auckland 20723 2 30 180 20548 2 30; then
+    echo "ok   wall-clock DST vectors (New_York + Auckland, gap/overlap/round-trip)"
+else
+    echo "FAIL wall-clock DST vectors"; fail=1
+fi
+rm -rf "$time_tmp"
+
 # Live weather + diagnostics generation (0.3.0): weather host carries the
 # Open-Meteo facade + runtime permission; hello carries diagnostics only.
 gen_tmp="$(mktemp -d)"

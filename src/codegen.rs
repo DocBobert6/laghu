@@ -331,6 +331,10 @@ impl<'a> Gen<'a> {
             _ => false,
         })
     }
+    pub(crate) fn uses_time_intrinsics(&self) -> bool {
+        ["nowEpochMs", "localEpochMs", "epochLocalDay", "epochLocalMinute"]
+            .iter().any(|n| self.uses_intrinsic(n))
+    }
     pub(crate) fn has_tasks(&self) -> bool { !self.tasks.is_empty() }
     pub(crate) fn has_facades(&self) -> bool { !self.facades.is_empty() }
     /// Memory/interop surface (0.11.0): arena block, handle pool, extern
@@ -774,7 +778,7 @@ impl<'a> CCtx<'a> {
                     }
                     if name == "labNavDepth" || name == "labCurrentScreen" { return Cat::Int; }
                     match name.as_str() {
-                        "todayDay" | "arenaBytes" | "arenaUsed" | "handleAlloc" | "handleGet" | "labJniWork" => return Cat::Int,
+                        "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "arenaBytes" | "arenaUsed" | "handleAlloc" | "handleGet" | "labJniWork" => return Cat::Int,
                         "handleFree" | "containsText" => return Cat::Bool,
                         "delay" | "cancelled" | "channelSend" => return Cat::Bool,
                         "channelReceive" | "taskNowMs" | "channelBackpressure" => return Cat::Int,

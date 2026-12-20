@@ -1992,7 +1992,7 @@ pub(crate) const HOST_BODY: &str = r#"
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ensureNativeLoaded(this)
-        Choreographer.getInstance().postFrameCallback {
+__TIME_INIT__        Choreographer.getInstance().postFrameCallback {
             if (firstFrameUptimeMs < 0) {
                 firstFrameUptimeMs = android.os.SystemClock.uptimeMillis()
                 captureColdStartSample()

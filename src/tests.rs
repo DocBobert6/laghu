@@ -2125,3 +2125,24 @@ fn app_identity_package_version_and_manifest_fragments() {
     assert!(perm_at < app_at && svc_at < close_at);
     assert_eq!(apply_manifest_fragments(&manifest, "", ""), manifest);
 }
+
+#[test]
+fn wall_clock_intrinsics_host_bridge_and_fallback() {
+    let src = "app \"Clock\" package \"app.laghu.clock\" version \"0.1.0\" code 1\nstate S { n: Int = 0, status: String = \"\" }\nfun probe(inout state: S) { val e = localEpochMs(epochLocalDay(nowEpochMs()), 7, 30) state.n = epochLocalMinute(e) state.status = \"min ${state.n}\" }\nscreen Main(state: S) { column { text(state.status) button(label = \"Probe\") { probe(state) } } }";
+    let prog = check_source(src).expect("time intrinsics check");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    for needle in ["laghu_builtin_nowEpochMs", "laghu_builtin_localEpochMs",
+                   "laghu_builtin_epochLocalDay", "laghu_builtin_epochLocalMinute",
+                   "Java_app_laghu_clock_MainActivity_nativeInitTimeBridge",
+                   "app/laghu/clock/LaghuTime"] {
+        assert!(c.contains(needle), "generated C missing {}", needle);
+    }
+    for needle in ["object LaghuTime", "java.time.ZoneId.systemDefault()",
+                   "transition.isGap", "nativeInitTimeBridge()"] {
+        assert!(kt.contains(needle), "generated host missing {}", needle);
+    }
+    // Apps not using them carry no bridge object or init call.
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, kt2, _m2) = generate(&plain).unwrap();
+    assert!(!kt2.contains("LaghuTime") && !kt2.contains("nativeInitTimeBridge"));
+}

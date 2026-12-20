@@ -459,8 +459,10 @@ pub(crate) fn intrinsic_sig(name: &str) -> Option<(&'static [&'static str], &'st
         | "arenaStats" | "handleStats" | "labAllocStats" | "labAllocLeak" | "labLayout"
         | "labSoaScan" | "labMemoryMachinery" | "labSoaStored" | "labMapVerdict" | "labSetVerdict" => (&[], "String"),
         "labStateRoundTrip" => (&["Int"], "String"),
-        "todayDay" | "labNavDepth" | "labCurrentScreen" | "arenaUsed" | "channelReceive" | "taskNowMs"
+        "todayDay" | "nowEpochMs" | "labNavDepth" | "labCurrentScreen" | "arenaUsed" | "channelReceive" | "taskNowMs"
         | "channelBackpressure" => (&[], "Int"),
+        "localEpochMs" => (&["Int", "Int", "Int"], "Int"),
+        "epochLocalDay" | "epochLocalMinute" => (&["Int"], "Int"),
         "arenaBytes" | "handleAlloc" | "handleGet" => (&["Int"], "Int"),
         "labJniWork" => (&["Int", "Int"], "Int"),
         "handleFree" | "delay" | "channelSend" => (&["Int"], "Bool"),
