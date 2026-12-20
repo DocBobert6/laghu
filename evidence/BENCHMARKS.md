@@ -2,7 +2,7 @@
 
 Device numbers are from a Pixel 10a unless marked host. Point samples are labelled. Full reports are in `reports/`.
 
-UI-state gate, 10k items, 1,000 iterations: Laghu 48.0ms on 2026-12-18; latest saved run 71.5ms on 2026-12-19 (0.28.2). Idiomatic Kotlin on ART 348.1ms. Hand-optimised Kotlin with shallow snapshot and identity diff 46.4ms warm, which is parity. Laghu's claim is that the fast shape is the default, not that Kotlin cannot reach it. Gate step bisected 2026-12-19: 54.2ms was 0.17.2, 74.1ms was 0.21.0, and the SoA stored layout was the only gate-path change between them. Host replica, exact checksum, SoA about 1.6x AoS on this mutation-heavy workload. See GATE-BISECT.md.
+UI-state gate, 10k items, 1,000 iterations: Laghu 48.0ms on 2026-12-18; latest saved run 71.5ms on 2026-12-19 (0.28.2). Idiomatic Kotlin on ART 348.1ms. Hand-optimised Kotlin with shallow snapshot and identity diff 46.4ms warm, which is parity. Laghu's claim is that the fast shape is the default, not that Kotlin cannot reach it. Gate step bisected 2026-12-19: 54.2ms was 0.17.2, 74.1ms was 0.21.0, and the SoA stored layout was the only gate-path change between them. Host replica, exact checksum, SoA about 1.6x AoS on this mutation-heavy workload. See GATE-BISECT.md. Version 0.28.3 adds the reclaim fix: column memcpy leaf copy and a pointer-identity diff fast path. Host gate harness, interleaved medians on a shared host, 102.8ms before and 91.9ms after, checksum 399537 both. Device confirmation is owed; no device number is claimed for 0.28.3 yet.
 
 Matched memory, same screens and data both sides: rest 92.6MB PSS Laghu, 94.6MB Kotlin. Animation 94.0MB Laghu after buffer pooling, 98.3MB Kotlin. Before pooling Laghu animation was 142.7MB. See defect log.
 

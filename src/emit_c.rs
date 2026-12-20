@@ -23,8 +23,8 @@ pub(crate) fn layout_field_size(ty: &TypeExpr) -> (usize, usize, &'static str) {
         "F32" | "F64" => (8, 8, "inline"),
         "String" => (1024, 1, "inline char[1024] in state; CoW LaghuStr (48B, small<=31B inline) in lists/records"),
         "List" => (16, 8, "persistent-vector root {node*,len,shift}; nodes heap 272B, shared"),
-        "Map" => (16, 8, "persistent-vector root {node*,len,shift} of refcounted entries (40B: ref,key*,value,svalue*,cached key hash); set path-copies, snapshot shares nodes; get/set use a hashed open-addressing index cache over the entries (0.28.0: double hashing, load<=0.5, 4-root LRU)"),
-        "Set" => (16, 8, "persistent-vector root {node*,len,shift} of elements in insertion order; add dedups and path-copies, snapshot shares nodes; contains/add/remove use the hashed open-addressing index cache (0.28.0: double hashing, load<=0.5, 4-root LRU)"),
+        "Map" => (16, 8, "persistent-vector root {node*,len,shift} of refcounted entries (40B: ref,key*,value,svalue*,cached key hash); set path-copies, snapshot shares nodes; get/set use a hashed open-addressing index cache over the entries (0.28.3: double hashing, load<=0.5, 4-root LRU)"),
+        "Set" => (16, 8, "persistent-vector root {node*,len,shift} of elements in insertion order; add dedups and path-copies, snapshot shares nodes; contains/add/remove use the hashed open-addressing index cache (0.28.3: double hashing, load<=0.5, 4-root LRU)"),
         _ => (8, 8, "inline"),
     }
 }
@@ -615,7 +615,7 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
         "   devices. Anything that ever needs page rounding must ask\n",
         "   the kernel here instead of hard-coding a page size. */\n",
         "__attribute__((unused)) static long laghu_page_size_bytes(void) { long ps = sysconf(_SC_PAGESIZE); return ps > 0 ? ps : 4096; }\n\n"));
-    // Native state confinement (0.18.0, the maintainer device SIGSEGV): the
+    // Native state confinement (0.18.0, Robert device SIGSEGV): the
     // generated host calls JNI from the UI thread (refresh/persist/
     // deliverLabResult) AND its executor thread (memory scenario
     // clear/ensure/serialize/allocStats). g_state, persistent-vector
@@ -814,7 +814,7 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
 
     // Phase 4 runtime: dictionary-fallback generics (LaghuBox +
     // LaghuDict with copy/release/equal, only when a generic falls
-    // back, 0.28.0) and Result/Option values (LaghuResult
+    // back, 0.28.3) and Result/Option values (LaghuResult
     // tag+payload). Each emitted only when used, so a fully
     // specialized program carries no box runtime.
     if gen.has_dictionary_generics() {
@@ -890,7 +890,7 @@ static LaghuResult laghu_option_none(void) { LaghuResult r; memset(&r,0,sizeof(r
         format!("static {} laghu_{}({})", ret_c, name,
             if ps.is_empty() { "void".into() } else { ps.join(", ") })
     };
-    // Specialize-first instantiations (0.28.0): concrete call sites
+    // Specialize-first instantiations (0.28.3): concrete call sites
     // from generic_modes; dictionary fallback per mode.dictionary.
     let specialize_insts: BTreeMap<String, BTreeSet<String>> = gen.generic_modes.iter()
         .filter(|(_, m)| !m.insts.is_empty())
@@ -1562,7 +1562,7 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    if (out_len) *out_len = b.len;\n    return b.buf;\n}\n");
     out.push_str("static int laghu_serialize_into(char* buf, size_t cap) {\n    size_t n = 0; char* all = laghu_serialize_alloc(&n);\n    size_t c = cap > 0 ? (n < cap - 1 ? n : cap - 1) : 0;\n    if (c) memcpy(buf, all, c);\n    if (cap) buf[c] = 0;\n    free(all);\n    return (int)n;\n}\n");
     if gen.dev_reload {
-        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.28.2\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
+        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.28.3\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
     }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeSerialize(JNIEnv* env, jobject thiz) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    char* buf = laghu_serialize_alloc(NULL);\n    jstring r = (*env)->NewStringUTF(env, buf);\n    free(buf);\n    return r;\n}\n");
     out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_current_screen(); }\n");

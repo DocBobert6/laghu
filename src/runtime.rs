@@ -113,7 +113,10 @@ pub(crate) fn soa_pv(gen: &Gen, rec: &str) -> String {
         if cat_of_type(&f.ty) == Cat::Str { format!("laghu_str_equal(a->leaf.{}[i], b->leaf.{}[i])", f.name, f.name) }
         else { format!("a->leaf.{}[i] == b->leaf.{}[i]", f.name, f.name) }
     }).collect();
-    let _ = writeln!(out, "static int {}_slot_equal_slot({}Node* a, {}Node* b, int i) {{ return {}; }}",
+    // Pointer-identity diff fast path (0.28.3 reclaim): a shared
+    // materialized row view means every column is shared, so diff
+    // skips the field-by-field compare for unchanged slots.
+    let _ = writeln!(out, "static int {}_slot_equal_slot({}Node* a, {}Node* b, int i) {{ if (a->leaf.rows[i] && a->leaf.rows[i] == b->leaf.rows[i]) return 1; return {}; }}",
         pv, pv, pv, if eq_slot.is_empty() { "1".into() } else { eq_slot.join(" && ") });
     // node lifecycle
     out.push_str(&format!(r#"
@@ -121,6 +124,15 @@ static {pv}Node* {pv}_node_new(int level) {{
     {pv}Node* n = ({pv}Node*)calloc(1, sizeof({pv}Node));
     n->ref = 1; n->level = level; g_pv_live_nodes++; g_alloc_node++; return n; }}
 static {pv}Node* {pv}_node_retain({pv}Node* n) {{ if (n) n->ref++; return n; }}
+/* Column memcpy leaf copy (0.28.3 reclaim): mutation path-copy
+   memcpys the whole node (columns + row views) instead of calloc
+   zeroing ~1KB then per-element column assignments; only the
+   refcount retains remain per pointer. */
+static {pv}Node* {pv}_node_copy({pv}Node* n, int level) {{
+    if (!n) return {pv}_node_new(level);
+    {pv}Node* c = ({pv}Node*)malloc(sizeof({pv}Node));
+    memcpy(c, n, sizeof({pv}Node)); c->ref = 1; c->level = level;
+    g_pv_live_nodes++; g_alloc_node++; return c; }}
 static void {pv}_node_release({pv}Node* n) {{
     if (!n || --n->ref != 0) return;
     if (n->level > 0) {{ for (int i = 0; i < n->count; i++) {pv}_node_release(n->child[i]); }}
@@ -185,27 +197,23 @@ static int {pv}_diff({pv}* a, {pv}* b) {{
     int level = a->shift > b->shift ? a->shift : b->shift;
     return {pv}_diff_rec(a->root, b->root, level); }}
 static {pv}Node* {pv}_set_rec({pv}Node* n, int level, int idx, {rec}* item) {{
-    {pv}Node* c = {pv}_node_new(level); g_pv_copied_nodes++;
+    {pv}Node* c = {pv}_node_copy(n, level); g_pv_copied_nodes++;
     if (level == 0) {{
-        if (n) {{ c->count = n->count;
-            for (int i = 0; i < n->count; i++) {{
+        if (n) {{ for (int i = 0; i < n->count; i++) {{
 "#));
     for f in &fields {
         if cat_of_type(&f.ty) == Cat::Str {
-            let _ = writeln!(out, "                c->leaf.{}[i] = laghu_str_retain(n->leaf.{}[i]);", f.name, f.name);
-        } else {
-            let _ = writeln!(out, "                c->leaf.{}[i] = n->leaf.{}[i];", f.name, f.name);
+            let _ = writeln!(out, "                laghu_str_retain(c->leaf.{}[i]);", f.name);
         }
     }
-    out.push_str(&format!(r#"                c->leaf.rows[i] = {rf}_retain(n->leaf.rows[i]);
+    out.push_str(&format!(r#"                {rf}_retain(c->leaf.rows[i]);
             }} }}
         int slot = idx & 31;
         if (slot < c->count) {pv}_slot_release(c, slot);
         {pv}_slot_store(c, slot, item);
         if (slot + 1 > c->count) c->count = slot + 1;
     }} else {{
-        if (n) {{ c->count = n->count;
-            for (int i = 0; i < n->count; i++) c->child[i] = {pv}_node_retain(n->child[i]); }}
+        if (n) {{ for (int i = 0; i < n->count; i++) {pv}_node_retain(c->child[i]); }}
         int slot = (idx >> (5 * level)) & 31;
         {pv}Node* old = slot < c->count ? c->child[slot] : NULL;
         c->child[slot] = {pv}_set_rec(old, level - 1, idx, item);
@@ -693,7 +701,7 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
         // objects in the same persistent-vector trie as lists, so a
         // retained snapshot shares every unchanged node and set()
         // path-copies only the leaf path. The entry caches its key
-        // hash (0.28.0), so index rebuilds never rehash keys and a
+        // hash (0.28.2), so index rebuilds never rehash keys and a
         // probe mismatch skips strcmp. Keys are not interned: the
         // lookup string stays the caller's, labelled in the verdict.
         out.push_str(r#"
@@ -732,7 +740,7 @@ LAGHU_PV_DEFINE(LaghuPVMapEntry, LaghuMapEntry*, laghu_map_entry_retain, laghu_m
 "#);
     }
     if gen.has_maps() || gen.has_sets() {
-        // Shared hashed index cache (0.28.0): open addressing with
+        // Shared hashed index cache (0.28.2): open addressing with
         // double hashing over the persistent-vector entries, for
         // Map get/set and Set contains/add/remove. The vector stays
         // the storage (snapshot sharing, insertion order and
@@ -961,7 +969,7 @@ static int laghu_map_remove(LaghuPVMapEntry* pv, const char* key) {
         // lists, so snapshot sharing, insertion order and
         // serialization are the list machinery. add() dedups through
         // the hashed index (duplicate add is a counted no-op, root
-        // untouched), contains() is a hashed lookup (0.28.0, was a
+        // untouched), contains() is a hashed lookup (0.28.2, was a
         // linear scan), remove() of a missing element is a counted
         // no-op.
         out.push_str(r#"
@@ -1074,7 +1082,7 @@ static const char* laghu_builtin_labMapVerdict(void) {{
     int bulk_shared = LaghuPVMapEntry_shared_count(bsnap.root, bulk.root);
     int bulk_nodes = LaghuPVMapEntry_node_count(bsnap.root);
     int bulk_snap_ok = bsnap.len == 40 && {bulk_snap_get};
-    /* Alternating snapshot/local gets (0.28.0): both roots stay in
+    /* Alternating snapshot/local gets (0.28.2): both roots stay in
        the 4-root index cache, so no rebuilds during the loop. */
     long long alt_builds_before = g_map_hash_builds;
     int alt_ok = 1;
@@ -1088,7 +1096,7 @@ static const char* laghu_builtin_labMapVerdict(void) {{
     /* Hashed lookup at scale: 10000 entries, then 10000 gets and
        100 missing gets. Probes counted inside the index lookup;
        a linear scan would average about 5000 probes per get.
-       0.28.0 tuning: load factor capped at 0.5 (cap 32768 here)
+       0.28.2 tuning: load factor capped at 0.5 (cap 32768 here)
        plus double hashing, against 2.01 probes/get at load 0.61
        with linear probing in 0.27.0. */
     LaghuPVMapEntry big; memset(&big, 0, sizeof(big));
@@ -1178,7 +1186,7 @@ static const char* laghu_builtin_labMapVerdict(void) {{
 
 
 // Lab Set verdict: operates on the first Set state field. Proves
-// from measured values: 5000 adds through the hashed index (0.28.0;
+// from measured values: 5000 adds through the hashed index (0.28.2;
 // 0.27.0 dedup/contains was a linear scan, addMs=81.3 on device),
 // 5000 duplicate adds counted as no-ops with the root untouched,
 // insertion order kept, contains hits/misses with probe counts,

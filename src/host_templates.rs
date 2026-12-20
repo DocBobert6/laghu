@@ -417,7 +417,7 @@ pub(crate) const PING_HOST: &str = r#"
                 val conn = URL("https://api.open-meteo.com/v1/forecast?latitude=38.68201&longitude=-84.58994&current=temperature_2m")
                     .openConnection() as HttpURLConnection
                 conn.connectTimeout = 10000; conn.readTimeout = 10000
-                conn.setRequestProperty("User-Agent", "LaghuPrototype/0.28.2")
+                conn.setRequestProperty("User-Agent", "LaghuPrototype/0.28.3")
                 try {
                     val code = conn.responseCode
                     val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -470,7 +470,7 @@ pub(crate) const PING_STUB: &str = r#"
 
 
 // Energy drain scenarios (0.13.0, Phase 0.3), generated only when a
-// drain host test is used: 60s idle / animation / fetch-loop runs
+// drain host test is used: 600s idle / animation / fetch-loop runs
 // with start/end battery snapshots. Honest labels throughout: 60s
 // is indicative, battery % is coarse, a 0 delta is gauge resolution
 // (not zero drain), plugged-in at any 5s sample makes the verdict
@@ -597,7 +597,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
             conn.readTimeout = 8000
             conn.useCaches = false
             conn.setRequestProperty("Cache-Control", "no-cache")
-            conn.setRequestProperty("User-Agent", "LaghuPrototype/0.28.2 drainFetch")
+            conn.setRequestProperty("User-Agent", "LaghuPrototype/0.28.3 drainFetch")
             try {
                 val code = conn.responseCode
                 val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -642,7 +642,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
             if (start.plugged != 0) pluggedSamples++
             if (!start.screenOn) screenOffSamples++
             val startNs = System.nanoTime()
-            val durationMs = 60_000L
+            val durationMs = 600_000L
             var nextProgressMs = 0L
             var nextFetchMs = 0L
             fun scenarioDetail(): String = when (name) {
@@ -668,7 +668,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
                         if (name == "drainAnim" && canvasViews.isEmpty()) canvasMissingSamples++
                         progressUpdates++
                         deliverLabResult(name, "RUNNING drain scenario=" + scenario +
-                            " elapsedSec=" + (elapsedMs / 1000) + " ofSec=60" +
+                            " elapsedSec=" + (elapsedMs / 1000) + " ofSec=600" +
                             " remainingSec=" + ((durationMs - elapsedMs) / 1000) +
                             " batteryPct=" + snap.pct +
                             " plugged=" + snap.plugged +
@@ -678,8 +678,8 @@ pub(crate) const DRAIN_HOST: &str = r#"
                             " screenOn=" + snap.screenOn +
                             " brightness=" + drainBrightnessLabel(snap) +
                             scenarioDetail() +
-                            " (progress every 5s; Cancel drain scenario stops as PARTIAL)")
-                        nextProgressMs += 5_000L
+                            " (progress every 10s; Cancel drain scenario stops as PARTIAL)")
+                        nextProgressMs += 10_000L
                     }
                     if (name == "drainFetch" && elapsedMs >= nextFetchMs) {
                         val (ok, bytes, ms) = drainFetchOnce()
@@ -719,7 +719,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
                     "animCanvasMissing(stay on Effects screen)"
                 !completed -> "incomplete"
                 !deltasRecorded -> "batteryPctUnavailable"
-                else -> "unpluggedCompleted60sDeltasRecorded"
+                else -> "unpluggedCompleted600sDeltasRecorded"
             }
             val chargeDelta = if (start.chargeCounterUah != Long.MIN_VALUE &&
                     end.chargeCounterUah != Long.MIN_VALUE)
@@ -727,7 +727,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
                 else "unavailable"
             val verdict = label + " drain scenario=" + scenario +
                 " durationMs=" + elapsedMs +
-                " completed60s=" + completed + " cancelled=" + cancelled +
+                " completed600s=" + completed + " cancelled=" + cancelled +
                 " batteryPctStart=" + start.pct + " batteryPctEnd=" + end.pct +
                 " batteryPctDelta=" + (end.pct - start.pct) +
                 " chargeCounterUahStart=" + drainChargeLabel(start.chargeCounterUah) +
@@ -752,7 +752,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
                     " fetchAvgMs=" + (fetchMsTotal / fetchAttempts) else "") +
                 " progressUpdates=" + progressUpdates +
                 " reason=" + reason +
-                " (60s indicative only; battery % coarse and charge-counter" +
+                " (600s differentiation run; battery % coarse and charge-counter" +
                 " resolution device-dependent, 0 delta = gauge resolution" +
                 " not zero drain; compare scenarios back-to-back at the" +
                 " same brightness/screen state; excluded from run-all)"
@@ -1409,7 +1409,7 @@ pub(crate) const RELOAD_ONCREATE: &str = r#"
         }
 "#;
 
-// 0.16.2 hot-reload launch fix. the maintainer's device: bundleInstalled
+// 0.16.2 hot-reload launch fix. Robert's device: bundleInstalled
 // bytes=186352 but status stayed process=app.laghu.proto
 // probe=base, no reload window, no error. Root cause: the bundle
 // was written by writeBytes (mode 0600, no execute bit), so
@@ -1497,7 +1497,7 @@ pub(crate) const RELOAD_HOST: &str = r#"
                 if (!isElf) throw IOException("picked file is not an ELF native library (" + bytes.size + " bytes)")
                 // 0.16.2: create mode 0700 — dlopen mmaps PROT_EXEC and
                 // a 0600 bundle fails System.load in :reload (silent
-                // class-init death on the maintainer's device). Os.open mode
+                // class-init death on Robert's device). Os.open mode
                 // at creation; fchmod is seccomp-blocked for apps.
                 val fd = android.system.Os.open(dest.absolutePath,
                     android.system.OsConstants.O_CREAT or android.system.OsConstants.O_WRONLY or
@@ -1559,7 +1559,7 @@ pub(crate) const HISTORY_HOST: &str = r#"
             .digest(text.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
-    // Phase 2.6 history fix + diet. the maintainer's 0.16.2 report:
+    // Phase 2.6 history fix + diet. Robert's 0.16.2 report:
     // entries=23 hashOnly=23 chainValid=false. Root cause: seq/lastHash
     // were cached per process, but main and :reload processes both
     // record history — interleaved writes used stale prevHash/seq and
@@ -1751,7 +1751,7 @@ pub(crate) const HISTORY_HOST: &str = r#"
                 } catch (e: Throwable) { "release=unavailable" }
                 // UnsatisfiedLinkError is an Error, not Exception:
                 // catch Throwable so a missing symbol labels PARTIAL,
-                // never crashes (0.17.1, the maintainer device crash).
+                // never crashes (0.17.1, Robert device crash).
                 var allocOk = true
                 val alloc = try { nativeLabAllocStats() } catch (e: Throwable) {
                     allocOk = false
@@ -2110,7 +2110,7 @@ __DRAIN_DELIVER__                "background" -> "nativeSetRBackground"
             }
             // 0.8.1: a test with a dedicated verdict field writes ONLY
             // that field. Writing the generic labResult too made every
-            // line bound to it echo the most recent test (the maintainer's
+            // line bound to it echo the most recent test (Robert's
             // 0.8.0 Background/budget line). labResult is now only the
             // fallback for a host test with no dedicated field.
             if (setter != null) {
@@ -2530,7 +2530,7 @@ __DRAIN_DISPATCH__        }
         val loadError = reloadLoadError.ifEmpty {
             try { File(filesDir, "laghu-reload/load-error.txt").readText().trim() } catch (e: Exception) { "" }
         }
-        val pass = devReload && inReload && reloadBundleLoaded && probe != "base-0.28.2" &&
+        val pass = devReload && inReload && reloadBundleLoaded && probe != "base-0.28.3" &&
             !probe.startsWith("unavailable") && preHash.isNotEmpty()
         return (if (pass) "PASS" else "PARTIAL") + " hotReload devBuild=" + devReload +
             " process=" + proc + " probe=" + probe +
@@ -3115,7 +3115,7 @@ __DRAIN_HOST__
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         // 0.16.1: state to private file; Bundle marker only (852916B
-        // state parcel crashed the maintainer's picker flow, bug report).
+        // state parcel crashed Robert's picker flow, bug report).
         try {
             val serialized = nativeSerialize()
             val ok = LaghuStateStore.write(this, serialized)
@@ -3699,7 +3699,7 @@ __UPDATE_WIDGET__    }
 
 pub(crate) const STATE_STORE: &str = r#"
 // 0.16.1 crash fix: persisted state lives in a private file, never
-// in a Binder parcel (savedInstanceState/intent extras). the maintainer's
+// in a Binder parcel (savedInstanceState/intent extras). Robert's
 // bug report: Bundle state=852916 bytes ->
 // TransactionTooLargeException when a picker/background transition
 // saved instance state with 10k items retained. SharedPreferences
@@ -3748,7 +3748,7 @@ pub(crate) const BRIDGE_WEATHER: &str = r#"
         if (offline) throw IOException("Simulated offline (diagnostics scenario)")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 10000; conn.readTimeout = 10000
-        conn.setRequestProperty("User-Agent", "LaghuPrototype/0.28.2")
+        conn.setRequestProperty("User-Agent", "LaghuPrototype/0.28.3")
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
