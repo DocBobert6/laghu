@@ -18,7 +18,7 @@
 // (labelled ceiling: no push events; Phase 1 tuner owns policy).
 // Background behaviour: pause on background (bench default;
 // background-playback decision deferred to Phase 4, labelled).
-app "ExtFrame Bench" package "app.laghu.extframe" version "0.2.0" code 4
+app "ExtFrame Bench" package "app.laghu.extframe" version "0.2.1" code 5
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -82,7 +82,11 @@ fun prevItem(inout state: ExtFrameState) {
 }
 fun playMedia(inout state: ExtFrameState) {
     state.playIntent = true
-    mediaCmd("play")
+    // PLAY carries Laghu's resumeMs: after background return the
+    // glue reload paths (ended/error/idle/detached) resume at
+    // this position instead of restarting at 0 (bench 0.2.0 sent
+    // a bare "play" and lost resumeMs=2505 on device).
+    mediaCmd("play|${state.resumeMs}")
 }
 fun pauseMedia(inout state: ExtFrameState) {
     state.playIntent = false
@@ -101,7 +105,7 @@ fun pollMedia(inout state: ExtFrameState) {
 }
 screen Home(state: ExtFrameState) {
     column {
-        text("ExtFrame Bench 0.2.0", size = 24)
+        text("ExtFrame Bench 0.2.1", size = 24)
         text("Producer: ${state.producer} (0 none, 1 pattern, 2 video, 3 Media3)")
         canvas(label = "External frame aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous)

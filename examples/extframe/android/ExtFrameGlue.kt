@@ -193,8 +193,9 @@ class ExtFrameGlue : LaghuExtFrameProducer {
 // object Laghu's generated host dispatch reflectively calls for
 // facade names the host template does not implement (the
 // convention from Laghu main: fun <name>(context: Context, ...):
-// <ret>). mediaCmd carries load|<uri>|<startMs>|<play 0/1>, play,
-// pause, seek|<ms>, status and returns the status string;
+// <ret>). mediaCmd carries load|<uri>|<startMs>|<play 0/1>,
+// play|<resumeMs>, pause, seek|<ms>, status and returns the
+// status string;
 // mediaPosition returns the position in ms as a Long for the
 // declared Int. No matching method keeps the host's labelled
 // PARTIAL stub.
@@ -282,17 +283,72 @@ object Media3Controller {
                     }
                 }
                 "play" -> {
+                    // Laghu's policy position rides the command
+                    // (play|<resumeMs>): PLAY resumes where Laghu
+                    // says, never restarts. Bench 0.2.0 sent a bare
+                    // "play", so after background return the reload
+                    // paths below restarted at posMs=0 with
+                    // resumeMs=2505 ignored (device FAIL
+                    // 2026-12-20). resumeMs<0 = absent (bare play:
+                    // no Laghu position named).
                     wantPlay = true
+                    val resumeMs = (parts.getOrNull(1)?.toLongOrNull() ?: -1L)
+                    val pending = pendingLoad
                     val p = player
-                    if (attached && p != null) {
-                        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
-                        if (lastError.isNotEmpty()) {
-                            // Retry after a labelled error (e.g. the
-                            // missing item): re-prepare, error stays
-                            // visible until a load succeeds.
-                            p.prepare()
+                    if (pending != null) {
+                        // Load still queued for attach: PLAY names
+                        // the resume position and play intent on it.
+                        val pp = pending.split("|").toMutableList()
+                        if (pp.size >= 4) {
+                            if (resumeMs >= 0) pp[2] = resumeMs.toString()
+                            pp[3] = "1"
+                            pendingLoad = pp.joinToString("|")
                         }
-                        p.play()
+                    } else if (!attached) {
+                        // PLAY while detached (background return
+                        // before re-attach): queue the resume load
+                        // for attach instead of playing audio-only
+                        // behind another producer or losing the
+                        // position. Surface is never cached; the
+                        // load applies to the fresh attach surface.
+                        if (currentUri.isNotEmpty() && resumeMs >= 0) {
+                            pendingLoad = "load|" + currentUri + "|" + resumeMs + "|1"
+                        } else if (currentUri.isEmpty()) {
+                            lastError = "play with no item loaded (labelled)"
+                            Log.w(TAG, lastError)
+                        }
+                    } else if (p != null) {
+                        when {
+                            p.playbackState == Player.STATE_ENDED -> {
+                                p.seekTo(if (resumeMs >= 0) resumeMs else 0L)
+                                p.play()
+                            }
+                            p.playbackState == Player.STATE_IDLE ||
+                                lastError.isNotEmpty() -> {
+                                // Reload path (error retry, or idle
+                                // after background detach): re-prepare
+                                // at Laghu's resumeMs, not from 0.
+                                if (currentUri.isNotEmpty() && resumeMs >= 0) {
+                                    lastError = ""
+                                    p.setMediaItem(MediaItem.fromUri(currentUri), resumeMs)
+                                }
+                                p.prepare()
+                                p.play()
+                            }
+                            else -> {
+                                // READY/BUFFERING: Laghu's resumeMs
+                                // wins when it names a position (same
+                                // bench rule as applyLoad); resumeMs=0
+                                // or absent keeps the player's retained
+                                // position, so in-app pause/play stays
+                                // exact.
+                                if (resumeMs > 0) p.seekTo(resumeMs)
+                                p.play()
+                            }
+                        }
+                    } else if (currentUri.isEmpty()) {
+                        lastError = "play with no item loaded (labelled)"
+                        Log.w(TAG, lastError)
                     }
                 }
                 "pause" -> {

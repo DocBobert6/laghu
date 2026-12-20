@@ -2424,6 +2424,35 @@ fn facade_glue_dispatch_for_unknown_names() {
 }
 
 #[test]
+fn extframe_play_carries_laghu_resume_ms() {
+    // Seam 0.2 background-resume regression (device FAIL on bench
+    // 0.2.0, 2026-12-20): pattern->Media3 re-attach applied
+    // resumeMs=2505 and in-app pause/play was exact, but PLAY
+    // after background return reloaded at posMs=0. Cause: Laghu
+    // playMedia sent a bare "play" (resumeMs never reached the
+    // glue on that path), and the glue play handler restarted on
+    // its reload paths (ENDED seekTo(0), error prepare()) with
+    // no Laghu position to seek to. PLAY must therefore carry
+    // Laghu's resumeMs (play|<resumeMs>) and every glue reload
+    // path must seek/re-prepare at it; a bare seekTo(0) restart
+    // must not come back.
+    let bench = include_str!("../examples/extframe/extframe.laghu");
+    assert!(check_source(bench).is_ok(), "extframe bench checks");
+    assert!(bench.contains("mediaCmd(\"play|${state.resumeMs}\")"),
+        "Laghu PLAY must carry resumeMs to the glue");
+    assert!(!bench.contains("mediaCmd(\"play\")"),
+        "bare play drops Laghu's resumeMs");
+    let glue = include_str!("../examples/extframe/android/ExtFrameGlue.kt");
+    assert!(!glue.contains("seekTo(0)"),
+        "glue PLAY must not restart at 0 on the ENDED path");
+    for needle in ["val resumeMs = (parts.getOrNull(1)",
+                   "p.seekTo(resumeMs)",
+                   "MediaItem.fromUri(currentUri), resumeMs"] {
+        assert!(glue.contains(needle), "glue play-resume missing {}", needle);
+    }
+}
+
+#[test]
 fn pinned_app_deps_txt_validation() {
     // Seam 0.2 (B): android/deps.txt pins app dependencies, one
     // per line, geckoview-deps.txt format. Valid file validates
