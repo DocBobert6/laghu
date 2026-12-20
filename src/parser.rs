@@ -342,7 +342,7 @@ impl Parser {
             };
             Ok(Decl::Pool { name, capacity, line: t.line, col: t.col })
         } else if self.at_ident("extern") {
-            let t = self.bump();
+            self.bump();
             match self.bump().tok {
                 Tok::Str(abi) if abi == "C" => {}
                 _ => return Err(self.err("expected \"C\" after extern", "write: extern \"C\" fun name(args) -> Type source \"file.c\"")),

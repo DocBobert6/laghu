@@ -9,9 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 // are separate rows: draw must stay pure while handlers may do io.
 pub(crate) struct EffectRow { pub(crate) kind: &'static str, pub(crate) name: String, pub(crate) effects: BTreeSet<String> }
 
-pub(crate) fn call_effects(calls: &[(String, usize, usize)], effects: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<String> {
-    call_effects_excluding(calls, effects, &BTreeSet::new())
-}
 pub(crate) fn call_effects_excluding(calls: &[(String, usize, usize)], effects: &BTreeMap<String, BTreeSet<String>>,
                           exclude: &BTreeSet<String>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -131,7 +128,7 @@ pub(crate) fn check_ui(
     nodes: &[UiNode],
     caps: &BTreeSet<String>,
     check_calls: &dyn Fn(&[(String, usize, usize)], &BTreeSet<String>, bool, &mut Vec<Diag>),
-    enums: &BTreeMap<String, Vec<String>>,
+    _enums: &BTreeMap<String, Vec<String>>,
     diags: &mut Vec<Diag>,
 ) {
     for node in nodes {
@@ -228,6 +225,6 @@ pub(crate) fn check_ui(
         let mut h_calls = Vec::new();
         collect_calls_stmts(&node.handler, &mut h_calls);
         check_calls(&h_calls, caps, false, diags);
-        check_ui(&node.children, caps, check_calls, enums, diags);
+        check_ui(&node.children, caps, check_calls, _enums, diags);
     }
 }

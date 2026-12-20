@@ -72,12 +72,12 @@ pub(crate) struct TypeInfo {
     pub(crate) facades: BTreeMap<String, (Vec<Param>, Option<TypeExpr>)>,
     pub(crate) screens: BTreeSet<String>,
     pub(crate) app_state: Option<String>,
-    pub(crate) generics: BTreeMap<String, (Vec<String>, bool)>, // name -> (type params, specialize-check 0.28.0)
+    pub(crate) generics: BTreeMap<String, (Vec<String>, bool)>, // name -> (type params, specialize-check 0.28.2)
     pub(crate) type_params: BTreeSet<String>, // in-scope generic params while checking a generic fun
 }
 
 
-// Specialize-first generics (0.28.0): a generic function is cloned
+// Specialize-first generics (0.28.2): a generic function is cloned
 // per concrete instantiation by default when its call sites in this
 // program determine the payload type. Dictionary passing is the
 // labelled fallback for a generic with no concrete instantiation
@@ -214,14 +214,13 @@ pub(crate) fn generic_modes(decls: &[Decl]) -> BTreeMap<String, GenericMode> {
                             if &prm.ty.name == first {
                                 if payload.is_none() { payload = infer(ctx, &a.expr, env); }
                             } else if prm.ty.name == "List"
-                                && prm.ty.args.first().map(|x| &x.name) == Some(first) {
-                                if payload.is_none() {
+                                && prm.ty.args.first().map(|x| &x.name) == Some(first)
+                                && payload.is_none() {
                                     payload = infer(ctx, &a.expr, env)
                                         .and_then(|t| t.strip_prefix("List<")
                                             .and_then(|x| x.strip_suffix('>'))
                                             .map(|x| x.to_string()));
                                 }
-                            }
                         }
                         let concrete = payload.filter(|t|
                             !enclosing_tps.contains(t)
@@ -1023,7 +1022,6 @@ impl<'a> TyCtx<'a> {
                 let mut subst: BTreeMap<String, Ty> = BTreeMap::new();
                 for (p, a) in params.iter().zip(args.iter()) {
                     let got = self.expr(&a.expr, env, hint, diags);
-                    let mut sink = Vec::<Diag>::new();
                     let want = {
                         // Build from the TypeExpr so List<T>/Map<K,V>
                         // keep their Param leaves (ty_of outside the

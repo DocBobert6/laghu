@@ -15,7 +15,7 @@
    against its cap; an over-cap request is refused and counted as a
    dropped/cancelled result, never written past the array. */
 #define LAGHU_TASK_GROUP_MAX 16
-#define LAGHU_TASK_STRING_CAP 512
+#define LAGHU_TASK_STRING_CAP 2048
 #define LAGHU_CHANNEL_RING 1024
 #define LAGHU_CHANNEL_CAPACITY __CHANNEL_CAPACITY__
 #define LAGHU_CHANNEL_EFFECTIVE (LAGHU_CHANNEL_CAPACITY < LAGHU_CHANNEL_RING ? LAGHU_CHANNEL_CAPACITY : LAGHU_CHANNEL_RING)
@@ -184,11 +184,11 @@ static void laghu_task_queue_completion_locked(LaghuTaskJob* job, int status, co
     c->status = status;
     if (notice) {
         c->result_kind = 1;
-        snprintf(c->result_str, sizeof(c->result_str), "%s", notice);
+        laghu_str_copy(c->result_str, sizeof(c->result_str), notice);
     } else {
         c->result_kind = job->result_kind;
         c->result_ll = job->result_ll;
-        snprintf(c->result_str, sizeof(c->result_str), "%s", job->result_str);
+        laghu_str_copy(c->result_str, sizeof(c->result_str), job->result_str);
     }
     if (g_task_comp_tail) g_task_comp_tail->next = c; else g_task_comp_head = c;
     g_task_comp_tail = c;
@@ -309,7 +309,7 @@ static void laghu_task_spawn(int task_idx, const char* name, int target_kind, in
     job->spawn_ms = laghu_task_now_ms();
     for (int i = 0; i < 4; i++) {
         job->args[i] = args ? args[i] : 0;
-        if (sargs) snprintf(job->sargs[i], sizeof(job->sargs[i]), "%s", sargs[i]);
+        if (sargs) laghu_str_copy(job->sargs[i], sizeof(job->sargs[i]), sargs[i]);
     }
     job->target_kind = target_kind;
     job->target_id = target_id;
@@ -475,7 +475,7 @@ static int laghu_task_join(LaghuTaskGroup* g, LaghuTaskResult* out) {
         if (!job) continue;
         if (out) {
             out[i].ll = job->result_ll;
-            snprintf(out[i].str, sizeof(out[i].str), "%s", job->result_str);
+            laghu_str_copy(out[i].str, sizeof(out[i].str), job->result_str);
             out[i].status = atomic_load(&job->cancel) ? (g->timeout_fired ? 2 : 1) : 0;
         }
         laghu_task_remove_all_locked(job);

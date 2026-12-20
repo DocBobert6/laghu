@@ -526,12 +526,7 @@ pub(crate) fn coll_row_diags(nodes: &[UiNode], info: &CollInfo, seen: &mut BTree
                     n.line, n.col, "pass a state list field as the first argument")),
                 Some(field) => {
                     let elem = info.field_elem.get(&field).cloned().flatten();
-                    if elem.is_none() {
-                        diags.push(Diag::new("E3107",
-                            format!("list(state.{}) cannot bind rows: {} is not a List<...> state field", field, field),
-                            n.line, n.col, "bind list(...) to a List<String>, List<Int>, or List<Record> field"));
-                    } else {
-                        let elem = elem.unwrap();
+                    if let Some(elem) = elem {
                         let sig = format!("{:?}", n.children);
                         if let Some(prev) = seen.get(&field) {
                             if *prev != sig {
@@ -579,6 +574,10 @@ pub(crate) fn coll_row_diags(nodes: &[UiNode], info: &CollInfo, seen: &mut BTree
                                     part.line, part.col, "use text(...), imagePlaceholder(...), or cover(...) inside list(...) { }")),
                             }
                         }
+                    } else {
+                        diags.push(Diag::new("E3107",
+                            format!("list(state.{}) cannot bind rows: {} is not a List<...> state field", field, field),
+                            n.line, n.col, "bind list(...) to a List<String>, List<Int>, or List<Record> field"));
                     }
                 }
             }

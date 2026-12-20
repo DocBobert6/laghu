@@ -246,7 +246,7 @@ pub(crate) fn run(args: &[String]) -> u8 {
         }
         Some("preview") => {
             let file = match positional.get(1) { Some(f) => *f, None => { eprintln!("usage: laghu preview [--png[=out.png]] <file.laghu>"); return 2; } };
-            let src = match std::fs::read_to_string(file) {
+            let _src = match std::fs::read_to_string(file) {
                 Ok(s) => s,
                 Err(e) => { eprintln!("error[E0000] cannot read {}: {}", file, e); return 2; }
             };

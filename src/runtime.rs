@@ -121,7 +121,7 @@ pub(crate) fn soa_pv(gen: &Gen, rec: &str) -> String {
     // node lifecycle
     out.push_str(&format!(r#"
 static {pv}Node* {pv}_node_new(int level) {{
-    {pv}Node* n = ({pv}Node*)calloc(1, sizeof({pv}Node));
+    {pv}Node* n = ({pv}Node*)laghu_xcalloc(1, sizeof({pv}Node));
     n->ref = 1; n->level = level; g_pv_live_nodes++; g_alloc_node++; return n; }}
 static {pv}Node* {pv}_node_retain({pv}Node* n) {{ if (n) n->ref++; return n; }}
 /* Column memcpy leaf copy (0.28.3 reclaim): mutation path-copy
@@ -130,7 +130,7 @@ static {pv}Node* {pv}_node_retain({pv}Node* n) {{ if (n) n->ref++; return n; }}
    refcount retains remain per pointer. */
 static {pv}Node* {pv}_node_copy({pv}Node* n, int level) {{
     if (!n) return {pv}_node_new(level);
-    {pv}Node* c = ({pv}Node*)malloc(sizeof({pv}Node));
+    {pv}Node* c = ({pv}Node*)laghu_xmalloc(sizeof({pv}Node));
     memcpy(c, n, sizeof({pv}Node)); c->ref = 1; c->level = level;
     g_pv_live_nodes++; g_alloc_node++; return c; }}
 static void {pv}_node_release({pv}Node* n) {{
@@ -155,7 +155,7 @@ static {rec}* {pv}_get({pv}* pv, int idx) {{
     if (!n) return NULL;
     int i = idx & 31;
     if (!n->leaf.rows[i]) {{
-        {rec}* r = ({rec}*)malloc(sizeof({rec})); r->ref = 1;
+        {rec}* r = ({rec}*)laghu_xmalloc(sizeof({rec})); r->ref = 1;
 "#));
     for f in &fields {
         if cat_of_type(&f.ty) == Cat::Str {
@@ -169,7 +169,8 @@ static {rec}* {pv}_get({pv}* pv, int idx) {{
     }}
     return n->leaf.rows[i]; }}
 static int {pv}_node_count({pv}Node* n) {{
-    if (!n) return 0; int total = 1;
+    if (!n) {{ return 0; }}
+    int total = 1;
     if (n->level > 0) for (int i = 0; i < n->count; i++) total += {pv}_node_count(n->child[i]);
     return total; }}
 static int {pv}_shared_count({pv}Node* a, {pv}Node* b) {{
@@ -294,14 +295,14 @@ static void {pv}_rebuild({pv}* pv, {rec}** items, int n) {{
 static int {pv}_remove({pv}* pv, int idx) {{
     if (idx < 0 || idx >= pv->len) {{ g_pv_oob_noops++; return 0; }}
     int n = pv->len - 1;
-    {rec}** items = ({rec}**)malloc(sizeof({rec}*) * (size_t)(n > 0 ? n : 1));
+    {rec}** items = ({rec}**)laghu_xmalloc(sizeof({rec}*) * (size_t)(n > 0 ? n : 1));
     int m = 0;
     for (int i = 0; i < pv->len; i++) if (i != idx) items[m++] = {rf}_retain({pv}_get(pv, i));
     {pv}_rebuild(pv, items, n); return 1; }}
 static int {pv}_insert({pv}* pv, int idx, {rec}* item) {{
     if (idx < 0 || idx > pv->len) {{ {rf}_release(item); g_pv_oob_noops++; return 0; }}
     int n = pv->len + 1;
-    {rec}** items = ({rec}**)malloc(sizeof({rec}*) * (size_t)n);
+    {rec}** items = ({rec}**)laghu_xmalloc(sizeof({rec}*) * (size_t)n);
     int m = 0;
     for (int i = 0; i <= pv->len; i++) {{
         if (i == idx) items[m++] = item;
@@ -320,8 +321,8 @@ static void {pv}_sort_rec({rec}** items, {rec}** tmp, int lo, int hi,
     for (i = lo; i < hi; i++) items[i] = tmp[i]; }}
 static int {pv}_sort_cmp({pv}* pv, int (*cmp)({rec}*, {rec}*)) {{
     int n = pv->len; if (n < 2) return n;
-    {rec}** items = ({rec}**)malloc(sizeof({rec}*) * (size_t)n);
-    {rec}** tmp = ({rec}**)malloc(sizeof({rec}*) * (size_t)n);
+    {rec}** items = ({rec}**)laghu_xmalloc(sizeof({rec}*) * (size_t)n);
+    {rec}** tmp = ({rec}**)laghu_xmalloc(sizeof({rec}*) * (size_t)n);
     for (int i = 0; i < n; i++) items[i] = {rf}_retain({pv}_get(pv, i));
     {pv}_sort_rec(items, tmp, 0, n, cmp); free(tmp);
     {pv}_rebuild(pv, items, n); return n; }}
@@ -377,10 +378,10 @@ typedef struct LaghuStr {
 } LaghuStr;
 static LaghuStr* laghu_str_new(const char* s) {
     if (!s) s = "";
-    LaghuStr* r = (LaghuStr*)malloc(sizeof(LaghuStr));
+    LaghuStr* r = (LaghuStr*)laghu_xmalloc(sizeof(LaghuStr));
     r->ref = 1; r->len = (int)strlen(s); r->heap = NULL;
     if (r->len < 32) { memcpy(r->small, s, (size_t)r->len + 1); }
-    else { r->heap = (char*)malloc((size_t)r->len + 1); memcpy(r->heap, s, (size_t)r->len + 1); r->small[0] = 0; }
+    else { r->heap = (char*)laghu_xmalloc((size_t)r->len + 1); memcpy(r->heap, s, (size_t)r->len + 1); r->small[0] = 0; }
     g_str_live++; g_alloc_str++;
     return r;
 }
@@ -422,7 +423,7 @@ static int laghu_int_equal(long long a, long long b) { return a == b; }
         }).collect();
         let _ = writeln!(out, "static {}* {}_new({}) {{", name, rf,
             if params.is_empty() { "void".into() } else { params.join(", ") });
-        let _ = writeln!(out, "    {}* r = ({}*)malloc(sizeof({})); r->ref = 1;", name, name, name);
+        let _ = writeln!(out, "    {}* r = ({}*)laghu_xmalloc(sizeof({})); r->ref = 1;", name, name, name);
         for f in fields {
             if cat_of_type(&f.ty) == Cat::Str {
                 let _ = writeln!(out, "    r->{} = laghu_str_new({});", f.name, f.name);
@@ -441,7 +442,7 @@ static int laghu_int_equal(long long a, long long b) { return a == b; }
         let _ = writeln!(out, "    free(r); g_{}_live--; g_free_rec++; }} }}", rf);
         // Copy-on-write clone: shares string fields by retain.
         let _ = writeln!(out, "static {}* {}_clone({}* r) {{ if (!r) return NULL;", name, rf, name);
-        let _ = writeln!(out, "    {}* c = ({}*)malloc(sizeof({})); *c = *r; c->ref = 1;", name, name, name);
+        let _ = writeln!(out, "    {}* c = ({}*)laghu_xmalloc(sizeof({})); *c = *r; c->ref = 1;", name, name, name);
         for f in fields {
             if cat_of_type(&f.ty) == Cat::Str {
                 let _ = writeln!(out, "    laghu_str_retain(c->{});", f.name);
@@ -461,7 +462,7 @@ typedef struct PREFIX##Node { int ref; int level; int count; \
     union { struct PREFIX##Node* child[32]; ITEM items[32]; }; } PREFIX##Node; \
 typedef struct { PREFIX##Node* root; int len; int shift; } PREFIX; \
 static PREFIX##Node* PREFIX##_node_new(int level) { \
-    PREFIX##Node* n = (PREFIX##Node*)calloc(1, sizeof(PREFIX##Node)); \
+    PREFIX##Node* n = (PREFIX##Node*)laghu_xcalloc(1, sizeof(PREFIX##Node)); \
     n->ref = 1; n->level = level; g_pv_live_nodes++; g_alloc_node++; return n; } \
 static PREFIX##Node* PREFIX##_node_retain(PREFIX##Node* n) { if (n) n->ref++; return n; } \
 static void PREFIX##_node_release(PREFIX##Node* n) { \
@@ -482,7 +483,7 @@ static ITEM PREFIX##_get(PREFIX* pv, int idx) { \
         n = n->child[(idx >> (5 * level)) & 31]; \
     return n->items[idx & 31]; } \
 static int PREFIX##_node_count(PREFIX##Node* n) { \
-    if (!n) return 0; int total = 1; \
+    if (!n) { return 0; } int total = 1; \
     if (n->level > 0) for (int i = 0; i < n->count; i++) total += PREFIX##_node_count(n->child[i]); \
     return total; } \
 static int PREFIX##_shared_count(PREFIX##Node* a, PREFIX##Node* b) { \
@@ -600,7 +601,7 @@ static void PREFIX##_rebuild(PREFIX* pv, ITEM* items, int n) { \
 static int PREFIX##_remove(PREFIX* pv, int idx) { \
     if (idx < 0 || idx >= pv->len) { g_pv_oob_noops++; return 0; } \
     int n = pv->len - 1; \
-    ITEM* items = (ITEM*)malloc(sizeof(ITEM) * (size_t)(n > 0 ? n : 1)); \
+    ITEM* items = (ITEM*)laghu_xmalloc(sizeof(ITEM) * (size_t)(n > 0 ? n : 1)); \
     int m = 0; \
     for (int i = 0; i < pv->len; i++) if (i != idx) { \
         ITEM it = PREFIX##_get(pv, i); COPY_ITEM(it); items[m++] = it; } \
@@ -608,7 +609,7 @@ static int PREFIX##_remove(PREFIX* pv, int idx) { \
 static int PREFIX##_insert(PREFIX* pv, int idx, ITEM item) { \
     if (idx < 0 || idx > pv->len) { RELEASE_ITEM(item); g_pv_oob_noops++; return 0; } \
     int n = pv->len + 1; \
-    ITEM* items = (ITEM*)malloc(sizeof(ITEM) * (size_t)n); \
+    ITEM* items = (ITEM*)laghu_xmalloc(sizeof(ITEM) * (size_t)n); \
     int m = 0; \
     for (int i = 0; i <= pv->len; i++) { \
         if (i == idx) items[m++] = item; \
@@ -627,8 +628,8 @@ static void PREFIX##_sort_rec(ITEM* items, ITEM* tmp, int lo, int hi, \
     for (i = lo; i < hi; i++) items[i] = tmp[i]; } \
 static int PREFIX##_sort_cmp(PREFIX* pv, int (*cmp)(ITEM, ITEM)) { \
     int n = pv->len; if (n < 2) return n; \
-    ITEM* items = (ITEM*)malloc(sizeof(ITEM) * (size_t)n); \
-    ITEM* tmp = (ITEM*)malloc(sizeof(ITEM) * (size_t)n); \
+    ITEM* items = (ITEM*)laghu_xmalloc(sizeof(ITEM) * (size_t)n); \
+    ITEM* tmp = (ITEM*)laghu_xmalloc(sizeof(ITEM) * (size_t)n); \
     for (int i = 0; i < n; i++) { ITEM it = PREFIX##_get(pv, i); COPY_ITEM(it); items[i] = it; } \
     PREFIX##_sort_rec(items, tmp, 0, n, cmp); free(tmp); \
     PREFIX##_rebuild(pv, items, n); return n; } \
@@ -672,13 +673,13 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
         match e.as_str() {
             "String" => {
                 out.push_str("static int laghu_cmp_string(LaghuStr* a, LaghuStr* b) { return strcmp(laghu_str_cstr(a), laghu_str_cstr(b)); }\n");
-                out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)malloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ LaghuStr* it = {pv}_get(pv, i); if (pred(laghu_str_cstr(it))) {{ laghu_str_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
-                out.push_str(&format!("static int {pv}_map({pv}* pv, const char* (*fn)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)malloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = laghu_str_new(fn(laghu_str_cstr({pv}_get(pv, i)))); {pv}_rebuild(pv, items, n); return n; }}\n"));
+                out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)laghu_xmalloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ LaghuStr* it = {pv}_get(pv, i); if (pred(laghu_str_cstr(it))) {{ laghu_str_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
+                out.push_str(&format!("static int {pv}_map({pv}* pv, const char* (*fn)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)laghu_xmalloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = laghu_str_new(fn(laghu_str_cstr({pv}_get(pv, i)))); {pv}_rebuild(pv, items, n); return n; }}\n"));
             }
             "Int" => {
                 out.push_str("static int laghu_cmp_int(long long a, long long b) { return (a > b) - (a < b); }\n");
-                out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(long long)) {{ int n = pv->len; long long* items = (long long*)malloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ long long it = {pv}_get(pv, i); if (pred(it)) items[m++] = it; }} {pv}_rebuild(pv, items, m); return m; }}\n"));
-                out.push_str(&format!("static int {pv}_map({pv}* pv, long long (*fn)(long long)) {{ int n = pv->len; long long* items = (long long*)malloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = fn({pv}_get(pv, i)); {pv}_rebuild(pv, items, n); return n; }}\n"));
+                out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(long long)) {{ int n = pv->len; long long* items = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ long long it = {pv}_get(pv, i); if (pred(it)) items[m++] = it; }} {pv}_rebuild(pv, items, m); return m; }}\n"));
+                out.push_str(&format!("static int {pv}_map({pv}* pv, long long (*fn)(long long)) {{ int n = pv->len; long long* items = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = fn({pv}_get(pv, i)); {pv}_rebuild(pv, items, n); return n; }}\n"));
             }
             other => {
                 let rf = rec_fn(other);
@@ -691,8 +692,8 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
                         }
                     }
                 }
-                out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)malloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); if (pred(it)) {{ {rf}_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
-                out.push_str(&format!("static int {pv}_map({pv}* pv, {other}* (*fn)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)malloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); {other}* r = fn(it); items[i] = r ? r : {rf}_clone(it); }} {pv}_rebuild(pv, items, n); return n; }}\n"));
+                out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)laghu_xmalloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); if (pred(it)) {{ {rf}_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
+                out.push_str(&format!("static int {pv}_map({pv}* pv, {other}* (*fn)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)laghu_xmalloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); {other}* r = fn(it); items[i] = r ? r : {rf}_clone(it); }} {pv}_rebuild(pv, items, n); return n; }}\n"));
             }
         }
     }
@@ -716,7 +717,7 @@ static long long g_laghu_map_entry_live = 0;
 static long long g_map_missing_gets = 0;
 static long long g_map_missing_removes = 0;
 static LaghuMapEntry* laghu_map_entry_new(const char* key, long long value, const char* svalue, unsigned long long hash) {
-    LaghuMapEntry* e = (LaghuMapEntry*)malloc(sizeof(LaghuMapEntry));
+    LaghuMapEntry* e = (LaghuMapEntry*)laghu_xmalloc(sizeof(LaghuMapEntry));
     e->ref = 1; e->key = laghu_str_new(key); e->value = value;
     e->svalue = svalue ? laghu_str_new(svalue) : NULL;
     e->hash = hash;
@@ -856,7 +857,7 @@ static LaghuHashIdx* laghu_idx_ensure(int kind, void* pv, void* root, int len) {
     laghu_idx_evict(lru);
     int cap = 16;
     while (cap < len * 2) cap *= 2; /* load factor <= 0.5 */
-    lru->slots = (int*)calloc((size_t)cap, sizeof(int));
+    lru->slots = (int*)laghu_xcalloc((size_t)cap, sizeof(int));
     lru->cap = cap; lru->kind = kind; lru->len = len;
     for (int i = 0; i < len; i++)
         laghu_idx_slot_insert(lru, laghu_idx_elem_hash(kind, pv, i), i);
@@ -1345,7 +1346,7 @@ static const char* laghu_builtin_labSoaStored(void) { return "FAIL no List<Recor
     format!(r#"
 // --- Lab State tests on state.{field}: List<{rec}> ---
 static {pv} laghu_lab_make_items(int n) {{
-    {rec}** items = ({rec}**)malloc(sizeof({rec}*) * (size_t)(n > 0 ? n : 1));
+    {rec}** items = ({rec}**)laghu_xmalloc(sizeof({rec}*) * (size_t)(n > 0 ? n : 1));
     for (int i = 0; i < n; i++) {{
         char title[64];
         snprintf(title, sizeof(title), "Item %d weather station alpha", i);
@@ -1411,7 +1412,7 @@ static const char* laghu_builtin_labStateRoundTrip(long long n_ll) {{
     if (b.len > 0) {{
         int count = 1;
         for (size_t i = 0; i < b.len; i++) if (b.buf[i] == '\t') count++;
-        {rec}** items = ({rec}**)malloc(sizeof({rec}*) * (size_t)count);
+        {rec}** items = ({rec}**)laghu_xmalloc(sizeof({rec}*) * (size_t)count);
         int idx = 0; char* p = b.buf;
         for (;;) {{
             char* tab = strchr(p, '\t'); if (tab) *tab = 0;
@@ -1574,7 +1575,7 @@ static const char* laghu_builtin_labStateSchemaReset(void) {{
     int items_before = g_state.{field}.len;
     unsigned long long h0 = laghu_state_hash();
     char* orig = laghu_serialize_alloc(NULL);
-    char* tampered = (char*)malloc(strlen(orig) + 1);
+    char* tampered = (char*)laghu_xmalloc(strlen(orig) + 1);
     strcpy(tampered, orig);
     char* nl = strchr(tampered, '\n');
     if (nl && nl > tampered) nl[-1] = nl[-1] == '0' ? '1' : '0';
@@ -1583,7 +1584,7 @@ static const char* laghu_builtin_labStateSchemaReset(void) {{
         && laghu_state_hash() == h0 && g_mig_mode == 1
         && g_mig_preserved == LAGHU_FIELD_COUNT;
     /* Legacy form: flipped header + value lines, descriptor removed. */
-    char* legacy = (char*)malloc(strlen(orig) + 1);
+    char* legacy = (char*)laghu_xmalloc(strlen(orig) + 1);
     char* nl1 = strchr(tampered, '\n');
     char* nl2 = nl1 ? strchr(nl1 + 1, '\n') : NULL;
     if (nl1 && nl2) {{
@@ -1846,7 +1847,7 @@ static const char* laghu_builtin_labMigrationNav(void) { return "FAIL no migrati
     format!(r#"
 // --- Lab schema-migration tests (simulated old->new saves, real restore) ---
 static const char* laghu_builtin_labMigration(void) {{
-    static char r[1024];
+    static char r[2048];
     unsigned long long h0 = laghu_state_hash();
     char* orig = laghu_serialize_alloc(NULL);
     laghu_restore_from("{mig_save}");
@@ -1867,7 +1868,7 @@ static const char* laghu_builtin_labMigration(void) {{
     return r;
 }}
 static const char* laghu_builtin_labMigrationType(void) {{
-    static char r[1024];
+    static char r[2048];
     unsigned long long h0 = laghu_state_hash();
     char* orig = laghu_serialize_alloc(NULL);
     laghu_restore_from("{type_save}");
@@ -1889,7 +1890,7 @@ static const char* laghu_builtin_labMigrationType(void) {{
     return r;
 }}
 static const char* laghu_builtin_labMigrationNav(void) {{
-    static char r[1024];
+    static char r[2048];
     unsigned long long h0 = laghu_state_hash();
     char* orig = laghu_serialize_alloc(NULL);
     laghu_restore_from("{nav_save}");

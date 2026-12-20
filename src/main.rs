@@ -1,3 +1,7 @@
+// Clippy style allowances: compiler-internal tuple/map types and
+// wide codegen helper signatures are deliberate; factoring them into
+// named types would churn every module for no behaviour change.
+#![allow(clippy::type_complexity, clippy::too_many_arguments, clippy::collapsible_if, clippy::collapsible_match)] // collapsible_if: edition 2021 has no let chains
 // laghu — prototype compiler for Laghu, the maintainer's Android language.
 // Zero external crates (dependency discipline, spec Draft 0.2).
 // Subset: state records, enums, functions with inferred effects,

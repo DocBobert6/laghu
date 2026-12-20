@@ -31,7 +31,7 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
                             *line, *col, "use the type parameter in a parameter/return type, or drop it"));
                     }
                 }
-                // Generic collection parameters (0.28.0): List<T>
+                // Generic collection parameters (0.28.2): List<T>
                 // clones per element type under specialize-first, so
                 // it is only E3402 in dictionary fallback. Set<T> /
                 // Map<K, V> clone machinery is not built; those stay
@@ -249,7 +249,7 @@ pub(crate) fn vendored_cap_diag(prog: &Program) -> Option<Diag> {
         Some(Diag::new("E2404",
             format!("vendored source is {} bytes, over the declared budget vendoredCapKb = {} ({} bytes) — vendored deps are cold-build input, and the cap is how the energy/size budget bounds them", prog.vendored_bytes, cap_kb, cap_bytes),
             line, col,
-            format!("raise vendoredCapKb to at least {} deliberately, or trim the vendor/ dependency", (prog.vendored_bytes + 1023) / 1024)))
+            format!("raise vendoredCapKb to at least {} deliberately, or trim the vendor/ dependency", prog.vendored_bytes.div_ceil(1024))))
     } else { None }
 }
 /// One-line vendored verdict for check/build/build.sh (0.24.0).
@@ -393,7 +393,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
     }
 
     // Pillar 3: state must be a serializable value — no hidden references.
-    fn serializable(ty: &TypeExpr, states: &BTreeMap<String, &Vec<Field>>, enums: &BTreeMap<String, Vec<String>>, records: &BTreeMap<String, &Vec<Field>>) -> bool {
+    fn serializable(ty: &TypeExpr, states: &BTreeMap<String, &Vec<Field>>, enums: &BTreeMap<String, Vec<String>>, _records: &BTreeMap<String, &Vec<Field>>) -> bool {
         if ty.is_fn { return false; }
         match ty.name.as_str() {
             "Int" | "Int32" | "UInt32" | "Byte" | "F32" | "F64" | "Bool" | "Char" | "String" => true,
@@ -1694,12 +1694,8 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                                                     let base_ok = matches!(&**b, Expr::Ident(n, _, _) if n == "state");
                                                     let field_ty = app_fields.get(field);
                                                     let ret_ty = ret.as_ref().map(|r| r.name.as_str()).unwrap_or("Unit");
-                                                    let type_ok = match (ret_ty, field_ty.map(|s| s.as_str())) {
-                                                        ("String", Some("String")) => true,
-                                                        ("Int", Some("Int")) => true,
-                                                        ("Bool", Some("Bool")) => true,
-                                                        _ => false,
-                                                    };
+                                                    let type_ok = matches!((ret_ty, field_ty.map(|s| s.as_str())),
+                                                        ("String", Some("String")) | ("Int", Some("Int")) | ("Bool", Some("Bool")));
                                                     if !base_ok || field_ty.is_none() {
                                                         diags.push(Diag::new("E1703",
                                                             format!("spawn {} delivers into '{}', which is not a state field — results are applied to state on the UI thread only", name, field),

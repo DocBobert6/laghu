@@ -33,8 +33,8 @@ pub(crate) struct Gen<'a> {
     pub(crate) state_name: String,          // C struct / decl name of screen state
     pub(crate) fields: Vec<Field>,
     pub(crate) screen_name: String,
-    pub(crate) screen_params: Vec<Param>,
-    pub(crate) screen_body: Vec<UiNode>,
+    #[allow(dead_code)] pub(crate) screen_params: Vec<Param>,
+    #[allow(dead_code)] pub(crate) screen_body: Vec<UiNode>,
     pub(crate) screens: Vec<(String, Vec<Param>, Vec<UiNode>)>, // all screens, decl order; [0] is home
     pub(crate) app_label: Option<String>,
     pub(crate) theme: Option<String>, // theme = "material" preset
@@ -56,7 +56,7 @@ pub(crate) struct Gen<'a> {
     // declared effects, permission. Empty for hello/weather: no facade
     // bridge, dispatch, slot, or permission is generated for them.
     pub(crate) facades: Vec<(String, Vec<Param>, Option<TypeExpr>, Option<String>, Vec<String>, Option<String>)>,
-    pub(crate) generic_modes: BTreeMap<String, GenericMode>, // specialize-first (0.28.0)
+    pub(crate) generic_modes: BTreeMap<String, GenericMode>, // specialize-first (0.28.2)
     pub(crate) dev_reload: bool, // Phase 2.1 dev-flag hot reload surface
 }
 
@@ -593,7 +593,7 @@ pub(crate) struct Phase4Ctx {
     pub(crate) record_locals: HashMap<String, String>, // specialize clone record params (0.27.0)
     pub(crate) ret_record: Option<String>, // specialize clone record return (0.27.0)
     pub(crate) type_params: Vec<String>,
-    pub(crate) specialize: bool,
+    #[allow(dead_code)] pub(crate) specialize: bool,
 }
 
 pub(crate) struct CCtx<'a> {
@@ -812,7 +812,7 @@ impl<'a> CCtx<'a> {
                             // value/error payloads: string payload in .s,
                             // scalar in .i/.f — chosen by stored cats.
                             _ => {
-                                let (ok_cat, err_cat) = self.phase4.result_locals[v];
+                                let (_ok_cat, err_cat) = self.phase4.result_locals[v];
                                 match field.as_str() {
                                     "error" => if err_cat == Cat::Str { format!("{}.s", v) } else { format!("{}.i", v) },
                                     "isOk" | "isSome" => format!("({}.tag == 1)", v),
@@ -1161,7 +1161,7 @@ impl<'a> CCtx<'a> {
             _ => None,
         }
     }
-    /// Generic call (0.28.0 specialize-first): a concrete call site
+    /// Generic call (0.28.2 specialize-first): a concrete call site
     /// calls the per-type clone; a site whose payload is not known
     /// (inside a dictionary-fallback generic) calls the dictionary
     /// version with boxed values. Payloads are scalar/String/record
@@ -1302,12 +1302,12 @@ impl<'a> CCtx<'a> {
         if let Expr::Str(s) = e {
             if s.contains("${") {
                 let (fmt, args) = self.template_fmt(s);
-                let _ = writeln!(out, "{}snprintf({}, {}, \"{}\"{});", indent, dest, sz, c_escape(&fmt),
+                let _ = writeln!(out, "{}laghu_trunc_mark({}, {}, snprintf({}, {}, \"{}\"{}));", indent, dest, sz, dest, sz, c_escape(&fmt),
                     if args.is_empty() { String::new() } else { format!(", {}", args.join(", ")) });
                 return;
             }
         }
-        let _ = writeln!(out, "{}snprintf({}, {}, \"%s\", {});", indent, dest, sz, self.expr(e));
+        let _ = writeln!(out, "{}laghu_str_copy({}, {}, {});", indent, dest, sz, self.expr(e));
     }
     pub(crate) fn template_fmt(&self, s: &str) -> (String, Vec<String>) {
         let mut fmt = String::new();
@@ -1374,8 +1374,8 @@ impl<'a> CCtx<'a> {
                             self.locals.insert(name.clone(), ok_cat);
                             match ok_cat {
                                 Cat::Str => {
-                                    let _ = writeln!(out, "{}char {}[512];", indent, name);
-                                    let _ = writeln!(out, "{}snprintf({}, sizeof({}), \"%s\", {});", indent, name, name, payload);
+                                    let _ = writeln!(out, "{}char {}[4096];", indent, name);
+                                    let _ = writeln!(out, "{}laghu_str_copy({}, sizeof({}), {});", indent, name, name, payload);
                                 }
                                 Cat::Float => { let _ = writeln!(out, "{}double {} = {};", indent, name, payload); }
                                 Cat::Bool => { let _ = writeln!(out, "{}int {} = (int){};", indent, name, payload); }
@@ -1439,7 +1439,7 @@ impl<'a> CCtx<'a> {
                     self.locals.insert(name.clone(), cat);
                     match cat {
                         Cat::Str => {
-                            let _ = writeln!(out, "{}char {}[512];", indent, name);
+                            let _ = writeln!(out, "{}char {}[4096];", indent, name);
                             self.string_into(name, &format!("sizeof({})", name), e, out, indent);
                         }
                         Cat::Float => { let _ = writeln!(out, "{}double {} = {};", indent, name, self.expr(e)); }
@@ -1642,7 +1642,7 @@ impl<'a> CCtx<'a> {
                         }
                         let _ = writeln!(out, "{}return {};", indent, self.expr(e));
                     } else if self.cat(e) == Cat::Str {
-                        let _ = writeln!(out, "{}static _Thread_local char laghu_ret_buf[65536];", indent);
+                        let _ = writeln!(out, "{}static _Thread_local char laghu_ret_buf[131072];", indent);
                         self.string_into("laghu_ret_buf", "sizeof(laghu_ret_buf)", e, out, indent);
                         let _ = writeln!(out, "{}return laghu_ret_buf;", indent);
                     } else {
@@ -1715,7 +1715,7 @@ impl<'a> CCtx<'a> {
                         let (params, ret) = self.gen.tasks.get(idx)
                             .map(|(_, ps, r, _)| (ps.clone(), r.clone()))
                             .unwrap_or_default();
-                        let _ = writeln!(out, "{}{{ long long laghu_sargs{}[4] = {{0,0,0,0}}; char laghu_sstrs{}[4][512]; memset(laghu_sstrs{}, 0, sizeof(laghu_sstrs{}));",
+                        let _ = writeln!(out, "{}{{ long long laghu_sargs{}[4] = {{0,0,0,0}}; char laghu_sstrs{}[4][2048]; memset(laghu_sstrs{}, 0, sizeof(laghu_sstrs{}));",
                             indent, g, g, g, g);
                         for (ai, a) in args.iter().enumerate().take(4) {
                             let pcat = params.get(ai).map(|p| cat_of_type(&p.ty)).unwrap_or(Cat::Int);
@@ -1755,10 +1755,10 @@ impl<'a> CCtx<'a> {
                 match cat {
                     Cat::Str => {
                         if !self.locals.contains_key(local) {
-                            let _ = writeln!(out, "{}char {}[512];", indent, local);
+                            let _ = writeln!(out, "{}char {}[4096];", indent, local);
                             self.locals.insert(local.clone(), Cat::Str);
                         }
-                        let _ = writeln!(out, "{}snprintf({}, sizeof({}), \"%s\", laghu_results{}[{}].str);",
+                        let _ = writeln!(out, "{}laghu_str_copy({}, sizeof({}), laghu_results{}[{}].str);",
                             indent, local, local, g, i);
                     }
                     Cat::Bool => {
@@ -1798,9 +1798,6 @@ pub(crate) fn strip_templates(s: &str) -> String {
 
 pub(crate) fn c_type(cat: Cat) -> &'static str {
     match cat { Cat::Str => "const char*", Cat::Int => "long long", Cat::Bool => "int", Cat::Float => "double", Cat::Box => "LaghuBox", Cat::Result => "LaghuResult", _ => "void" }
-}
-pub(crate) fn jni_type(cat: Cat) -> &'static str {
-    match cat { Cat::Str => "jstring", Cat::Int => "jlong", Cat::Bool => "jboolean", Cat::Float => "jdouble", _ => "void" }
 }
 pub(crate) fn kotlin_type(cat: Cat) -> &'static str {
     match cat { Cat::Str => "String", Cat::Int => "Long", Cat::Bool => "Boolean", Cat::Float => "Double", _ => "Unit" }

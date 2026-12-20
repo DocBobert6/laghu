@@ -35,7 +35,7 @@ static int wait_field(char* field, int timeout_ms) {
 }
 static void spawn1(int task, const char* name, int field, long long arg, long long timeout) {
     long long args[4] = {arg, 0, 0, 0};
-    char sargs[4][512]; memset(sargs, 0, sizeof(sargs));
+    char sargs[4][2048]; memset(sargs, 0, sizeof(sargs));
     LaghuTaskGroup* g = laghu_task_group_new(1, timeout, NULL);
     laghu_task_spawn(task, name, 0, field, args, sargs, g, 0);
 }
@@ -79,7 +79,7 @@ int main(void) {
     snprintf(g_state.rChannel, sizeof(g_state.rChannel), "running");
     {
         long long args[4] = {1000, 0, 0, 0};
-        char sargs[4][512]; memset(sargs, 0, sizeof(sargs));
+        char sargs[4][2048]; memset(sargs, 0, sizeof(sargs));
         LaghuTaskGroup* g = laghu_task_group_new(2, 0, NULL);
         laghu_task_spawn(3, "producerTask", 0, F_SCRATCH, args, sargs, g, 0);
         laghu_task_spawn(4, "consumerTask", 0, F_CHANNEL, args, sargs, g, 1);

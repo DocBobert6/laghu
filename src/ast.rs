@@ -37,7 +37,7 @@ pub(crate) enum Stmt {
     // Frame arena (0.11.0, spec §4.2): bump-allocated temporaries freed
     // whole at block end. Arena values may not escape into state
     // (E1801); arena in draw/background/widget or nested is E1802.
-    Arena { name: Option<String>, body: Vec<Stmt>, line: usize, col: usize },
+    Arena { #[allow(dead_code)] name: Option<String>, body: Vec<Stmt>, line: usize, col: usize },
     Parallel { body: Vec<Stmt>, line: usize, col: usize },
     WithTimeout { ms: Expr, body: Vec<Stmt>, line: usize, col: usize },
 }
@@ -63,7 +63,7 @@ pub(crate) struct Field { pub(crate) name: String, pub(crate) ty: TypeExpr, pub(
 
 #[derive(Clone, Debug)]
 pub(crate) enum Decl {
-    State { name: String, fields: Vec<Field>, line: usize, col: usize },
+    State { name: String, fields: Vec<Field>, #[allow(dead_code)] line: usize, #[allow(dead_code)] col: usize },
     // `record LabItem { id: Int, title: String, value: Int }` — plain
     // serializable element type for List<LabItem> (0.6.0 collections).
     Record { name: String, fields: Vec<Field>, layout: Option<String>, line: usize, col: usize, private: bool },
@@ -72,7 +72,7 @@ pub(crate) enum Decl {
     // Phase 4.3 modules: `import "modules/math.laghu"` (vendored deps
     // under vendor/ counted transitively); `module name` labels a file.
     Import { path: String, line: usize, col: usize },
-    Module { name: String, line: usize, col: usize },
+    Module { #[allow(dead_code)] name: String, #[allow(dead_code)] line: usize, #[allow(dead_code)] col: usize },
     // Phase 4.5: cleartext HTTP refused (E3801) unless declared with reason.
     AllowCleartext { reason: String, line: usize, col: usize },
     Screen { name: String, params: Vec<Param>, body: Vec<UiNode>, line: usize, col: usize },

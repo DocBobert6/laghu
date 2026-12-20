@@ -508,7 +508,7 @@ pub(crate) fn hot_reload_sim(v1_src: &str, v2_src: &str) -> Result<String, Vec<D
 /// verify its own toolchain contract on device (0.12.0).
 pub(crate) fn toolchain_info_text(prog: &Program) -> String {
     let context = context_dump(prog, None);
-    let ratio = if prog.source_bytes > 0 { context.len() * 100 / prog.source_bytes } else { 0 };
+    let ratio = (context.len() * 100).checked_div(prog.source_bytes).unwrap_or(0);
     format!("commands=check,build,fix,context,preview,fmt,reload-sim,replay,docs checkTargetMs=250 galleryCodes={} galleryFixes={} contextBytes={} sourceBytes={} contextRatioPct={} decls={} hostShrink=r8(no-obfuscation;keep=app.laghu.proto.**+native;sizeReport=build.sh) hotReload=dev-bundle-reload-process(state-descriptor-migration;dex-not-reloaded) vibeBenchmark=benchmarks/VIBE.md(surface-proxy,host)",
         ERROR_CODE_FIXES.len(), ERROR_CODE_FIXES.len(), context.len(), prog.source_bytes, ratio, prog.decls.len())
 }
@@ -692,7 +692,7 @@ pub(crate) fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     }
     zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
     let mut png = vec![137u8, 80, 78, 71, 13, 10, 26, 10];
-    let mut chunk = |png: &mut Vec<u8>, name: &[u8; 4], data: &[u8]| {
+    let chunk = |png: &mut Vec<u8>, name: &[u8; 4], data: &[u8]| {
         png.extend_from_slice(&(data.len() as u32).to_be_bytes());
         png.extend_from_slice(name); png.extend_from_slice(data);
         let mut crc_data = name.to_vec(); crc_data.extend_from_slice(data);

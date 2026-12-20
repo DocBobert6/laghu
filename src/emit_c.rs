@@ -21,7 +21,7 @@ pub(crate) fn layout_field_size(ty: &TypeExpr) -> (usize, usize, &'static str) {
         "Byte" | "Char" => (8, 8, "inline"),
         "Bool" => (4, 4, "inline"),
         "F32" | "F64" => (8, 8, "inline"),
-        "String" => (1024, 1, "inline char[1024] in state; CoW LaghuStr (48B, small<=31B inline) in lists/records"),
+        "String" => (1024, 1, "inline char[N] in state, N compiler-sized from assignments (min 1024, cap 32768; over-cap copies end ...[truncated]); CoW LaghuStr (48B, small<=31B inline) in lists/records"),
         "List" => (16, 8, "persistent-vector root {node*,len,shift}; nodes heap 272B, shared"),
         "Map" => (16, 8, "persistent-vector root {node*,len,shift} of refcounted entries (40B: ref,key*,value,svalue*,cached key hash); set path-copies, snapshot shares nodes; get/set use a hashed open-addressing index cache over the entries (0.28.3: double hashing, load<=0.5, 4-root LRU)"),
         "Set" => (16, 8, "persistent-vector root {node*,len,shift} of elements in insertion order; add dedups and path-copies, snapshot shares nodes; contains/add/remove use the hashed open-addressing index cache (0.28.3: double hashing, load<=0.5, 4-root LRU)"),
@@ -33,16 +33,17 @@ pub(crate) fn layout_struct_size(fields: &[(usize, usize)]) -> usize {
     let mut max_align = 1usize;
     for (size, align) in fields {
         max_align = max_align.max(*align);
-        off = (off + align - 1) / align * align + size;
+        off = off.div_ceil(*align) * align + size;
     }
-    (off + max_align - 1) / max_align * max_align
+    off.div_ceil(max_align) * max_align
 }
 pub(crate) fn layout_lines(prog: &Program) -> Vec<String> {
-    let mut out = Vec::new();
-    out.push("layout report (ARM64 generated C; sizes bytes)".to_string());
-    out.push("LaghuStr size=48 align=8 inlineSmall=31 heapAbove=31 refcounted".to_string());
-    out.push("pvNode size=272 align=8 fanout=32 refcounted shared (String/Int lists); record pv leaves are SoA columns sized by fields".to_string());
-    out.push("pvRoot size=16 align=8 {node*,len,shift}".to_string());
+    let mut out = vec![
+        "layout report (ARM64 generated C; sizes bytes)".to_string(),
+        "LaghuStr size=48 align=8 inlineSmall=31 heapAbove=31 refcounted".to_string(),
+        "pvNode size=272 align=8 fanout=32 refcounted shared (String/Int lists); record pv leaves are SoA columns sized by fields".to_string(),
+        "pvRoot size=16 align=8 {node*,len,shift}".to_string(),
+    ];
     for d in &prog.decls {
         match d {
             Decl::Record { name, fields, layout, .. } => {
@@ -155,7 +156,7 @@ static void* laghu_arena_alloc(size_t n) {{
     while (!g_arena_cur || g_arena_off + need > g_arena_cur->cap) {{
         if (g_arena_cur && g_arena_cur->next) {{ g_arena_cur = g_arena_cur->next; g_arena_off = 0; continue; }}
         size_t cap = need > 65536 ? need : 65536;
-        LaghuArenaBlock* b = (LaghuArenaBlock*)malloc(sizeof(LaghuArenaBlock) + cap);
+        LaghuArenaBlock* b = (LaghuArenaBlock*)laghu_xmalloc(sizeof(LaghuArenaBlock) + cap);
         b->next = NULL; b->cap = cap;
         if (!g_arena_blocks) g_arena_blocks = b;
         else {{ LaghuArenaBlock* tail = g_arena_blocks; while (tail->next) tail = tail->next; tail->next = b; }}
@@ -287,8 +288,8 @@ static const char* laghu_builtin_labSoaScan(void) {{
     static char r[384];
     const int n = 100000, reps = 20;
     typedef struct {{ long long id; const char* title; long long value; long long pad; }} LaghuAosItem;
-    LaghuAosItem* aos = (LaghuAosItem*)malloc(sizeof(LaghuAosItem) * (size_t)n);
-    long long* soa_value = (long long*)malloc(sizeof(long long) * (size_t)n);
+    LaghuAosItem* aos = (LaghuAosItem*)laghu_xmalloc(sizeof(LaghuAosItem) * (size_t)n);
+    long long* soa_value = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)n);
     for (int i = 0; i < n; i++) {{
         aos[i].id = i; aos[i].title = "item"; aos[i].value = (long long)i * 37 % 10000; aos[i].pad = 0;
         soa_value[i] = aos[i].value;
@@ -320,9 +321,9 @@ static const char* laghu_builtin_labMemoryMachinery(void) {{
     static char r[768];
     const int n = 10000;
     // Stored SoA: columns, not row objects.
-    long long* col_id = (long long*)malloc(sizeof(long long) * (size_t)n);
-    long long* col_value = (long long*)malloc(sizeof(long long) * (size_t)n);
-    int* col_fav = (int*)malloc(sizeof(int) * (size_t)n);
+    long long* col_id = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)n);
+    long long* col_value = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)n);
+    int* col_fav = (int*)laghu_xmalloc(sizeof(int) * (size_t)n);
     long long aos_sum = 0, soa_sum = 0;
     for (int i = 0; i < n; i++) {{
         col_id[i] = i; col_value[i] = (long long)i * 37 % 10000; col_fav[i] = i % 5 == 0;
@@ -345,7 +346,7 @@ static const char* laghu_builtin_labMemoryMachinery(void) {{
     }}
     // Zero-copy buffer: retained 256KiB buffer viewed in place.
     static unsigned char* zc = NULL; static size_t zc_len = 262144;
-    if (!zc) {{ zc = (unsigned char*)malloc(zc_len); for (size_t i = 0; i < zc_len; i++) zc[i] = (unsigned char)(i * 31); }}
+    if (!zc) {{ zc = (unsigned char*)laghu_xmalloc(zc_len); for (size_t i = 0; i < zc_len; i++) zc[i] = (unsigned char)(i * 31); }}
     long long zc_sum = 0; for (size_t i = 0; i < zc_len; i += 4096) zc_sum += zc[i];
     long long zc_expect = 0; for (size_t i = 0; i < zc_len; i += 4096) zc_expect += (unsigned char)(i * 31);
     // Fragmentation counters from the allocator itself.
@@ -615,7 +616,17 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
         "   devices. Anything that ever needs page rounding must ask\n",
         "   the kernel here instead of hard-coding a page size. */\n",
         "__attribute__((unused)) static long laghu_page_size_bytes(void) { long ps = sysconf(_SC_PAGESIZE); return ps > 0 ? ps : 4096; }\n\n"));
-    // Native state confinement (0.18.0, Robert device SIGSEGV): the
+    // Checked allocation + labelled truncation (0.28.4 audit): node
+    // allocation failure aborts with a message instead of dereferencing
+    // NULL; any string copy that exceeds its destination ends with a
+    // visible ...[truncated] marker instead of dropping bytes silently.
+    out.push_str("static void laghu_oom(void) { fprintf(stderr, \"laghu: out of memory\\n\"); abort(); }\n");
+    out.push_str("static void* laghu_xmalloc(size_t n) { void* p = malloc(n ? n : 1); if (!p) laghu_oom(); return p; }\n");
+    out.push_str("static void* laghu_xcalloc(size_t n, size_t sz) { void* p = calloc(n ? n : 1, sz ? sz : 1); if (!p) laghu_oom(); return p; }\n");
+    out.push_str("static void* laghu_xrealloc(void* p, size_t n) { void* q = realloc(p, n ? n : 1); if (!q) laghu_oom(); return q; }\n");
+    out.push_str("static void laghu_str_copy(char* dst, size_t cap, const char* src) { if (!dst || cap == 0) return; if (!src) src = \"\"; size_t len = strlen(src); if (len < cap) { memcpy(dst, src, len + 1); return; } const char* mark = \"...[truncated]\"; size_t ml = strlen(mark); if (cap > ml + 1) { memcpy(dst, src, cap - ml - 1); memcpy(dst + cap - ml - 1, mark, ml + 1); } else { memcpy(dst, mark, cap - 1); dst[cap - 1] = 0; } }\n");
+    out.push_str("static void laghu_trunc_mark(char* buf, size_t cap, int written) { const char* mark = \"...[truncated]\"; size_t ml = strlen(mark); if (buf && written >= (int)cap && cap > ml + 1) { memcpy(buf + cap - ml - 1, mark, ml + 1); } }\n\n");
+    // Native state confinement (0.18.0, the maintainer device SIGSEGV): the
     // generated host calls JNI from the UI thread (refresh/persist/
     // deliverLabResult) AND its executor thread (memory scenario
     // clear/ensure/serialize/allocStats). g_state, persistent-vector
@@ -647,7 +658,7 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
     // truncated at the old fixed 8192 bytes with newlines flattened.
     // The generated host unescapes each part after splitting.
     out.push_str("static char* g_pending = NULL;\nstatic size_t g_pending_len = 0;\nstatic size_t g_pending_cap = 0;\n");
-    out.push_str("static void laghu_pending_putc(char ch) { if (g_pending_len + 2 > g_pending_cap) { size_t nc = g_pending_cap ? g_pending_cap * 2 : 8192; while (nc < g_pending_len + 2) nc *= 2; g_pending = (char*)realloc(g_pending, nc); g_pending_cap = nc; } g_pending[g_pending_len++] = ch; g_pending[g_pending_len] = 0; }\n");
+    out.push_str("static void laghu_pending_putc(char ch) { if (g_pending_len + 2 > g_pending_cap) { size_t nc = g_pending_cap ? g_pending_cap * 2 : 8192; while (nc < g_pending_len + 2) nc *= 2; g_pending = (char*)laghu_xrealloc(g_pending, nc); g_pending_cap = nc; } g_pending[g_pending_len++] = ch; g_pending[g_pending_len] = 0; }\n");
     out.push_str("static void laghu_pending_put_escaped(const char* s) { for (const char* p = s; *p; p++) { if (*p == '\\\\' || *p == '\\t' || *p == '\\n' || *p == '\\r') { laghu_pending_putc('\\\\'); laghu_pending_putc(*p == '\\\\' ? '\\\\' : *p == '\\t' ? 't' : *p == '\\n' ? 'n' : 'r'); } else laghu_pending_putc(*p); } }\n");
     out.push_str("static void laghu_queue_request3(const char* kind, const char* a, const char* b, const char* c) {\n");
     out.push_str("    const char* parts[4] = { kind, a, b, c };\n");
@@ -779,7 +790,7 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
             let _ = writeln!(out, "struct {} {{", name);
             for f in fields {
                 match cat_of_type(&f.ty) {
-                    Cat::Str => { let _ = writeln!(out, "    char {}[1024];", f.name); }
+                    Cat::Str => { let _ = writeln!(out, "    char {}[{}];", f.name, state_string_capacity(gen, &f.name)); }
                     Cat::ListStr | Cat::ListInt | Cat::ListRec | Cat::Set => {
                         let elem = f.ty.args.first().map(|a| a.name.as_str()).unwrap_or("Int");
                         let _ = writeln!(out, "    {} {};", pv_type(elem), f.name);
@@ -819,7 +830,7 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
     // specialized program carries no box runtime.
     if gen.has_dictionary_generics() {
         out.push_str(r#"
-typedef struct LaghuBox { long long i; double f; char s[512]; void* p; } LaghuBox;
+typedef struct LaghuBox { long long i; double f; char s[2048]; void* p; } LaghuBox;
 typedef struct LaghuDict {
     const char* type_name;
     LaghuBox (*copy)(LaghuBox);
@@ -829,11 +840,11 @@ typedef struct LaghuDict {
 static LaghuBox laghu_box_int(long long v) { LaghuBox b; memset(&b,0,sizeof(b)); b.i=v; return b; }
 static LaghuBox laghu_box_bool(int v) { return laghu_box_int(v?1:0); }
 static LaghuBox laghu_box_float(double v) { LaghuBox b; memset(&b,0,sizeof(b)); b.f=v; return b; }
-static LaghuBox laghu_box_str(const char* v) { LaghuBox b; memset(&b,0,sizeof(b)); snprintf(b.s,sizeof(b.s),"%s",v?v:""); return b; }
+static LaghuBox laghu_box_str(const char* v) { LaghuBox b; memset(&b,0,sizeof(b)); laghu_str_copy(b.s,sizeof(b.s),v); return b; }
 static long long laghu_unbox_int(LaghuBox b) { return b.i; }
 static int laghu_unbox_bool(LaghuBox b) { return (int)b.i; }
 static double laghu_unbox_float(LaghuBox b) { return b.f; }
-static const char* laghu_unbox_str(LaghuBox b) { static _Thread_local char buf[512]; snprintf(buf,sizeof(buf),"%s",b.s); return buf; }
+static const char* laghu_unbox_str(LaghuBox b) { static _Thread_local char buf[2048]; laghu_str_copy(buf,sizeof(buf),b.s); return buf; }
 static LaghuBox laghu_dict_copy_scalar(LaghuBox b) { return b; }
 static void laghu_dict_release_scalar(LaghuBox b) { (void)b; }
 static int laghu_dict_equal_int(LaghuBox a, LaghuBox b) { return a.i==b.i; }
@@ -847,15 +858,15 @@ static const LaghuDict laghu_dict_str = { "String", laghu_dict_copy_scalar, lagh
     }
     if gen.has_phase4() {
         out.push_str(r#"
-typedef struct LaghuResult { int tag; long long i; double f; char s[512]; } LaghuResult;
+typedef struct LaghuResult { int tag; long long i; double f; char s[2048]; } LaghuResult;
 static LaghuResult laghu_result_ok_int(long long v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=1; r.i=v; return r; }
 static LaghuResult laghu_result_err_int(long long v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=0; r.i=v; return r; }
 static LaghuResult laghu_result_ok_bool(int v) { return laghu_result_ok_int(v?1:0); }
 static LaghuResult laghu_result_err_bool(int v) { return laghu_result_err_int(v?1:0); }
 static LaghuResult laghu_result_ok_float(double v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=1; r.f=v; return r; }
 static LaghuResult laghu_result_err_float(double v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=0; r.f=v; return r; }
-static LaghuResult laghu_result_ok_str(const char* v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=1; snprintf(r.s,sizeof(r.s),"%s",v?v:""); return r; }
-static LaghuResult laghu_result_err_str(const char* v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=0; snprintf(r.s,sizeof(r.s),"%s",v?v:""); return r; }
+static LaghuResult laghu_result_ok_str(const char* v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=1; laghu_str_copy(r.s,sizeof(r.s),v); return r; }
+static LaghuResult laghu_result_err_str(const char* v) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=0; laghu_str_copy(r.s,sizeof(r.s),v); return r; }
 static LaghuResult laghu_option_none(void) { LaghuResult r; memset(&r,0,sizeof(r)); r.tag=0; return r; }
 
 "#);
@@ -1085,7 +1096,7 @@ static LaghuResult laghu_option_none(void) { LaghuResult r; memset(&r,0,sizeof(r
             })).collect();
             let call = format!("laghu_task_{}({})", name, args.join(", "));
             match ret.as_ref().map(cat_of_type).unwrap_or(Cat::Unit) {
-                Cat::Str => { let _ = writeln!(out, "    case {}: job->result_kind = 1; snprintf(job->result_str, sizeof(job->result_str), \"%s\", {}); break;", i, call); }
+                Cat::Str => { let _ = writeln!(out, "    case {}: job->result_kind = 1; laghu_str_copy(job->result_str, sizeof(job->result_str), {}); break;", i, call); }
                 Cat::Unit => { let _ = writeln!(out, "    case {}: {}; job->result_kind = 0; job->result_ll = 0; break;", i, call); }
                 _ => { let _ = writeln!(out, "    case {}: job->result_kind = 0; job->result_ll = (long long)({}); break;", i, call); }
             }
@@ -1095,7 +1106,7 @@ static LaghuResult laghu_option_none(void) { LaghuResult r; memset(&r,0,sizeof(r
         out.push_str("static void laghu_task_apply_field(int field_idx, int result_kind, long long ll, const char* str) {\n    (void)result_kind;\n    switch (field_idx) {\n");
         for (i, f) in gen.fields.iter().enumerate() {
             match cat_of_type(&f.ty) {
-                Cat::Str => { let _ = writeln!(out, "    case {}: snprintf(g_state.{}, sizeof(g_state.{}), \"%s\", str ? str : \"\"); break;", i, f.name, f.name); }
+                Cat::Str => { let _ = writeln!(out, "    case {}: laghu_str_copy(g_state.{}, sizeof(g_state.{}), str); break;", i, f.name, f.name); }
                 Cat::Int | Cat::Bool => { let _ = writeln!(out, "    case {}: g_state.{} = ll; break;", i, f.name); }
                 _ => {}
             }
@@ -1126,13 +1137,13 @@ static LaghuResult laghu_option_none(void) { LaghuResult r; memset(&r,0,sizeof(r
     out.push_str("    memset(&g_state, 0, sizeof(g_state));\n    g_nav_depth = 1; g_nav[0] = 0;\n");
     for f in &gen.fields {
         match (&f.default, cat_of_type(&f.ty)) {
-            (Some(Expr::Str(s)), Cat::Str) => { let _ = writeln!(out, "    snprintf(g_state.{}, sizeof(g_state.{}), \"%s\", \"{}\");", f.name, f.name, c_escape(&strip_templates(s))); }
+            (Some(Expr::Str(s)), Cat::Str) => { let _ = writeln!(out, "    laghu_str_copy(g_state.{}, sizeof(g_state.{}), \"{}\");", f.name, f.name, c_escape(&strip_templates(s))); }
             (Some(Expr::List(items)), Cat::ListStr) | (Some(Expr::List(items)), Cat::ListInt) | (Some(Expr::List(items)), Cat::ListRec) | (Some(Expr::List(items)), Cat::Set) => {
                 if !items.is_empty() {
                     let elem = gen.field_elem(&f.name).or_else(|| gen.field_set(&f.name)).unwrap_or_else(|| "Int".into());
                     let ctx = CCtx { gen, state_var: None, locals: HashMap::new(), caps: BTreeSet::new(), in_task: false, spawn_seq: 0, record_locals: HashMap::new(), ret_record: None, phase4: Default::default() };
                     let item_ty = match elem.as_str() { "String" => "LaghuStr*".to_string(), "Int" => "long long".into(), o => format!("{}*", o) };
-                    let _ = writeln!(out, "    {{ {}* laghu_items = ({}*)malloc(sizeof({}) * {});", item_ty, item_ty, item_ty, items.len());
+                    let _ = writeln!(out, "    {{ {}* laghu_items = ({}*)laghu_xmalloc(sizeof({}) * {});", item_ty, item_ty, item_ty, items.len());
                     for (i, item) in items.iter().enumerate() {
                         let _ = writeln!(out, "      laghu_items[{}] = {};", i, ctx.elem_expr(&elem, item));
                     }
@@ -1158,10 +1169,10 @@ static LaghuResult laghu_option_none(void) { LaghuResult r; memset(&r,0,sizeof(r
     out.push_str("static void laghu_ensure(void) { g_jni_crossings++; if (!g_ready) { g_ready = 1; laghu_defaults(); } }\n\n");
     out.push_str(r#"
 typedef struct { char* buf; size_t len; size_t cap; } LaghuBuf;
-static void laghu_buf_init(LaghuBuf* b) { b->cap = 4096; b->len = 0; b->buf = (char*)malloc(b->cap); b->buf[0] = 0; }
+static void laghu_buf_init(LaghuBuf* b) { b->cap = 4096; b->len = 0; b->buf = (char*)laghu_xmalloc(b->cap); b->buf[0] = 0; }
 static void laghu_buf_free(LaghuBuf* b) { free(b->buf); b->buf = NULL; b->len = b->cap = 0; }
 static void laghu_buf_putn(LaghuBuf* b, const char* s, size_t n) {
-    if (b->len + n + 1 > b->cap) { while (b->len + n + 1 > b->cap) b->cap *= 2; b->buf = (char*)realloc(b->buf, b->cap); }
+    if (b->len + n + 1 > b->cap) { while (b->len + n + 1 > b->cap) b->cap *= 2; b->buf = (char*)laghu_xrealloc(b->buf, b->cap); }
     memcpy(b->buf + b->len, s, n); b->len += n; b->buf[b->len] = 0;
 }
 static void laghu_buf_puts(LaghuBuf* b, const char* s) { laghu_buf_putn(b, s, strlen(s)); }
@@ -1264,7 +1275,7 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str(&lab_migration_c(gen));
     out.push_str(&memory_c(gen));
     out.push_str(&canvas_c(gen));
-    out.push_str("\n");
+    out.push('\n');
 
     // JNI surface
     let jni = |name: &str| format!("Java_app_laghu_proto_MainActivity_{}", name);
@@ -1273,7 +1284,7 @@ static void laghu_unescape_inplace(char* s) {
         match cat_of_type(&f.ty) {
             Cat::Str => {
                 let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)thiz; LAGHU_JNI_GUARD; return (*env)->NewStringUTF(env, g_state.{}); }}", jni(&format!("nativeGet{}", cap)), f.name);
-                let _ = writeln!(out, "JNIEXPORT void JNICALL {}(JNIEnv* env, jobject thiz, jstring v) {{ (void)thiz; LAGHU_JNI_GUARD; const char* s = (*env)->GetStringUTFChars(env, v, NULL); if (s) {{ snprintf(g_state.{}, sizeof(g_state.{}), \"%s\", s); (*env)->ReleaseStringUTFChars(env, v, s); }} }}", jni(&format!("nativeSet{}", cap)), f.name, f.name);
+                let _ = writeln!(out, "JNIEXPORT void JNICALL {}(JNIEnv* env, jobject thiz, jstring v) {{ (void)thiz; LAGHU_JNI_GUARD; const char* s = (*env)->GetStringUTFChars(env, v, NULL); if (s) {{ laghu_str_copy(g_state.{}, sizeof(g_state.{}), s); (*env)->ReleaseStringUTFChars(env, v, s); }} }}", jni(&format!("nativeSet{}", cap)), f.name, f.name);
             }
             Cat::Int => {
                 let _ = writeln!(out, "JNIEXPORT jlong JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)env; (void)thiz; LAGHU_JNI_GUARD; return (jlong)g_state.{}; }}", jni(&format!("nativeGet{}", cap)), f.name);
@@ -1442,7 +1453,7 @@ static void laghu_unescape_inplace(char* s) {
     if gen.uses_intrinsic("pickLibraryFolder") {
         if let Some(elem) = gen.field_elem("games") {
             let pv = pv_fn(&elem); let rf = rec_fn(&elem);
-            let _ = writeln!(out, "JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeImportLibrary(JNIEnv* env, jobject thiz, jstring cat) {{ (void)thiz; LAGHU_JNI_GUARD; static char laghu_imp[512]; const char* s = (*env)->GetStringUTFChars(env, cat, NULL); if (!s) {{ snprintf(laghu_imp, sizeof(laghu_imp), \"FAIL import null catalogue\"); return (*env)->NewStringUTF(env, laghu_imp); }} char* buf = (char*)malloc(strlen(s) + 1); strcpy(buf, s); (*env)->ReleaseStringUTFChars(env, cat, s); int cap = 16, n = 0; {elem}** items = ({elem}**)malloc(sizeof({elem}*) * (size_t)cap); LaghuStr* interned[64]; int n_interned = 0; long long shared_systems = 0; char* p = buf; while (*p) {{ char* line_end = strchr(p, '\\n'); if (line_end) *line_end = 0; if (p[0]) {{ char* f[5]; int nf = 0; char* q = p; f[nf++] = q; while (*q && nf < 5) {{ if (*q == '\\x1f') {{ *q = 0; f[nf++] = q + 1; }} q++; }} if (nf == 5) {{ long long fav = 0, last = 0, plays = 0; for (int i = 0; i < g_state.games.len; i++) {{ {elem}* old = {pv}_get(&g_state.games, i); if (!strcmp(laghu_str_cstr(old->uri), f[2])) {{ fav = old->favourite; last = old->lastPlayedDay; plays = old->playCount; break; }} }} {elem}* rec = {rf}_new(f[0], f[1], f[2], f[3], strtoll(f[4], NULL, 10), (int)fav, last, plays); LaghuStr* sys = NULL; for (int i = 0; i < n_interned; i++) if (!strcmp(laghu_str_cstr(interned[i]), f[1])) {{ sys = interned[i]; break; }} if (!sys && n_interned < 64) {{ sys = laghu_str_retain(rec->system); interned[n_interned++] = sys; }} if (sys && sys != rec->system) {{ laghu_str_release(rec->system); rec->system = laghu_str_retain(sys); shared_systems++; }} if (n == cap) {{ cap *= 2; items = ({elem}**)realloc(items, sizeof({elem}*) * (size_t)cap); }} items[n++] = rec; }} }} if (!line_end) break; p = line_end + 1; }} {pv}_release(&g_state.games); g_state.games = {pv}_bulk(items, n); for (int i = 0; i < n_interned; i++) laghu_str_release(interned[i]); free(buf); snprintf(laghu_imp, sizeof(laghu_imp), \"imported=%d internedSystems=%d sharedSystemStrings=%lld preservedByUri=true romBytesRead=0\", n, n_interned, shared_systems); return (*env)->NewStringUTF(env, laghu_imp); }}", elem = elem, pv = pv, rf = rf);
+            let _ = writeln!(out, "JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeImportLibrary(JNIEnv* env, jobject thiz, jstring cat) {{ (void)thiz; LAGHU_JNI_GUARD; static char laghu_imp[512]; const char* s = (*env)->GetStringUTFChars(env, cat, NULL); if (!s) {{ snprintf(laghu_imp, sizeof(laghu_imp), \"FAIL import null catalogue\"); return (*env)->NewStringUTF(env, laghu_imp); }} char* buf = (char*)laghu_xmalloc(strlen(s) + 1); strcpy(buf, s); (*env)->ReleaseStringUTFChars(env, cat, s); int cap = 16, n = 0; {elem}** items = ({elem}**)laghu_xmalloc(sizeof({elem}*) * (size_t)cap); LaghuStr* interned[64]; int n_interned = 0; long long shared_systems = 0; char* p = buf; while (*p) {{ char* line_end = strchr(p, '\\n'); if (line_end) *line_end = 0; if (p[0]) {{ char* f[5]; int nf = 0; char* q = p; f[nf++] = q; while (*q && nf < 5) {{ if (*q == '\\x1f') {{ *q = 0; f[nf++] = q + 1; }} q++; }} if (nf == 5) {{ long long fav = 0, last = 0, plays = 0; for (int i = 0; i < g_state.games.len; i++) {{ {elem}* old = {pv}_get(&g_state.games, i); if (!strcmp(laghu_str_cstr(old->uri), f[2])) {{ fav = old->favourite; last = old->lastPlayedDay; plays = old->playCount; break; }} }} {elem}* rec = {rf}_new(f[0], f[1], f[2], f[3], strtoll(f[4], NULL, 10), (int)fav, last, plays); LaghuStr* sys = NULL; for (int i = 0; i < n_interned; i++) if (!strcmp(laghu_str_cstr(interned[i]), f[1])) {{ sys = interned[i]; break; }} if (!sys && n_interned < 64) {{ sys = laghu_str_retain(rec->system); interned[n_interned++] = sys; }} if (sys && sys != rec->system) {{ laghu_str_release(rec->system); rec->system = laghu_str_retain(sys); shared_systems++; }} if (n == cap) {{ cap *= 2; items = ({elem}**)laghu_xrealloc(items, sizeof({elem}*) * (size_t)cap); }} items[n++] = rec; }} }} if (!line_end) break; p = line_end + 1; }} {pv}_release(&g_state.games); g_state.games = {pv}_bulk(items, n); for (int i = 0; i < n_interned; i++) laghu_str_release(interned[i]); free(buf); snprintf(laghu_imp, sizeof(laghu_imp), \"imported=%d internedSystems=%d sharedSystemStrings=%lld preservedByUri=true romBytesRead=0\", n, n_interned, shared_systems); return (*env)->NewStringUTF(env, laghu_imp); }}", elem = elem, pv = pv, rf = rf);
             let _ = writeln!(out, "JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeMarkLibraryPlayed(JNIEnv* env, jobject thiz, jstring uri, jlong epochDay) {{ (void)thiz; LAGHU_JNI_GUARD; static char laghu_mp[256]; const char* s = (*env)->GetStringUTFChars(env, uri, NULL); int found = 0; if (s) {{ for (int i = 0; i < g_state.games.len; i++) {{ {elem}* g = {pv}_get(&g_state.games, i); if (!strcmp(laghu_str_cstr(g->uri), s)) {{ {elem}* c = {rf}_clone(g); c->lastPlayedDay = (long long)epochDay; c->playCount = g->playCount + 1; {pv}_set(&g_state.games, i, c); found = 1; break; }} }} (*env)->ReleaseStringUTFChars(env, uri, s); }} snprintf(laghu_mp, sizeof(laghu_mp), \"markedPlayed=%s epochDay=%lld\", found ? \"true\" : \"false\", (long long)epochDay); return (*env)->NewStringUTF(env, laghu_mp); }}", elem = elem, pv = pv, rf = rf);
         }
     }
@@ -1477,13 +1488,13 @@ static void laghu_unescape_inplace(char* s) {
         if ["location","latMicro","lonMicro","tempF","condition","hourly","loading","error","status"].iter().all(|r| have.contains(r)) {
             out.push_str("JNIEXPORT void JNICALL Java_app_laghu_proto_MainActivity_nativeWeatherResult(JNIEnv* env, jobject thiz, jstring label, jlong latMicro, jlong lonMicro, jlong tempF, jstring condition, jstring hourlyTab, jstring status) {\n    (void)thiz; LAGHU_JNI_GUARD;\n");
             out.push_str("    const char* s;\n");
-            out.push_str("    s = (*env)->GetStringUTFChars(env, label, NULL); if (s) { snprintf(g_state.location, sizeof(g_state.location), \"%s\", s); (*env)->ReleaseStringUTFChars(env, label, s); }\n");
+            out.push_str("    s = (*env)->GetStringUTFChars(env, label, NULL); if (s) { laghu_str_copy(g_state.location, sizeof(g_state.location), s); (*env)->ReleaseStringUTFChars(env, label, s); }\n");
             out.push_str("    g_state.latMicro = (long long)latMicro; g_state.lonMicro = (long long)lonMicro; g_state.tempF = (long long)tempF;\n");
-            out.push_str("    s = (*env)->GetStringUTFChars(env, condition, NULL); if (s) { snprintf(g_state.condition, sizeof(g_state.condition), \"%s\", s); (*env)->ReleaseStringUTFChars(env, condition, s); }\n");
-            out.push_str("    s = (*env)->GetStringUTFChars(env, hourlyTab, NULL); if (s) { char* buf = (char*)malloc(strlen(s) + 1); strcpy(buf, s); int count = buf[0] ? 1 : 0; for (char* q = buf; *q; q++) if (*q == '\t') count++; LaghuStr** items = (LaghuStr**)malloc(sizeof(LaghuStr*) * (size_t)(count > 0 ? count : 1)); int idx = 0; char* p = buf; if (count > 0) { for (;;) { char* tab = strchr(p, '\t'); if (tab) *tab = 0; items[idx++] = laghu_str_new(p); if (!tab) break; p = tab + 1; } } LaghuPVStr_release(&g_state.hourly); g_state.hourly = LaghuPVStr_bulk(items, idx); free(buf); (*env)->ReleaseStringUTFChars(env, hourlyTab, s); }\n");
-            out.push_str("    s = (*env)->GetStringUTFChars(env, status, NULL); if (s) { snprintf(g_state.status, sizeof(g_state.status), \"%s\", s); (*env)->ReleaseStringUTFChars(env, status, s); }\n");
+            out.push_str("    s = (*env)->GetStringUTFChars(env, condition, NULL); if (s) { laghu_str_copy(g_state.condition, sizeof(g_state.condition), s); (*env)->ReleaseStringUTFChars(env, condition, s); }\n");
+            out.push_str("    s = (*env)->GetStringUTFChars(env, hourlyTab, NULL); if (s) { char* buf = (char*)laghu_xmalloc(strlen(s) + 1); strcpy(buf, s); int count = buf[0] ? 1 : 0; for (char* q = buf; *q; q++) if (*q == '\t') count++; LaghuStr** items = (LaghuStr**)laghu_xmalloc(sizeof(LaghuStr*) * (size_t)(count > 0 ? count : 1)); int idx = 0; char* p = buf; if (count > 0) { for (;;) { char* tab = strchr(p, '\t'); if (tab) *tab = 0; items[idx++] = laghu_str_new(p); if (!tab) break; p = tab + 1; } } LaghuPVStr_release(&g_state.hourly); g_state.hourly = LaghuPVStr_bulk(items, idx); free(buf); (*env)->ReleaseStringUTFChars(env, hourlyTab, s); }\n");
+            out.push_str("    s = (*env)->GetStringUTFChars(env, status, NULL); if (s) { laghu_str_copy(g_state.status, sizeof(g_state.status), s); (*env)->ReleaseStringUTFChars(env, status, s); }\n");
             out.push_str("    g_state.loading = 0; g_state.error[0] = 0;\n}\n");
-            out.push_str("JNIEXPORT void JNICALL Java_app_laghu_proto_MainActivity_nativeWeatherError(JNIEnv* env, jobject thiz, jstring msg) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    const char* s = (*env)->GetStringUTFChars(env, msg, NULL); if (s) { snprintf(g_state.error, sizeof(g_state.error), \"%s\", s); (*env)->ReleaseStringUTFChars(env, msg, s); }\n    g_state.loading = 0; snprintf(g_state.status, sizeof(g_state.status), \"%s\", \"Fetch failed — showing last weather\");\n}\n");
+            out.push_str("JNIEXPORT void JNICALL Java_app_laghu_proto_MainActivity_nativeWeatherError(JNIEnv* env, jobject thiz, jstring msg) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    const char* s = (*env)->GetStringUTFChars(env, msg, NULL); if (s) { laghu_str_copy(g_state.error, sizeof(g_state.error), s); (*env)->ReleaseStringUTFChars(env, msg, s); }\n    g_state.loading = 0; snprintf(g_state.status, sizeof(g_state.status), \"%s\", \"Fetch failed — showing last weather\");\n}\n");
         }
     }
     // Serialize / restore (pillar 3: state as a value, process-death is
@@ -1562,7 +1573,7 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    if (out_len) *out_len = b.len;\n    return b.buf;\n}\n");
     out.push_str("static int laghu_serialize_into(char* buf, size_t cap) {\n    size_t n = 0; char* all = laghu_serialize_alloc(&n);\n    size_t c = cap > 0 ? (n < cap - 1 ? n : cap - 1) : 0;\n    if (c) memcpy(buf, all, c);\n    if (cap) buf[c] = 0;\n    free(all);\n    return (int)n;\n}\n");
     if gen.dev_reload {
-        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.28.3\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
+        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.28.4\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
     }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeSerialize(JNIEnv* env, jobject thiz) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    char* buf = laghu_serialize_alloc(NULL);\n    jstring r = (*env)->NewStringUTF(env, buf);\n    free(buf);\n    return r;\n}\n");
     out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_current_screen(); }\n");
@@ -1583,7 +1594,7 @@ static void laghu_unescape_inplace(char* s) {
     for (fi, f) in gen.fields.iter().enumerate() {
         let _ = writeln!(out, "    case {}: {{", fi);
         match cat_of_type(&f.ty) {
-            Cat::Str => { let _ = writeln!(out, "        laghu_unescape_inplace(line); snprintf(g_state.{}, sizeof(g_state.{}), \"%s\", line);", f.name, f.name); }
+            Cat::Str => { let _ = writeln!(out, "        laghu_unescape_inplace(line); laghu_str_copy(g_state.{}, sizeof(g_state.{}), line);", f.name, f.name); }
             Cat::Int => { let _ = writeln!(out, "        g_state.{} = strtoll(line, NULL, 10);", f.name); }
             Cat::Float => { let _ = writeln!(out, "        g_state.{} = strtod(line, NULL);", f.name); }
             Cat::ListStr | Cat::ListInt | Cat::ListRec => {
@@ -1591,9 +1602,9 @@ static void laghu_unescape_inplace(char* s) {
                 let pv = pv_fn(&elem);
                 let item_ty = match elem.as_str() { "String" => "LaghuStr*".to_string(), "Int" => "long long".into(), o => format!("{}*", o) };
                 let _ = writeln!(out, "    {{ int laghu_count = line[0] ? 1 : 0; for (char* q = line; *q; q++) if (*q == '\\t') laghu_count++;");
-                let _ = writeln!(out, "      {}* laghu_items = ({}*)malloc(sizeof({}) * (size_t)(laghu_count > 0 ? laghu_count : 1));", item_ty, item_ty, item_ty);
+                let _ = writeln!(out, "      {}* laghu_items = ({}*)laghu_xmalloc(sizeof({}) * (size_t)(laghu_count > 0 ? laghu_count : 1));", item_ty, item_ty, item_ty);
                 out.push_str("      int laghu_idx = 0; char* laghu_p = line;\n");
-                out.push_str("      if (laghu_count > 0) { for (;;) { char* laghu_tab = strchr(laghu_p, '\\t'); if (laghu_tab) *laghu_tab = 0;\n");
+                out.push_str("      if (laghu_count > 0) { for (;;) { char* laghu_tab = strchr(laghu_p, '\\t'); if (laghu_tab) { *laghu_tab = 0; } ");
                 match elem.as_str() {
                     "String" => out.push_str("        laghu_unescape_inplace(laghu_p); laghu_items[laghu_idx++] = laghu_str_new(laghu_p);\n"),
                     "Int" => out.push_str("        laghu_items[laghu_idx++] = strtoll(laghu_p, NULL, 10);\n"),
@@ -1611,7 +1622,7 @@ static void laghu_unescape_inplace(char* s) {
                         let _ = writeln!(out, "        laghu_items[laghu_idx++] = {}_new({});", rec_fn(rec), args.join(", "));
                     }
                 }
-                out.push_str("        if (!laghu_tab) break; laghu_p = laghu_tab + 1; } }\n");
+                out.push_str("        if (!laghu_tab) { break; } laghu_p = laghu_tab + 1; } }\n");
                 let _ = writeln!(out, "      {}_release(&g_state.{});", pv, f.name);
                 let _ = writeln!(out, "      g_state.{} = {}_bulk(laghu_items, laghu_idx); }}", f.name, pv);
             }
@@ -1620,20 +1631,20 @@ static void laghu_unescape_inplace(char* s) {
                 let elem = gen.field_set(&f.name).unwrap_or_else(|| "Int".into());
                 let pv = pv_fn(&elem);
                 let _ = writeln!(out, "    {{ {}_release(&g_state.{});", pv, f.name);
-                out.push_str("      if (line[0]) { char* laghu_p = line; for (;;) { char* laghu_tab = strchr(laghu_p, '\\t'); if (laghu_tab) *laghu_tab = 0;\n");
+                out.push_str("      if (line[0]) { char* laghu_p = line; for (;;) { char* laghu_tab = strchr(laghu_p, '\\t'); if (laghu_tab) { *laghu_tab = 0; } ");
                 if elem == "String" {
                     let _ = writeln!(out, "        laghu_unescape_inplace(laghu_p); laghu_set_add_str(&g_state.{}, laghu_p);", f.name);
                 } else {
                     let _ = writeln!(out, "        laghu_set_add_int(&g_state.{}, strtoll(laghu_p, NULL, 10));", f.name);
                 }
-                out.push_str("        if (!laghu_tab) break; laghu_p = laghu_tab + 1; } } }\n");
+                out.push_str("        if (!laghu_tab) { break; } laghu_p = laghu_tab + 1; } } }\n");
             }
             Cat::Map => {
                 let val = gen.field_map(&f.name).map(|(_, v)| v).unwrap_or_else(|| "Int".into());
                 out.push_str("    { int laghu_count = line[0] ? 1 : 0; for (char* q = line; *q; q++) if (*q == '\\t') laghu_count++;\n");
-                out.push_str("      LaghuMapEntry** laghu_items = (LaghuMapEntry**)malloc(sizeof(LaghuMapEntry*) * (size_t)(laghu_count > 0 ? laghu_count : 1));\n");
+                out.push_str("      LaghuMapEntry** laghu_items = (LaghuMapEntry**)laghu_xmalloc(sizeof(LaghuMapEntry*) * (size_t)(laghu_count > 0 ? laghu_count : 1));\n");
                 out.push_str("      int laghu_idx = 0; char* laghu_p = line;\n");
-                out.push_str("      if (laghu_count > 0) { for (;;) { char* laghu_tab = strchr(laghu_p, '\\t'); if (laghu_tab) *laghu_tab = 0;\n");
+                out.push_str("      if (laghu_count > 0) { for (;;) { char* laghu_tab = strchr(laghu_p, '\\t'); if (laghu_tab) { *laghu_tab = 0; } ");
                 out.push_str("        char* laghu_sep = strchr(laghu_p, '\\x1f'); char* laghu_val = (char*)\"\";\n");
                 out.push_str("        if (laghu_sep) { *laghu_sep = 0; laghu_val = laghu_sep + 1; }\n");
                 out.push_str("        laghu_unescape_inplace(laghu_p);\n");
@@ -1643,7 +1654,7 @@ static void laghu_unescape_inplace(char* s) {
                 } else {
                     out.push_str("        laghu_items[laghu_idx++] = laghu_map_entry_new(laghu_p, strtoll(laghu_val, NULL, 10), NULL, laghu_hash_str(laghu_p));\n");
                 }
-                out.push_str("        if (!laghu_tab) break; laghu_p = laghu_tab + 1; } }\n");
+                out.push_str("        if (!laghu_tab) { break; } laghu_p = laghu_tab + 1; } }\n");
                 let _ = writeln!(out, "      LaghuPVMapEntry_release(&g_state.{});", f.name);
                 let _ = writeln!(out, "      g_state.{} = LaghuPVMapEntry_bulk(laghu_items, laghu_idx); }}", f.name);
             }
@@ -1679,7 +1690,7 @@ static void laghu_restore_from(const char* s_in) {
     g_mig_preserved = 0; g_mig_added = LAGHU_FIELD_COUNT;
     g_mig_dropped = 0; g_mig_type_changed = 0;
     if (!s_in || !s_in[0]) { g_mig_mode = 4; laghu_defaults(); return; }
-    char* copy = (char*)malloc(strlen(s_in) + 1); strcpy(copy, s_in);
+    char* copy = (char*)laghu_xmalloc(strlen(s_in) + 1); strcpy(copy, s_in);
     char* p = copy;
     char* header = laghu_next_line_inplace(&p);
     if (strncmp(header, "laghustate1:", 12) != 0) {
@@ -1712,9 +1723,9 @@ static void laghu_restore_from(const char* s_in) {
        from another app migrates by design and is counted/labelled. */
     int cap = 2;
     for (char* q = second; *q; q++) if (*q == '\t') cap++;
-    char** entry_names = (char**)malloc(sizeof(char*) * (size_t)cap);
-    char** entry_types = (char**)malloc(sizeof(char*) * (size_t)cap);
-    char** old_screens = (char**)malloc(sizeof(char*) * (size_t)cap);
+    char** entry_names = (char**)laghu_xmalloc(sizeof(char*) * (size_t)cap);
+    char** entry_types = (char**)laghu_xmalloc(sizeof(char*) * (size_t)cap);
+    char** old_screens = (char**)laghu_xmalloc(sizeof(char*) * (size_t)cap);
     int entry_count = 0, old_screen_count = 0;
     char* tok = second;
     for (;;) {
@@ -1734,7 +1745,7 @@ static void laghu_restore_from(const char* s_in) {
         if (!tab) break;
         tok = tab + 1;
     }
-    int* seen = (int*)calloc((size_t)(LAGHU_FIELD_COUNT > 0 ? LAGHU_FIELD_COUNT : 1), sizeof(int));
+    int* seen = (int*)laghu_xcalloc((size_t)(LAGHU_FIELD_COUNT > 0 ? LAGHU_FIELD_COUNT : 1), sizeof(int));
     int preserved = 0, dropped = 0, type_changed = 0;
     for (int e = 0; e < entry_count; e++) {
         char* value = laghu_next_line_inplace(&p);
@@ -1830,4 +1841,93 @@ static void laghu_restore_from(const char* s_in) {
         }
     }
     out
+}
+
+// State String field capacity (0.28.4 audit): fields were uniformly
+// char[1024], so verdict templates (labMapDemo ~2.2KB) and the
+// labLayout() report (~14.6KB in Lab) truncated silently at 93% loss.
+// Capacity is now compiler-sized from every assignment to the field:
+// template literal length plus slack per interpolation, labLayout()
+// at its exact generated length, user String functions by their return
+// templates, other calls at 4096. Rounded to a power of two, minimum
+// 1024, capped 32768; anything still over cap ends ...[truncated]
+// via laghu_str_copy instead of dropping bytes silently.
+pub(crate) fn state_string_capacity(gen: &Gen, field: &str) -> usize {
+    fn est(gen: &Gen, e: &Expr, depth: usize) -> usize {
+        match e {
+            Expr::Str(s) => s.len() + 256 * s.matches("${").count() + 64,
+            Expr::Binary(a, op, b) if op == "+" => est(gen, a, depth) + est(gen, b, depth),
+            Expr::Call(f, _, _, _) => {
+                if let Expr::Ident(name, _, _) = &**f {
+                    if name == "labLayout" {
+                        return layout_report_text(gen.prog).len() + 64;
+                    }
+                    if depth < 3 {
+                        for d in &gen.prog.decls {
+                            if let Decl::Fun { name: n, body, .. } = d {
+                                if n == name {
+                                    let mut best = 1024usize;
+                                    fn returns(gen: &Gen, stmts: &[Stmt], best: &mut usize, depth: usize) {
+                                        for st in stmts {
+                                            match st {
+                                                Stmt::Return(Some(e)) => *best = (*best).max(est(gen, e, depth + 1)),
+                                                Stmt::If { then, els, .. } => { returns(gen, then, best, depth); returns(gen, els, best, depth); }
+                                                Stmt::While { body, .. } | Stmt::Arena { body, .. }
+                                                | Stmt::Parallel { body, .. } | Stmt::WithTimeout { body, .. } => returns(gen, body, best, depth),
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                    returns(gen, body, &mut best, depth);
+                                    return best;
+                                }
+                            }
+                        }
+                    }
+                }
+                4096
+            }
+            _ => 1024,
+        }
+    }
+    fn scan(gen: &Gen, stmts: &[Stmt], field: &str, best: &mut usize) {
+        for st in stmts {
+            match st {
+                Stmt::Assign(Expr::Field(_, f), e) if f == field => {
+                    *best = (*best).max(est(gen, e, 0));
+                }
+                Stmt::Spawn { call, target: Some(Expr::Field(_, f)), .. } if f == field => {
+                    *best = (*best).max(est(gen, call, 0));
+                }
+                Stmt::If { then, els, .. } => { scan(gen, then, field, best); scan(gen, els, field, best); }
+                Stmt::While { body, .. } | Stmt::Arena { body, .. }
+                | Stmt::Parallel { body, .. } | Stmt::WithTimeout { body, .. } => scan(gen, body, field, best),
+                _ => {}
+            }
+        }
+    }
+    fn scan_ui(gen: &Gen, nodes: &[UiNode], field: &str, best: &mut usize) {
+        for n in nodes {
+            scan(gen, &n.handler, field, best);
+            scan_ui(gen, &n.children, field, best);
+        }
+    }
+    let mut best = 1024usize;
+    for d in &gen.prog.decls {
+        match d {
+            Decl::State { fields, .. } => {
+                for f in fields {
+                    if f.name == field {
+                        if let Some(e) = &f.default { best = best.max(est(gen, e, 0)); }
+                    }
+                }
+            }
+            Decl::Fun { body, .. } | Decl::Background { body, .. } => scan(gen, body, field, &mut best),
+            Decl::Screen { body, .. } | Decl::Widget { body, .. } => scan_ui(gen, body, field, &mut best),
+            _ => {}
+        }
+    }
+    let mut cap = 1024usize;
+    while cap < best && cap < 32768 { cap *= 2; }
+    cap
 }
