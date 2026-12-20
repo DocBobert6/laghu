@@ -1,4 +1,4 @@
-// ExtFrame Bench — Channel 3L Phase 0 seam 0.1 + 0.2 proof app.
+// ExtFrame Bench — Channel 3L Phase 0 seam 0.1 + 0.2 + 0.3 proof app.
 // A live external frame composited inside Laghu's GLES canvas
 // through the minimal CRT chain. Producer kinds: 0=none (blank
 // glass), 1=pattern, 2=video (MediaPlayer, generated testsrc2),
@@ -18,7 +18,25 @@
 // (labelled ceiling: no push events; Phase 1 tuner owns policy).
 // Background behaviour: pause on background (bench default;
 // background-playback decision deferred to Phase 4, labelled).
-app "ExtFrame Bench" package "app.laghu.extframe" version "0.2.1" code 5
+//
+// Seam 0.3 policy lives here too: the classification spec
+// (safClassSpec, Channel 3 extension set, bin under disc) is
+// built in Laghu and sent with the scan command; safStatus /
+// safProgressPct are the only SAF state (scalar-only). Commands
+// go through the safCmd facade (grant, scan|<classSpec>,
+// make|<mib>|<name>, hash, copy, cancel, revoke, status); long
+// operations run async host-side and progress/status are
+// poll-only (labelled ceiling, same as the Media3 bench: no
+// push events). Scan is metadata-only (contentBytesRead=0);
+// hash streams the largest classified file through a native fd
+// (bounded memory); copy writes back through SAF
+// temp-then-rename where the provider supports it and re-hashes
+// equal; revoke simulates grant release, after which scan/hash
+// must fail labelled with the re-grant path. No broad storage
+// permission: the folder grant is the capability. The bench
+// only ever touches the generated test file — no library or
+// ROM bytes.
+app "ExtFrame Bench" package "app.laghu.extframe" version "0.3.0" code 6
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -39,6 +57,8 @@ budget {
 facade fun extStats() -> String into status effects []
 facade fun mediaCmd(cmd: String) -> String into mediaStatus effects [io]
 facade fun mediaPosition() -> Int into resumeMs effects []
+facade fun safCmd(cmd: String) -> String into safStatus effects [io]
+facade fun safProgress() -> Int into safProgressPct effects []
 state ExtFrameState {
     producer: Int = 1,
     crop: F64 = 0,
@@ -51,7 +71,9 @@ state ExtFrameState {
     itemUri: String = "asset:///testsrc2.mp4",
     resumeMs: Int = 0,
     playIntent: Bool = true,
-    mediaStatus: String = "media not loaded yet"
+    mediaStatus: String = "media not loaded yet",
+    safStatus: String = "saf not started (tap Grant folder)",
+    safProgressPct: Int = -1
 }
 fun uriFor(index: Int) -> String {
     if (index == 1) { return "asset:///bars.mkv" }
@@ -103,9 +125,40 @@ fun pollMedia(inout state: ExtFrameState) {
     mediaPosition()
     mediaCmd("status")
 }
+fun safClassSpec() -> String {
+    // Channel 3 extension set; bin is classified under disc.
+    return "video=mp4,mkv;disc=chd,cue,bin,iso,pbp,m3u;bios=bios,rom;save=srm,mcr,mcd,state,sav"
+}
+fun grantSaf(inout state: ExtFrameState) {
+    safCmd("grant")
+}
+fun scanSaf(inout state: ExtFrameState) {
+    safCmd("scan|${safClassSpec()}")
+}
+fun makeSafTest(inout state: ExtFrameState) {
+    safCmd("make|64|laghu-saf-test.bin")
+}
+fun hashSaf(inout state: ExtFrameState) {
+    safCmd("hash")
+}
+fun copySaf(inout state: ExtFrameState) {
+    safCmd("copy")
+}
+fun cancelSaf(inout state: ExtFrameState) {
+    safCmd("cancel")
+}
+fun revokeSaf(inout state: ExtFrameState) {
+    safCmd("revoke")
+}
+fun pollSaf(inout state: ExtFrameState) {
+    // Pending queue drains in order: progress poll delivers into
+    // safProgressPct first, then status executes and reports.
+    safProgress()
+    safCmd("status")
+}
 screen Home(state: ExtFrameState) {
     column {
-        text("ExtFrame Bench 0.2.1", size = 24)
+        text("ExtFrame Bench 0.3.0", size = 24)
         text("Producer: ${state.producer} (0 none, 1 pattern, 2 video, 3 Media3)")
         canvas(label = "External frame aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous)
@@ -131,6 +184,25 @@ screen Home(state: ExtFrameState) {
             button(label = "Read stats") { extStats() }
         }
         text("Media: ${state.mediaStatus}", size = 12)
+        row {
+            button(label = "Grant folder") { grantSaf(state) }
+            button(label = "Scan folder") { scanSaf(state) }
+        }
+        row {
+            button(label = "Make 64MiB test file") { makeSafTest(state) }
+            button(label = "Hash largest") { hashSaf(state) }
+        }
+        row {
+            button(label = "Copy out + verify") { copySaf(state) }
+            button(label = "Cancel SAF op") { cancelSaf(state) }
+        }
+        row {
+            button(label = "Revoke grant (simulate)") { revokeSaf(state) }
+            button(label = "Poll SAF status") { pollSaf(state) }
+        }
+        text("SAF: ${state.safStatus}", size = 12)
+        text("SAF progress: ${state.safProgressPct}% (-1 = idle/unknown, poll-only labelled)", size = 12)
+        text("SAF ceilings labelled: progress/status poll-only (no push events); provider seek/atomicity labelled in status; generated test file only, no library/ROM bytes in bench; folder grant is the capability, no broad storage permission.", size = 12)
         slider(label = "Scanlines", bind = state.scan, min = 0, max = 1)
         slider(label = "Curvature", bind = state.curv, min = 0, max = 1)
         slider(label = "Vignette", bind = state.vig, min = 0, max = 1)

@@ -1772,6 +1772,15 @@ import org.json.JSONObject
         out.push_str("    external fun nativeImportLibrary(catalogue: String): String\n");
         out.push_str("    external fun nativeMarkLibraryPlayed(uri: String, epochDay: Long): String\n");
     }
+    if gen.has_saf_facade() {
+        // SAF byte streaming (seam 0.3): native owns the detached
+        // fds (closes them), hashes/copies through a bounded
+        // 256KB buffer; progress/cancel cross via atomics.
+        out.push_str("    external fun nativeSafHashFd(fd: Int): String\n");
+        out.push_str("    external fun nativeSafCopyFd(srcFd: Int, dstFd: Int): String\n");
+        out.push_str("    external fun nativeSafIoProgress(): Long\n");
+        out.push_str("    external fun nativeSafIoCancel()\n");
+    }
     if gen.dev_reload { out.push_str("    external fun nativeReloadProbe(): String\n"); }
     out.push_str("    external fun nativeRestore(v: String)\n");
     out.push_str("    external fun nativePendingRequest(): String\n");
@@ -1953,6 +1962,8 @@ import org.json.JSONObject
         if gen.has_android_surface() { ANDROID_HOST } else { ANDROID_STUB });
     host = host.replace("__LIBRARY_HOST__",
         if gen.uses_intrinsic("pickLibraryFolder") || gen.uses_intrinsic("launchAtomic") { LIBRARY_HOST } else { LIBRARY_STUB });
+    host = host.replace("__SAF_HOST__",
+        if gen.has_saf_facade() { SAF_HOST } else { SAF_STUB });
     host = host.replace("__TASK_HOST__",
         if gen.has_tasks() { TASK_HOST } else { TASK_STUB });
     // Declared facades (Phase 1.5): dispatch branch + generated host

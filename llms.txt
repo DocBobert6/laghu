@@ -215,8 +215,9 @@ by vendoredCapKb. Facade:
 (E2301); foreground handler calls only (E2302); into field must
 exist and match return type String/Int/Bool/F64/Unit (E2303);
 result delivers into the field, call returns a placeholder (no
-synchronous return). Known template names extStats/labDeviceInfo/
-labVibrate/browser* run the host template; every other facade name
+synchronous return). Known template names extStats/safCmd/
+safProgress/labDeviceInfo/labVibrate/browser* run the host
+template; every other facade name
 dispatches to app glue: object `LaghuAppFacade` in the app
 package (custom `android/*.kt`) with typed
 `fun <name>(context: Context, ...): <ret>` (String/Long/Boolean/
@@ -227,7 +228,25 @@ otherwise), never a crash or fake pass. Host persists state
 before draining, so glue reads current persisted state. Method
 runs synchronously on the host dispatch thread (glue must not
 block); no push events into state — glue reports on facade poll,
-Laghu policy decides. Pinned app dependencies:
+Laghu policy decides. SAF byte facade (exact shapes only):
+`facade fun safCmd(cmd: String) -> String into safStatus effects [io]`
++ `facade fun safProgress() -> Int into safProgressPct effects []`
+run the host SAF surface; commands `grant`,
+`scan|<class=ext,ext;class=ext>` (Laghu classification policy,
+host classifies by lowercase extension, metadata only,
+contentBytesRead=0, depth cap 8, file cap 20000, truncated
+labelled), `make|<mib>|<name>` (generated deterministic pattern
+file written into the granted tree), `hash` (native fd stream,
+256KB buffer, SHA-256, seekable labelled), `copy` (temp-then-
+rename where the provider supports rename, else direct-labelled;
+re-hash equality proven), `cancel`, `revoke` (releases the
+persistable grant, keeps the stored tree URI so the next
+scan/hash fails labelled revokedGrant with the re-grant path),
+`status`. The persistable tree grant is the capability — no
+storage permission. Long ops run on the host executor; status
+and progress (0..100, -1 idle/unknown) are poll-only, no push
+events. File bytes never enter Laghu state; only scalar
+status/progress fields. Pinned app dependencies:
 `android/deps.txt` beside the .laghu file, one per line
 `group:artifact:version aar|jar <bytes> sha256=<64 hex>` (# comments
 ok); laghu build validates (E3906, duplicate coordinate or

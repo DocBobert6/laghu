@@ -167,7 +167,8 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
     out.push_str("        }\n    }\n\n");
     out.push_str("    // LaghuFacade: the generated host implementation slot, one\n");
     out.push_str("    // function per declared facade. Known template names\n");
-    out.push_str("    // (extStats, labDeviceInfo, labVibrate, browser*) run the\n");
+    out.push_str("    // (extStats, safCmd, safProgress, labDeviceInfo, labVibrate,\n");
+    out.push_str("    // browser*) run the\n");
     out.push_str("    // host template implementation; every other name\n");
     out.push_str("    // dispatches to app glue (LaghuAppFacade) and\n");
     out.push_str("    // keeps the labelled PARTIAL stub when glue is absent,\n");
@@ -191,6 +192,18 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
             // canvas measurements (frames, timestamp, drawMs ring,
             // aperture). No canvas in the app reads canvas=none.
             out.push_str("            return LaghuExtFrames.stats()\n");
+        } else if name == "safCmd" && params.len() == 1
+            && cat_of_type(&params[0].ty) == Cat::Str && ret_cat == Cat::Str {
+            // SAF byte streaming (seam 0.3): the command string is
+            // Laghu policy; the activity host surface executes it
+            // (grant/scan/make/hash/copy/cancel/revoke/status) and
+            // returns an immediate labelled line. Long ops run on
+            // the host executor; status/progress are poll-only.
+            let cmd = &params[0].name;
+            let _ = writeln!(out, "            return (context as? MainActivity)?.safCommand({})", cmd);
+            out.push_str("                ?: \"FAIL saf noActivity=true (safCmd dispatched without a MainActivity context; command not run)\"\n");
+        } else if name == "safProgress" && params.is_empty() && ret_cat == Cat::Int {
+            out.push_str("            return ((context as? MainActivity)?.safProgressPct() ?: -1).toLong()\n");
         } else if name.starts_with("browser") && ret_cat == Cat::Str {
             out.push_str(&browser_facade_impl(name, params));
         } else if demo_device_info {
@@ -1311,6 +1324,709 @@ pub(crate) const LIBRARY_STUB: &str = r#"
     private fun handleRescanLibraryRequest() { /* no library intrinsics in this app */ }
     private fun handleLaunchAtomicRequest(uri: String, title: String) { /* no library intrinsics in this app */ }
     private fun handleLibraryTreeResult(resultCode: Int, data: Intent?) { /* no library intrinsics in this app */ }
+"#;
+
+pub(crate) const SAF_HOST: &str = r#"
+// SAF byte-streaming host surface (seam 0.3), generated only when
+// safCmd/safProgress facades are declared with their exact shapes.
+// The persistable tree grant is the capability — no storage
+// permission is declared or requested. Scan is metadata-only
+// (contentBytesRead stays 0; only make/hash/copy move bytes, and
+// they stream through bounded buffers / native fds, never through
+// Laghu state). Every failure is a labelled status line; progress
+// and status are poll-only (no push events into Laghu state).
+    private data class SafEntry(val name: String, val uriString: String,
+        val sizeBytes: Long, val modifiedMs: Long, val className: String)
+    @Volatile private var safTreeUri: String = ""
+    @Volatile private var safTreeLoaded = false
+    @Volatile private var safOp: String = "idle"
+    @Volatile private var safStatusLine: String = ""
+    @Volatile private var safBytesDone: Long = 0L
+    @Volatile private var safBytesTotal: Long = -1L
+    @Volatile private var safCancelFlag = false
+    // Bytes moved by make/hash/copy only; scan resets it and must
+    // still read 0 in its result (metadata-only proof).
+    @Volatile private var safContentBytesRead: Long = 0L
+    @Volatile private var safEntries: List<SafEntry> = emptyList()
+    @Volatile private var safTarget: SafEntry? = null
+    @Volatile private var safExpectedSha: String = ""
+    @Volatile private var safExpectedName: String = ""
+    @Volatile private var safLastHash: String = ""
+    @Volatile private var safCopyUri: String = ""
+
+    private fun safPrefs() = getSharedPreferences("laghu-saf", MODE_PRIVATE)
+    private fun safTree(): String {
+        if (!safTreeLoaded) {
+            safTreeUri = safPrefs().getString("treeUri", "") ?: ""
+            safTreeLoaded = true
+        }
+        return safTreeUri
+    }
+    private fun safErr(e: Throwable): String =
+        e.javaClass.simpleName + ":" +
+            (e.message ?: "").replace(' ', '_').replace('\n', '_')
+    private fun safSetStatus(line: String): String { safStatusLine = line; return line }
+    private fun safHex(bytes: ByteArray): String {
+        val sb = StringBuilder(bytes.size * 2)
+        for (b in bytes) sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xff))
+        return sb.toString()
+    }
+    private fun safGrantFlags(tree: String): Pair<Boolean, Boolean> {
+        var read = false
+        var write = false
+        for (p in contentResolver.persistedUriPermissions) {
+            if (p.uri.toString() == tree) {
+                if (p.isReadPermission) read = true
+                if (p.isWritePermission) write = true
+            }
+        }
+        return Pair(read, write)
+    }
+    // Poll-only progress: percent of the running op, -1 when idle
+    // or the total is unknown (scan). Native streaming reports done
+    // bytes through an atomic; host ops update safBytesDone.
+    fun safProgressPct(): Int {
+        if (safOp == "idle" || safBytesTotal <= 0L) return -1
+        val nativeDone = nativeSafIoProgress()
+        val done = maxOf(safBytesDone, nativeDone)
+        return ((done * 100L) / safBytesTotal).coerceIn(0L, 100L).toInt()
+    }
+
+    fun safCommand(cmd: String): String {
+        val parts = cmd.split("|")
+        val verb = parts.getOrElse(0) { "" }
+        return when (verb) {
+            "grant" -> safGrant()
+            "scan" -> safStartScan(parts.getOrElse(1) { "" })
+            "make" -> safStartMake(parts.getOrElse(1) { "" }, parts.getOrElse(2) { "" })
+            "hash" -> safStartHash()
+            "copy" -> safStartCopy()
+            "cancel" -> {
+                safCancelFlag = true
+                var cancelErr = ""
+                try { nativeSafIoCancel() } catch (e: Throwable) {
+                    cancelErr = " nativeCancelError=" + safErr(e)
+                }
+                safSetStatus("PARTIAL saf cancel requested=true op=" + safOp +
+                    cancelErr + " (running op stops at next chunk; tap Status)")
+            }
+            "revoke" -> safRevoke()
+            "status" -> if (safStatusLine.isNotEmpty()) safStatusLine
+                else "saf idle grant=" +
+                    (if (safTree().isNotEmpty()) "present" else "none") +
+                    " (tap Grant folder)"
+            else -> safSetStatus("FAIL saf unknownCommand verb=" +
+                verb.replace(' ', '_') +
+                " (grant|scan|make|hash|copy|cancel|revoke|status)")
+        }
+    }
+
+    private fun safBusy(verb: String): String? =
+        if (safOp != "idle") safSetStatus("PARTIAL saf " + verb +
+            " busy=true op=" + safOp + " (wait or tap Cancel, then Status)")
+        else null
+
+    private fun safGrant(): String {
+        return try {
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            startActivityForResult(pick, 54)
+            safSetStatus("PARTIAL saf grant pickerOpened=true (choose a folder; read+write persistable grant, no storage permission)")
+        } catch (e: Throwable) {
+            safSetStatus("FAIL saf grant pickerOpened=false error=" + safErr(e))
+        }
+    }
+
+    private fun handleSafTreeResult(resultCode: Int, data: Intent?) {
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            safSetStatus("PARTIAL saf grant cancelled=true pickerOpened=true (you cancelled; grant unchanged, tap Grant folder to retry)")
+            return
+        }
+        val takeFlags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        if (takeFlags == 0) {
+            safSetStatus("FAIL saf grant persistable=false noGrantFlags=true (provider returned no read/write grant; tap Grant folder and choose a local folder)")
+            return
+        }
+        try {
+            contentResolver.takePersistableUriPermission(uri, takeFlags)
+        } catch (e: SecurityException) {
+            safSetStatus("FAIL saf grant persistable=false error=" + safErr(e) +
+                " (provider refused persistable grant; tap Grant folder and choose a local folder)")
+            return
+        } catch (e: Throwable) {
+            safSetStatus("FAIL saf grant persistable=false error=" + safErr(e))
+            return
+        }
+        safTreeUri = uri.toString()
+        safTreeLoaded = true
+        safPrefs().edit().putString("treeUri", safTreeUri).apply()
+        val read = takeFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
+        val write = takeFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
+        safSetStatus("PASS saf grant treeUri=" + safTreeUri + " read=" + read +
+            " write=" + write + " persistable=true (tap Scan)")
+    }
+
+    private fun safStartScan(classSpec: String): String {
+        val tree = safTree()
+        if (tree.isEmpty()) return safSetStatus(
+            "PARTIAL saf scan noGrant=true (tap Grant folder first)")
+        val (read, _) = safGrantFlags(tree)
+        if (!read) return safSetStatus(
+            "PARTIAL saf revokedGrant=true entriesUnchanged=true (grant revoked or expired; tap Grant folder to re-grant)")
+        safBusy("scan")?.let { return it }
+        safOp = "scan"
+        safCancelFlag = false
+        safBytesDone = 0L
+        safBytesTotal = -1L
+        safContentBytesRead = 0L
+        val started = safSetStatus(
+            "PARTIAL saf scan running=true (metadata only; tap Status)")
+        executor.execute { safScan(tree, classSpec) }
+        return started
+    }
+
+    private fun safScan(tree: String, classSpec: String) {
+        val t0 = System.nanoTime()
+        try {
+            // classSpec: class=ext,ext;class=ext — Laghu policy,
+            // host is a generic classifier by lowercase extension.
+            val classByExt = mutableMapOf<String, String>()
+            val classOrder = mutableListOf<String>()
+            for (group in classSpec.split(";")) {
+                val eq = group.indexOf('=')
+                if (eq <= 0) continue
+                val cls = group.substring(0, eq).trim()
+                if (cls.isEmpty()) continue
+                if (!classOrder.contains(cls)) classOrder.add(cls)
+                for (ext in group.substring(eq + 1).split(",")) {
+                    val e = ext.trim().lowercase(Locale.US).removePrefix(".")
+                    if (e.isNotEmpty() && !classByExt.containsKey(e)) {
+                        classByExt[e] = cls
+                    }
+                }
+            }
+            val treeUri = Uri.parse(tree)
+            val rootDocId =
+                android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+            val entries = mutableListOf<SafEntry>()
+            var dirs = 0
+            var truncated = false
+            fun walk(parentDocId: String, depth: Int) {
+                if (truncated || safCancelFlag) return
+                if (depth > 8) { truncated = true; return }
+                dirs++
+                val childrenUri = android.provider.DocumentsContract
+                    .buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+                contentResolver.query(childrenUri, arrayOf(
+                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    android.provider.DocumentsContract.Document.COLUMN_SIZE,
+                    android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    android.provider.DocumentsContract.Document.COLUMN_FLAGS),
+                    null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        if (safCancelFlag) return@use
+                        val id = c.getString(0) ?: continue
+                        val name = c.getString(1) ?: continue
+                        val mime = c.getString(2) ?: ""
+                        if (mime == android.provider.DocumentsContract
+                                .Document.MIME_TYPE_DIR) {
+                            walk(id, depth + 1)
+                        } else {
+                            if (entries.size >= 20000) {
+                                truncated = true
+                                continue
+                            }
+                            val size = if (c.isNull(3)) 0L else c.getLong(3)
+                            val modified = if (c.isNull(4)) 0L else c.getLong(4)
+                            val ext = name.substringAfterLast('.', "")
+                                .lowercase(Locale.US)
+                            val cls = classByExt[ext] ?: ""
+                            val docUri = android.provider.DocumentsContract
+                                .buildDocumentUriUsingTree(treeUri, id)
+                            entries.add(SafEntry(name, docUri.toString(),
+                                size, modified, cls))
+                        }
+                    }
+                }
+            }
+            walk(rootDocId, 0)
+            if (safCancelFlag) {
+                safSetStatus("PARTIAL saf scan cancelled=true files=" +
+                    entries.size + " entriesUnchanged=true contentBytesRead=" +
+                    safContentBytesRead)
+                return
+            }
+            safEntries = entries
+            val classified = entries.filter { it.className.isNotEmpty() }
+            val target = classified.maxByOrNull { it.sizeBytes }
+                ?: entries.maxByOrNull { it.sizeBytes }
+            safTarget = target
+            val fallback = classified.isEmpty() && target != null
+            val bytesTotal = entries.sumOf { it.sizeBytes }
+            val perClass = StringBuilder()
+            for (cls in classOrder) {
+                val inClass = entries.filter { it.className == cls }
+                perClass.append(' ').append(cls).append('=')
+                    .append(inClass.size).append('/')
+                    .append(inClass.sumOf { it.sizeBytes })
+            }
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            safSetStatus("PASS saf scan files=" + entries.size + " dirs=" + dirs +
+                " classified=" + classified.size +
+                " unclassified=" + (entries.size - classified.size) +
+                " bytesTotal=" + bytesTotal + perClass.toString() +
+                " largestName=" + (target?.name?.replace(' ', '_') ?: "none") +
+                " largestBytes=" + (target?.sizeBytes ?: 0L) +
+                " largestClass=" + (target?.className?.ifEmpty { "none" } ?: "none") +
+                (if (fallback) " targetFallback=true" else "") +
+                " depthCap=8 fileCap=20000 truncated=" + truncated +
+                " contentBytesRead=0" +
+                (if (safContentBytesRead != 0L)
+                    " contentCounterMismatch=" + safContentBytesRead else "") +
+                " ms=" + ms)
+        } catch (e: SecurityException) {
+            safSetStatus("PARTIAL saf revokedGrant=true entriesUnchanged=true error=" +
+                safErr(e) +
+                " (grant revoked mid-scan; tap Grant folder to re-grant)")
+        } catch (e: Throwable) {
+            safSetStatus("FAIL saf scan error=" + safErr(e) +
+                " entriesUnchanged=true (provider vanished or refused; re-grant or rescan)")
+        } finally {
+            safOp = "idle"
+        }
+    }
+
+    // (docId, uriString) of a root child with this display name.
+    private fun safRootChild(treeUri: Uri, name: String): Pair<String, String>? {
+        val rootDocId =
+            android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = android.provider.DocumentsContract
+            .buildChildDocumentsUriUsingTree(treeUri, rootDocId)
+        contentResolver.query(childrenUri, arrayOf(
+            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == name) {
+                    val id = c.getString(0) ?: return null
+                    return Pair(id, android.provider.DocumentsContract
+                        .buildDocumentUriUsingTree(treeUri, id).toString())
+                }
+            }
+        }
+        return null
+    }
+
+    private fun safStartMake(mibText: String, name: String): String {
+        val tree = safTree()
+        if (tree.isEmpty()) return safSetStatus(
+            "PARTIAL saf make noGrant=true (tap Grant folder first)")
+        val (read, write) = safGrantFlags(tree)
+        if (!read) return safSetStatus(
+            "PARTIAL saf revokedGrant=true (grant revoked or expired; tap Grant folder to re-grant)")
+        if (!write) return safSetStatus(
+            "PARTIAL saf make writeNotGranted=true (re-grant with write: tap Grant folder)")
+        val mib = mibText.toLongOrNull() ?: -1L
+        if (mib <= 0L || mib > 4096L || name.isBlank() || name.contains('/')) {
+            return safSetStatus("FAIL saf make badArgs=true mib=" +
+                mibText.replace(' ', '_') + " name=" + name.replace(' ', '_') +
+                " (make|<mib 1..4096>|<name>)")
+        }
+        safBusy("make")?.let { return it }
+        safOp = "make"
+        safCancelFlag = false
+        safBytesDone = 0L
+        safBytesTotal = mib * 1048576L
+        val started = safSetStatus("PARTIAL saf make running=true name=" +
+            name.replace(' ', '_') + " bytes=" + safBytesTotal +
+            " (tap Status / Poll progress)")
+        executor.execute { safMake(tree, mib, name) }
+        return started
+    }
+
+    private fun safMake(tree: String, mib: Long, name: String) {
+        val t0 = System.nanoTime()
+        try {
+            val treeUri = Uri.parse(tree)
+            val existing = safRootChild(treeUri, name)
+            val docUri: Uri
+            val writeMode: String
+            if (existing != null) {
+                docUri = Uri.parse(existing.second)
+                writeMode = "truncate"
+            } else {
+                val rootDocId = android.provider.DocumentsContract
+                    .getTreeDocumentId(treeUri)
+                val parentUri = android.provider.DocumentsContract
+                    .buildDocumentUriUsingTree(treeUri, rootDocId)
+                docUri = android.provider.DocumentsContract.createDocument(
+                    contentResolver, parentUri,
+                    "application/octet-stream", name)
+                    ?: throw java.io.IOException(
+                        "createDocument returned null for " + name)
+                writeMode = "create"
+            }
+            val total = mib * 1048576L
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            // Deterministic pattern: byte at offset i is
+            // ((i*31+7) and 0xff). Period 256 divides the 256KB
+            // chunk, so one precomputed chunk serves every offset.
+            val buf = ByteArray(262144)
+            for (i in buf.indices) buf[i] = ((i * 31 + 7) and 0xff).toByte()
+            val out = contentResolver.openOutputStream(docUri, "wt")
+                ?: throw java.io.IOException("no output stream for " + docUri)
+            var offset = 0L
+            var cancelled = false
+            out.use { stream ->
+                while (offset < total) {
+                    if (safCancelFlag) { cancelled = true; break }
+                    val n = minOf(buf.size.toLong(), total - offset).toInt()
+                    stream.write(buf, 0, n)
+                    digest.update(buf, 0, n)
+                    offset += n
+                    safBytesDone = offset
+                    safContentBytesRead += n
+                }
+                stream.flush()
+            }
+            if (cancelled) {
+                var deleted = false
+                var deleteErr = ""
+                try {
+                    deleted = android.provider.DocumentsContract
+                        .deleteDocument(contentResolver, docUri)
+                } catch (e: Throwable) {
+                    deleteErr = " deleteError=" + safErr(e)
+                }
+                safSetStatus("PARTIAL saf make cancelled=true name=" +
+                    name.replace(' ', '_') + " bytesWritten=" + offset +
+                    " partialDeleted=" + deleted + deleteErr +
+                    " (tap Make again or Scan)")
+                return
+            }
+            val sha = safHex(digest.digest())
+            safExpectedSha = sha
+            safExpectedName = name
+            safLastHash = sha
+            safTarget = SafEntry(name, docUri.toString(), total,
+                System.currentTimeMillis(), "generated")
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            safSetStatus("PASS saf make name=" + name.replace(' ', '_') +
+                " bytes=" + total + " sha256=" + sha + " ms=" + ms +
+                " writeMode=" + writeMode + " bufferBytes=262144 (tap Hash)")
+        } catch (e: SecurityException) {
+            safSetStatus("PARTIAL saf revokedGrant=true op=make error=" +
+                safErr(e) + " (grant revoked; tap Grant folder to re-grant)")
+        } catch (e: Throwable) {
+            safSetStatus("FAIL saf make error=" + safErr(e) + " name=" +
+                name.replace(' ', '_') +
+                " (provider refused write; check folder grant, tap Status)")
+        } finally {
+            safOp = "idle"
+        }
+    }
+
+    private fun safParseField(line: String, key: String): String {
+        for (tok in line.split(' ')) {
+            if (tok.startsWith(key + "=")) return tok.substring(key.length + 1)
+        }
+        return ""
+    }
+
+    private fun safStartHash(): String {
+        val target = safTarget ?: return safSetStatus(
+            "PARTIAL saf hash noTarget=true (tap Scan or Make first)")
+        safBusy("hash")?.let { return it }
+        safOp = "hash"
+        safCancelFlag = false
+        safBytesDone = 0L
+        safBytesTotal = target.sizeBytes
+        val started = safSetStatus("PARTIAL saf hash running=true name=" +
+            target.name.replace(' ', '_') + " bytes=" + target.sizeBytes +
+            " (tap Status / Poll progress)")
+        executor.execute { safHash(target) }
+        return started
+    }
+
+    private fun safHash(target: SafEntry) {
+        val t0 = System.nanoTime()
+        try {
+            val pfd = contentResolver.openFileDescriptor(
+                Uri.parse(target.uriString), "r")
+                ?: throw java.io.FileNotFoundException(
+                    "openFileDescriptor returned null for " + target.name)
+            // Native closes the detached fd on every path.
+            val native = nativeSafHashFd(pfd.detachFd())
+            val ms = maxOf(1L, (System.nanoTime() - t0) / 1_000_000)
+            val bytes = safParseField(native, "bytes").toLongOrNull() ?: 0L
+            val sha = safParseField(native, "sha256")
+            val cancelled = safParseField(native, "cancelled") == "true"
+            val error = safParseField(native, "error")
+            safBytesDone = bytes
+            safContentBytesRead += bytes
+            if (cancelled) {
+                safSetStatus("PARTIAL saf hash cancelled=true name=" +
+                    target.name.replace(' ', '_') + " " + native + " ms=" + ms)
+                return
+            }
+            if (error.isNotEmpty() && error != "none") {
+                safSetStatus("FAIL saf hash name=" +
+                    target.name.replace(' ', '_') + " " + native + " ms=" + ms +
+                    " (provider read failed; rescan or re-grant)")
+                return
+            }
+            safLastHash = sha
+            val expected = if (safExpectedSha.isNotEmpty() &&
+                    safExpectedName == target.name) {
+                " expectedMatch=" + (sha == safExpectedSha)
+            } else " expectedMatch=absent"
+            val mbps = (bytes.toDouble() / 1048576.0) / (ms.toDouble() / 1000.0)
+            safSetStatus("PASS saf hash name=" + target.name.replace(' ', '_') +
+                " " + native + " ms=" + ms + " mbps=" +
+                String.format(Locale.US, "%.1f", mbps) + expected)
+        } catch (e: SecurityException) {
+            safSetStatus("PARTIAL saf revokedGrant=true op=hash error=" +
+                safErr(e) +
+                " (grant revoked; tap Grant folder to re-grant, then Scan)")
+        } catch (e: java.io.FileNotFoundException) {
+            safSetStatus("PARTIAL saf hash vanished=true error=" + safErr(e) +
+                " (file gone since scan; tap Scan)")
+        } catch (e: Throwable) {
+            safSetStatus("FAIL saf hash error=" + safErr(e) +
+                " (tap Scan, then Hash)")
+        } finally {
+            safOp = "idle"
+        }
+    }
+
+    private fun safStartCopy(): String {
+        val tree = safTree()
+        if (tree.isEmpty()) return safSetStatus(
+            "PARTIAL saf copy noGrant=true (tap Grant folder first)")
+        val (read, write) = safGrantFlags(tree)
+        if (!read) return safSetStatus(
+            "PARTIAL saf revokedGrant=true (grant revoked or expired; tap Grant folder to re-grant)")
+        if (!write) return safSetStatus(
+            "PARTIAL saf copy writeNotGranted=true (re-grant with write: tap Grant folder)")
+        val target = safTarget ?: return safSetStatus(
+            "PARTIAL saf copy noTarget=true (tap Scan or Make first)")
+        safBusy("copy")?.let { return it }
+        safOp = "copy"
+        safCancelFlag = false
+        safBytesDone = 0L
+        safBytesTotal = target.sizeBytes
+        val started = safSetStatus("PARTIAL saf copy running=true name=" +
+            target.name.replace(' ', '_') + " bytes=" + target.sizeBytes +
+            " (tap Status / Poll progress)")
+        executor.execute { safCopy(tree, target) }
+        return started
+    }
+
+    private fun safCopy(tree: String, target: SafEntry) {
+        val t0 = System.nanoTime()
+        var writeUri: Uri? = null
+        try {
+            val treeUri = Uri.parse(tree)
+            val base = target.name.substringBeforeLast('.', target.name)
+            val ext = if (target.name.contains('.')) {
+                "." + target.name.substringAfterLast('.')
+            } else ""
+            val finalName = base + ".laghu-copy" + ext
+            val rootDocId =
+                android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+            val parentUri = android.provider.DocumentsContract
+                .buildDocumentUriUsingTree(treeUri, rootDocId)
+            var supportsRename = false
+            contentResolver.query(parentUri, arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_FLAGS),
+                null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) {
+                    supportsRename = c.getInt(0) and android.provider
+                        .DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0
+                }
+            }
+            // Temp-then-rename where the provider supports rename;
+            // otherwise write the final name directly, labelled —
+            // atomicity is a provider property, never assumed.
+            val atomicity = if (supportsRename) "temp-rename"
+                else "direct-labelled providerNoRename"
+            val writeName = if (supportsRename) ".laghu-tmp-" + finalName
+                else finalName
+            val existingWrite = safRootChild(treeUri, writeName)
+            val writeMode: String
+            if (existingWrite != null) {
+                writeUri = Uri.parse(existingWrite.second)
+                writeMode = "truncate"
+            } else {
+                writeUri = android.provider.DocumentsContract.createDocument(
+                    contentResolver, parentUri,
+                    "application/octet-stream", writeName)
+                    ?: throw java.io.IOException(
+                        "createDocument returned null for " + writeName)
+                writeMode = "create"
+            }
+            val dstUri = writeUri
+                ?: throw java.io.IOException("no copy destination")
+            val srcPfd = contentResolver.openFileDescriptor(
+                Uri.parse(target.uriString), "r")
+                ?: throw java.io.FileNotFoundException(
+                    "openFileDescriptor returned null for " + target.name)
+            val dstPfd = try {
+                contentResolver.openFileDescriptor(dstUri, "wt")
+                    ?: throw java.io.IOException(
+                        "openFileDescriptor returned null for " + writeName)
+            } catch (e: Throwable) {
+                srcPfd.close()
+                throw e
+            }
+            // Native closes both detached fds on every path.
+            val native = nativeSafCopyFd(srcPfd.detachFd(), dstPfd.detachFd())
+            val bytes = safParseField(native, "bytes").toLongOrNull() ?: 0L
+            val sha = safParseField(native, "sha256")
+            val cancelled = safParseField(native, "cancelled") == "true"
+            val error = safParseField(native, "error")
+            val fsync = safParseField(native, "fsync")
+            safBytesDone = bytes
+            safContentBytesRead += bytes
+            if (cancelled || (error.isNotEmpty() && error != "none")) {
+                var deleted = false
+                var deleteErr = ""
+                try {
+                    deleted = android.provider.DocumentsContract
+                        .deleteDocument(contentResolver, dstUri)
+                } catch (e: Throwable) {
+                    deleteErr = " deleteError=" + safErr(e)
+                }
+                safSetStatus((if (cancelled) "PARTIAL" else "FAIL") +
+                    " saf copy cancelled=" + cancelled + " name=" +
+                    finalName.replace(' ', '_') + " " + native +
+                    " atomicity=" + atomicity + " partialDeleted=" + deleted +
+                    deleteErr + " (tap Copy again or Scan)")
+                return
+            }
+            var finalUri = dstUri
+            if (supportsRename) {
+                val existingFinal = safRootChild(treeUri, finalName)
+                if (existingFinal != null) {
+                    val removed = try {
+                        android.provider.DocumentsContract.deleteDocument(
+                            contentResolver, Uri.parse(existingFinal.second))
+                    } catch (e: Throwable) {
+                        safSetStatus("FAIL saf copy name=" +
+                            finalName.replace(' ', '_') + " " + native +
+                            " atomicity=" + atomicity +
+                            " existingFinalDeleteError=" + safErr(e) +
+                            " tempKept=true tempName=" +
+                            writeName.replace(' ', '_'))
+                        return
+                    }
+                    if (!removed) {
+                        safSetStatus("FAIL saf copy name=" +
+                            finalName.replace(' ', '_') + " " + native +
+                            " atomicity=" + atomicity +
+                            " existingFinalDelete=false tempKept=true tempName=" +
+                            writeName.replace(' ', '_') +
+                            " (delete the old copy, tap Copy again)")
+                        return
+                    }
+                }
+                val renamed = try {
+                    android.provider.DocumentsContract.renameDocument(
+                        contentResolver, dstUri, finalName)
+                } catch (e: Throwable) {
+                    safSetStatus("FAIL saf copy name=" +
+                        finalName.replace(' ', '_') + " " + native +
+                        " atomicity=" + atomicity + " renameError=" +
+                        safErr(e) + " tempKept=true tempName=" +
+                        writeName.replace(' ', '_'))
+                    return
+                }
+                if (renamed == null) {
+                    safSetStatus("FAIL saf copy name=" +
+                        finalName.replace(' ', '_') + " " + native +
+                        " atomicity=" + atomicity +
+                        " renameReturnedNull=true tempKept=true tempName=" +
+                        writeName.replace(' ', '_'))
+                    return
+                }
+                finalUri = renamed
+            }
+            // Re-open the copy and re-hash: equality is proven from
+            // the stored bytes, not from the write stream alone.
+            val rePfd = contentResolver.openFileDescriptor(finalUri, "r")
+                ?: throw java.io.FileNotFoundException(
+                    "openFileDescriptor returned null for copy " + finalName)
+            val reNative = nativeSafHashFd(rePfd.detachFd())
+            val reSha = safParseField(reNative, "sha256")
+            val reError = safParseField(reNative, "error")
+            val hashEqual = sha.isNotEmpty() && sha == reSha &&
+                (reError.isEmpty() || reError == "none")
+            val lastHashMatch = if (safLastHash.isNotEmpty()) {
+                (sha == safLastHash).toString()
+            } else "absent"
+            if (hashEqual) {
+                safLastHash = sha
+                safCopyUri = finalUri.toString()
+            }
+            val ms = maxOf(1L, (System.nanoTime() - t0) / 1_000_000)
+            safSetStatus((if (hashEqual) "PASS" else "FAIL") +
+                " saf copy name=" + finalName.replace(' ', '_') +
+                " bytes=" + bytes + " sha256=" + sha +
+                " rehashSha256=" + reSha + " hashEqual=" + hashEqual +
+                " lastHashMatch=" + lastHashMatch +
+                " atomicity=" + atomicity + " writeMode=" + writeMode +
+                " fsync=" + fsync + " ms=" + ms)
+        } catch (e: SecurityException) {
+            safSetStatus("PARTIAL saf revokedGrant=true op=copy error=" +
+                safErr(e) + " (grant revoked; tap Grant folder to re-grant)")
+        } catch (e: java.io.FileNotFoundException) {
+            safSetStatus("PARTIAL saf copy vanished=true error=" + safErr(e) +
+                " (file gone since scan; tap Scan)")
+        } catch (e: Throwable) {
+            safSetStatus("FAIL saf copy error=" + safErr(e) +
+                " (tap Scan, then Copy)")
+        } finally {
+            safOp = "idle"
+        }
+    }
+
+    private fun safRevoke(): String {
+        val tree = safTree()
+        if (tree.isEmpty()) return safSetStatus(
+            "PARTIAL saf revoke noGrant=true (tap Grant folder first)")
+        val (read, write) = safGrantFlags(tree)
+        if (!read && !write) return safSetStatus(
+            "PARTIAL saf revoke simulated=true grantReleased=false alreadyRevoked=true (tap Grant folder to re-grant)")
+        var flags = 0
+        if (read) flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+        if (write) flags = flags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        return try {
+            contentResolver.releasePersistableUriPermission(
+                Uri.parse(tree), flags)
+            // Stored treeUri deliberately kept: the next scan/hash
+            // must hit the labelled revoked path, proving revocation
+            // handling instead of forgetting the folder.
+            safSetStatus("PARTIAL saf revoke simulated=true grantReleased=true (next scan/hash must fail labelled; tap Grant folder to re-grant)")
+        } catch (e: Throwable) {
+            safSetStatus("FAIL saf revoke grantReleased=false error=" + safErr(e))
+        }
+    }
+"#;
+
+pub(crate) const SAF_STUB: &str = r#"
+    // No safCmd/safProgress facade in this app: labelled-unavailable
+    // stub so onActivityResult routing resolves; no SAF surface.
+    fun safCommand(cmd: String): String =
+        "FAIL saf unavailable=true (no safCmd facade declared in this app)"
+    fun safProgressPct(): Int = -1
+    private fun handleSafTreeResult(resultCode: Int, data: Intent?) { /* no SAF byte surface in this app */ }
 "#;
 
 pub(crate) const ANDROID_STUB: &str = r#"
@@ -3315,6 +4031,7 @@ __PING_HOST__
 __WAKELOCK_HOST__
 __ANDROID_HOST__
 __LIBRARY_HOST__
+__SAF_HOST__
 __TASK_HOST__
 __FACADE_HOST__
 
@@ -3326,6 +4043,7 @@ __FACADE_HOST__
 __RELOAD_RESULT__
         if (requestCode == 51 || requestCode == 52) handleSafResult(requestCode, resultCode, data)
         if (requestCode == 53) handleLibraryTreeResult(resultCode, data)
+        if (requestCode == 54) handleSafTreeResult(resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

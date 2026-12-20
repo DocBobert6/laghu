@@ -367,6 +367,27 @@ impl<'a> Gen<'a> {
     }
     pub(crate) fn has_tasks(&self) -> bool { !self.tasks.is_empty() }
     pub(crate) fn has_facades(&self) -> bool { !self.facades.is_empty() }
+    /// SAF byte-streaming facades (Channel 3L seam 0.3), exact
+    /// shapes only: `safCmd(cmd: String) -> String` and
+    /// `safProgress() -> Int` run the host template SAF surface;
+    /// any other shape with those names is an ordinary app-glue
+    /// facade and generates no SAF host/native code.
+    pub(crate) fn has_saf_cmd_facade(&self) -> bool {
+        self.facades.iter().any(|(name, params, ret, ..)| {
+            name == "safCmd" && params.len() == 1
+                && cat_of_type(&params[0].ty) == Cat::Str
+                && ret.as_ref().map(cat_of_type) == Some(Cat::Str)
+        })
+    }
+    pub(crate) fn has_saf_progress_facade(&self) -> bool {
+        self.facades.iter().any(|(name, params, ret, ..)| {
+            name == "safProgress" && params.is_empty()
+                && ret.as_ref().map(cat_of_type) == Some(Cat::Int)
+        })
+    }
+    pub(crate) fn has_saf_facade(&self) -> bool {
+        self.has_saf_cmd_facade() || self.has_saf_progress_facade()
+    }
     /// Memory/interop surface (0.11.0): arena block, handle pool, extern
     /// declaration, or a memory/lab intrinsic. Apps without any of it
     /// (hello, weather) carry no arena/handle/extern native code.

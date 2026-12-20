@@ -1076,7 +1076,8 @@ a Laghu web engine.
 
 App glue facades: a facade name the host template does not
 implement dispatches to app glue. Known template names are
-`extStats`, `labDeviceInfo`, `labVibrate`, and `browser*`; every
+`extStats`, `safCmd`, `safProgress`, `labDeviceInfo`,
+`labVibrate`, and `browser*`; every
 other declared name calls a typed method on an object named
 `LaghuAppFacade` in the app package (custom `android/*.kt` source
 beside the `.laghu` file): `fun <name>(context: Context, ...): <ret>`
@@ -1402,6 +1403,114 @@ screen Main(state: S) {
     }
 }
 ```
+
+
+### SAF byte streaming: grant, scan, hash, copy
+
+For folder-scale file work — scanning a user-granted tree,
+hashing or copying large files — two known-template facades run
+the generated host SAF surface. The declarations are exact-shape:
+any other shape with these names is an ordinary app-glue facade.
+
+```laghu
+app "Saf Bench" package "app.example.saf" version "0.3.0" code 6
+
+facade fun safCmd(cmd: String) -> String into safStatus effects [io]
+facade fun safProgress() -> Int into safProgressPct effects []
+
+state S {
+    safStatus: String = "saf not started (tap Grant folder)",
+    safProgressPct: Int = -1
+}
+
+screen Main(state: S) {
+    column {
+        button(label = "Grant folder") { safCmd("grant") }
+        button(label = "Scan") { safCmd("scan|video=mp4,mkv;disc=chd,cue,bin,iso,pbp,m3u;save=srm,mcr") }
+        button(label = "Make test file") { safCmd("make|64|laghu-saf-test.bin") }
+        button(label = "Hash largest") { safCmd("hash") }
+        button(label = "Copy largest") { safCmd("copy") }
+        button(label = "Cancel") { safCmd("cancel") }
+        button(label = "Revoke grant") { safCmd("revoke") }
+        button(label = "Status") {
+            safProgress()
+            safCmd("status")
+        }
+        text("SAF: ${state.safStatus}", size = 12)
+        text("SAF progress: ${state.safProgressPct}% (-1 = idle/unknown)", size = 12)
+    }
+}
+```
+
+The persistable tree grant is the capability: `grant` opens
+`ACTION_OPEN_DOCUMENT_TREE` asking read+write persistable, the
+host takes the persistable permission and stores the tree URI in
+its own preferences, and no storage permission is declared or
+requested. Laghu holds only scalar status/progress state — file
+bytes never enter Laghu state, and the catalogue of scanned
+entries (name, URI, size, modified, class) stays host-side.
+
+Commands (the command string is Laghu policy; the host executes
+and returns an immediate labelled line, long ops run on the host
+executor and update the status line):
+
+- `grant` — picker; cancelling is a labelled partial, a provider
+  refusing the persistable grant is a labelled failure.
+- `scan|<classSpec>` — recursive metadata scan. The class spec
+  (`class=ext,ext;class=ext`) is Laghu's classification policy;
+  the host is a generic classifier by lowercase extension. Scan
+  reads metadata only (document id, name, MIME, size, modified,
+  flags) and never opens content: the result line carries
+  `contentBytesRead=0`, per-class counts/bytes, the largest
+  classified file (the hash/copy target; largest overall is
+  labelled `targetFallback=true`), depth cap 8, file cap 20000,
+  and `truncated=` when a cap bites. No grant reads
+  `noGrant=true`; a revoked/expired grant reads
+  `revokedGrant=true` with entries unchanged and the re-grant
+  path named — never a silent empty catalogue.
+- `make|<mib>|<name>` — writes a generated deterministic pattern
+  file (byte at offset `i` is `((i*31+7) and 0xff)`) into the
+  granted tree root in 256KB chunks, hashing while writing, and
+  makes it the target. An existing same-name document is
+  truncated and rewritten (`writeMode=truncate`), otherwise
+  created (`writeMode=create`). Cancelling deletes the partial
+  document where the provider supports delete, labelled either
+  way. A read-only grant reads `writeNotGranted=true`.
+- `hash` — streams the target through a native file descriptor
+  (`openFileDescriptor` + `detachFd`) with a bounded 256KB
+  buffer and SHA-256. Seekability is a provider property, probed
+  and labelled (`seekable=true/false`); the result carries
+  bytes, sha256, ms, MB/s, and `expectedMatch=` against the
+  generated file's known hash when the target is that file. A
+  vanished file reads `vanished=true`, a revoked grant
+  `revokedGrant=true`, each with the rescan/re-grant path.
+- `copy` — copies the target beside itself as
+  `<base>.laghu-copy<ext>`, streaming and hashing the written
+  bytes natively, then re-opens the copy and re-hashes it:
+  `hashEqual=` is proven from the stored bytes, not the write
+  stream alone. Where the provider supports rename
+  (`FLAG_SUPPORTS_RENAME` on the tree root) the copy lands via a
+  temp document renamed into place (`atomicity=temp-rename`);
+  otherwise it writes the final name directly, labelled
+  `atomicity=direct-labelled providerNoRename`. Atomicity is a
+  provider property, never assumed. Cancelling deletes the
+  temp/partial document, labelled.
+- `cancel` — sets the cancel flag and the native cancel atomic;
+  the running op stops at the next chunk and labels itself.
+- `revoke` — releases the persistable grant while keeping the
+  stored tree URI, so the next `scan`/`hash` must fail labelled
+  on the revoked path: revocation handling is provable on
+  demand, and re-granting is one `grant` tap.
+- `status` — the current status line.
+
+Ceilings, labelled: progress and status are poll-only — there
+are no push events into Laghu state, so the app polls
+`safProgress()` (0..100, `-1` when idle or the total is unknown,
+as during scan) and `safCmd("status")` on its own cadence.
+Provider differences (seekable fds, rename support, delete
+support, fsync refusal) are reported in the result line, not
+papered over. One op runs at a time; a second command during an
+op reads `busy=true` with the running op named.
 
 ## 21. Errors and repairs
 

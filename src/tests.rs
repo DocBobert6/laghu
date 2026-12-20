@@ -2484,3 +2484,73 @@ fn pinned_app_deps_txt_validation() {
     assert_eq!(d.line, 3);
     assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == "E3906"));
 }
+
+#[test]
+fn saf_facade_surface() {
+    // Channel 3L seam 0.3: safCmd/safProgress known-template
+    // facades. The host owns the SAF tree grant, metadata scan,
+    // generated-file write, native-fd hash/copy streaming; Laghu
+    // owns policy (classification spec, command choice) and holds
+    // only scalar status/progress state — file bytes never cross
+    // into Laghu state. Exact shapes only: safCmd(String)->String,
+    // safProgress()->Int; any other shape falls through to app
+    // glue like every unknown facade name.
+    let src = "app \"Saf Bench\" package \"app.example.saf\" version \"0.3.0\" code 6\nfacade fun safCmd(cmd: String) -> String into safStatus effects [io]\nfacade fun safProgress() -> Int into safProgressPct effects []\nstate S { safStatus: String = \"\", safProgressPct: Int = -1 }\nscreen Main(state: S) { column { button(label = \"Grant folder\") { safCmd(\"grant\") } button(label = \"Scan\") { safCmd(\"scan|video=mp4,mkv;disc=chd,cue,bin,iso,pbp,m3u;save=srm,mcr\") } button(label = \"Poll\") { safProgress() } text(state.safStatus) } }";
+    let prog = check_source(src).expect("saf bench shape checks");
+    let (c, kt, manifest) = generate(&prog).unwrap();
+    // Grant is the capability: no storage (or any) permission.
+    assert!(!manifest.contains("uses-permission"),
+        "saf bench must carry no permission: {}", manifest);
+    for needle in ["ACTION_OPEN_DOCUMENT_TREE",
+                   "takePersistableUriPermission",
+                   "releasePersistableUriPermission",
+                   "FLAG_GRANT_PERSISTABLE_URI_PERMISSION",
+                   "contentBytesRead=0",
+                   "revokedGrant",
+                   "laghu-saf",
+                   "external fun nativeSafHashFd(fd: Int): String",
+                   "external fun nativeSafCopyFd(srcFd: Int, dstFd: Int): String",
+                   "external fun nativeSafIoProgress(): Long",
+                   "external fun nativeSafIoCancel()",
+                   "renameDocument",
+                   "atomicity=",
+                   "handleSafTreeResult",
+                   "requestCode == 54",
+                   "(context as? MainActivity)?.safCommand(cmd)",
+                   "(context as? MainActivity)?.safProgressPct()",
+                   "detachFd()",
+                   "openFileDescriptor"] {
+        assert!(kt.contains(needle), "generated host missing {}", needle);
+    }
+    // JNI symbols carry the declared package prefix.
+    for needle in ["Java_app_example_saf_MainActivity_nativeSafHashFd(",
+                   "Java_app_example_saf_MainActivity_nativeSafCopyFd(",
+                   "Java_app_example_saf_MainActivity_nativeSafIoProgress(",
+                   "Java_app_example_saf_MainActivity_nativeSafIoCancel(",
+                   "laghu_sha256",
+                   "g_saf_io_cancel",
+                   "bufferBytes=262144"] {
+        assert!(c.contains(needle), "generated C missing {}", needle);
+    }
+    // Plain app: no SAF byte surface at all (the labelled stub
+    // resolves references; it carries no grant/scan/stream code).
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (c2, kt2, _m2) = generate(&plain).unwrap();
+    for needle in ["laghu-saf", "nativeSafHashFd", "revokedGrant",
+                   "ACTION_OPEN_DOCUMENT_TREE"] {
+        assert!(!kt2.contains(needle), "plain host must not carry {}", needle);
+        assert!(!c2.contains(needle), "plain C must not carry {}", needle);
+    }
+    // Wrong shape: safCmd(Int) is not the template facade — it
+    // falls through to app-glue dispatch, and no SAF host/native
+    // surface is generated for it.
+    let wrong = "facade fun safCmd(cmd: Int) -> String into safStatus effects [io]\nstate S { safStatus: String = \"\" }\nscreen Main(state: S) { column { button(label = \"Go\") { safCmd(1) } text(state.safStatus) } }";
+    let prog3 = check_source(wrong).expect("wrong-shape safCmd still checks as a facade");
+    let (c3, kt3, _m3) = generate(&prog3).unwrap();
+    assert!(kt3.contains("appFacade(context, \"safCmd\""),
+        "wrong-shape safCmd must dispatch to app glue");
+    assert!(!kt3.contains("laghu-saf") && !kt3.contains("nativeSafHashFd"),
+        "wrong-shape safCmd must not generate the SAF host surface");
+    assert!(!c3.contains("nativeSafHashFd"),
+        "wrong-shape safCmd must not generate SAF native code");
+}
