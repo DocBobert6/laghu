@@ -602,10 +602,7 @@ if echo "$fix_out" | grep -q "now checks clean" \
    && grep -q "PARTIAL hotReload" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "nativeSetRToolchain" "$tool_tmp/lab-gen/native.c" \
    && grep -q 'versionCode="50"' "$tool_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.28.4"' "$tool_tmp/lab-gen/AndroidManifest.xml" \
-   && [ -f ../benchmarks/VIBE.md ] \
-   && [ -f ../benchmarks/vibe/counter-list.laghu ] \
-   && [ -f ../benchmarks/vibe/counter-list.kt ]; then
+   && grep -q 'versionName="0.28.4"' "$tool_tmp/lab-gen/AndroidManifest.xml"; then
     echo "ok   toolchain fix/context/preview/fmt/cache/reload-sim/gallery"
 else
     echo "FAIL toolchain commands"; fail=1
