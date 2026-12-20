@@ -154,8 +154,8 @@ impl<'a> KGen<'a> {
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
                     // Retained diff (0.7.0): updater touches this view
                     // only when its bound value actually changed.
-                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = {}.toString(); if ({}.text.toString() != nv) {{ {}.text = nv; viewUpdates++ }} }}",
-                        indent, expr, v, v);
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = {}.toString(); if ({}.text.toString() != nv) {{ {}.text = nv; {}.invalidate(); viewUpdates++ }} }}",
+                        indent, expr, v, v, v);
                 }
                 "button" => {
                     let label = match arg("label").map(|a| &a.expr) {
@@ -384,11 +384,11 @@ impl<'a> KGen<'a> {
                         _ => "gpu",
                     };
                     if renderer == "hwui" {
-                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{}\" }}",
-                            indent, v, c_escape(&label));
+                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this, {}.0) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{}\" }}",
+                            indent, v, height, c_escape(&label));
                     } else {
-                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes).apply {{ contentDescription = \"{}\" }}",
-                            indent, v, c_escape(&label));
+                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes, {}.0).apply {{ contentDescription = \"{}\" }}",
+                            indent, v, height, c_escape(&label));
                     }
                     let _ = writeln!(out, "{}{}.setCommands(nativeCanvasCommands({}), true)", indent, v, idx);
                     let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
@@ -423,7 +423,8 @@ pub(crate) const CANVAS_VIEW: &str = r#"
 // command bounds (full redraw inside scissor, labelled). Budget-
 // aware: atlas/vertex/cache caps derive from frameAllocBudgetBytes.
 class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
-                      private val budgetBytes: Long = 262144L) :
+                      private val budgetBytes: Long = 262144L,
+                      private val logicalHeight: Double = 220.0) :
     android.opengl.GLSurfaceView(context), android.opengl.GLSurfaceView.Renderer {
     var commandsString: String = ""
         private set
@@ -520,8 +521,12 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         }
         return c
     }
-    private fun sx(x: Double) = (x / 360.0 * width).toFloat()
-    private fun sy(y: Double) = (y / 220.0 * height).toFloat()
+    // Logical 360 x logicalHeight space, uniform scale, centred:
+    // a circle stays round at any declared height (Clock 0.1.1 dial
+    // was a tall ellipse under the old fixed 360x220 stretch).
+    private fun sScale() = minOf(width / 360.0, height / logicalHeight)
+    private fun sx(x: Double) = ((width - 360.0 * sScale()) / 2.0 + x * sScale()).toFloat()
+    private fun sy(y: Double) = ((height - logicalHeight * sScale()) / 2.0 + y * sScale()).toFloat()
     private fun boundsPx(c: Cmd): Rect {
         val pad = 4
         val r = when (c.kind) {
@@ -648,8 +653,9 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         surfW = maxOf(w, 1); surfH = maxOf(h, 1)
         android.opengl.GLES20.glViewport(0, 0, surfW, surfH)
     }
-    private fun ndcX(x: Double) = (x / 360.0 * 2.0 - 1.0).toFloat()
-    private fun ndcY(y: Double) = (1.0 - y / 220.0 * 2.0).toFloat()
+    private fun gScale() = minOf(surfW / 360.0, surfH / logicalHeight)
+    private fun ndcX(x: Double) = (((surfW - 360.0 * gScale()) / 2.0 + x * gScale()) / surfW * 2.0 - 1.0).toFloat()
+    private fun ndcY(y: Double) = (1.0 - ((surfH - logicalHeight * gScale()) / 2.0 + y * gScale()) / surfH * 2.0).toFloat()
     private fun textTexture(text: String, sizePx: Float): IntArray {
         val key = text + "|" + sizePx.toInt()
         atlas[key]?.let { return it }
@@ -772,10 +778,10 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                 }
                 "text" -> {
                     flush(false)
-                    val sizePx = (c.nums[2] / 220.0 * surfH).toFloat().coerceAtLeast(8f)
+                    val sizePx = (c.nums[2] * gScale()).toFloat().coerceAtLeast(8f)
                     val tex = textTexture(c.text, sizePx)
-                    val wLogical = tex[1].toDouble() / surfW * 360.0
-                    val hLogical = tex[2].toDouble() / surfH * 220.0
+                    val wLogical = tex[1].toDouble() / gScale()
+                    val hLogical = tex[2].toDouble() / gScale()
                     val x = c.nums[0]; val yTop = c.nums[1] - c.nums[2]
                     v(x, yTop, col, 0f, 0f); v(x + wLogical, yTop, col, 1f, 0f)
                     v(x, yTop + hLogical, col, 0f, 1f)
@@ -793,7 +799,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
 }
 
 
-class LaghuHwuiCanvasView(context: Context, private val onDamage: (Double) -> Unit) : View(context) {
+class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 220.0, private val onDamage: (Double) -> Unit) : View(context) {
     fun stats(): String = "renderer=AndroidCanvasHWUI(fallback) poolReused=" + poolReused + " poolAllocated=" + poolAllocated
     var commandsString: String = ""
         private set
@@ -877,9 +883,10 @@ class LaghuHwuiCanvasView(context: Context, private val onDamage: (Double) -> Un
             LinearGradient(l, t, r, b, colorOf(c1), colorOf(c2), Shader.TileMode.CLAMP) }
     }
 
-    // Logical 360x220 space -> view pixels.
-    private fun sx(x: Double) = (x / 360.0 * width).toFloat()
-    private fun sy(y: Double) = (y / 220.0 * height).toFloat()
+    // Logical 360 x logicalHeight space, uniform scale, centred.
+    private fun sScale() = minOf(width / 360.0, height / logicalHeight)
+    private fun sx(x: Double) = ((width - 360.0 * sScale()) / 2.0 + x * sScale()).toFloat()
+    private fun sy(y: Double) = ((height - logicalHeight * sScale()) / 2.0 + y * sScale()).toFloat()
 
     private fun boundsPx(c: Cmd): Rect {
         val pad = 4
@@ -936,7 +943,7 @@ class LaghuHwuiCanvasView(context: Context, private val onDamage: (Double) -> Un
                 }
                 "text" -> {
                     paint.style = Paint.Style.FILL
-                    paint.textSize = sy(c.nums[2])
+                    paint.textSize = (c.nums[2] * sScale()).toFloat()
                     canvas.drawText(c.text, sx(c.nums[0]), sy(c.nums[1]), paint)
                 }
             }
@@ -1370,6 +1377,13 @@ import org.json.JSONObject
     }
     body.push_str("            else -> { }\n        }\n");
     let mut host = HOST_BODY.replace("__UI_BODY__", &body);
+    // LAGHU_DIAGNOSTICS=off hides the generated diag line/toggle/panel
+    // surface for user-facing builds (code remains, surface removed).
+    if std::env::var("LAGHU_DIAGNOSTICS").as_deref() == Ok("off") {
+        host = host.replace("root.addView(diag)", "diag.visibility = android.view.View.GONE\n        root.addView(diag)");
+        host = host.replace("root.addView(toggle)", "toggle.visibility = android.view.View.GONE\n        root.addView(toggle)");
+        host = host.replace("root.addView(panel)", "panel.visibility = android.view.View.GONE\n        root.addView(panel)");
+    }
     // Material preset selection colour (primary container) vs the
     // default indigo wash; resolved after the UI body is spliced in.
     host = host.replace("__SELECTOR__", if gen.theme.as_deref() == Some("material") { "0xFFEADDFF.toInt()" } else { "0x553F51B5" });
@@ -1462,8 +1476,12 @@ import org.json.JSONObject
     // Honest energy: periodic work only while the screen is on and
     // the app is foreground; stops on pause, never wakes the device,
     // and is not a background wakeup in the budget arithmetic.
-    if let Some((secs, _)) = &gen.tick {
-        let ms = secs * 1000;
+    if let Some((millis, when_field, _)) = &gen.tick {
+        let ms = *millis;
+        let delay_expr = match when_field {
+            Some(field) => format!("if (nativeGet{}()) {}L else {}L", cap_first(field), ms, ms.max(1000)),
+            None => format!("{}L", ms),
+        };
         host = host.replace("__TICK_START__",
             "        startLaghuTick()\n");
         host = host.replace("__TICK_STOP__",
@@ -1471,10 +1489,10 @@ import org.json.JSONObject
         let tick_host = format!(concat!(
             "    private val laghuTickHandler = android.os.Handler(android.os.Looper.getMainLooper())\n",
             "    private val laghuTickRunnable = object : Runnable {{\n",
-            "        override fun run() {{ nativeTick(); afterEvent(); laghuTickHandler.postDelayed(this, {}L) }}\n",
+            "        override fun run() {{ nativeTick(); afterEvent(); laghuTickHandler.postDelayed(this, {}) }}\n",
             "    }}\n",
-            "    private fun startLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable); laghuTickHandler.postDelayed(laghuTickRunnable, {}L) }}\n",
-            "    private fun stopLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable) }}\n"), ms, ms);
+            "    private fun startLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable); laghuTickHandler.postDelayed(laghuTickRunnable, {}) }}\n",
+            "    private fun stopLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable) }}\n"), delay_expr, delay_expr);
         host = host.replace("__TICK_HOST__", &tick_host);
     } else {
         host = host.replace("__TICK_START__", "");

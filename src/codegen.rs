@@ -46,7 +46,7 @@ pub(crate) struct Gen<'a> {
     pub(crate) records: Vec<(String, Vec<Field>, Option<String>)>, // record element types + @layout pin (0.6.0/0.11.0)
     pub(crate) background: Option<(i64, Vec<Stmt>)>, // interval minutes + handler
     pub(crate) widgets: Vec<(String, String, Vec<UiNode>)>, // (name, picker label, lines)
-    pub(crate) tick: Option<(i64, Vec<Stmt>)>,
+    pub(crate) tick: Option<(i64, Option<String>, Vec<Stmt>)>, // millis, when-field, body
     pub(crate) budget: Option<(Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>)>, // wakeups, floor, pssMb, heapMb, handlerAlloc, frameAlloc, coldStartMs, apkKb, nativeKb, vendoredKb
     pub(crate) notification: Option<(String, String, String)>, // decl name, channel, display name
     pub(crate) wake_lock: Option<(String, Option<i64>)>, // justification, timeout minutes
@@ -121,7 +121,7 @@ impl<'a> Gen<'a> {
                     _ => None,
                 });
                 let tick = prog.decls.iter().find_map(|d| match d {
-                    Decl::Tick { seconds, body, .. } => Some((*seconds, body.clone())),
+                    Decl::Tick { millis, when_field, body, .. } => Some((*millis, when_field.clone(), body.clone())),
                     _ => None,
                 });
                 let widgets: Vec<(String, String, Vec<UiNode>)> = prog.decls.iter().filter_map(|d| match d {

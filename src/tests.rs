@@ -2210,7 +2210,42 @@ fn foreground_tick_declaration() {
     for bad in [
         "state S { n: Int = 0 }\ntick every 0s { state.n = 1 }\nscreen Main(state: S) { column { text(\"x\") } }",
         "state S { n: Int = 0 }\ntick every 1s { state.n = 1 }\ntick every 2s { state.n = 2 }\nscreen Main(state: S) { column { text(\"x\") } }",
+        // Sub-second tick without a when-field, below the 100ms floor,
+        // and naming a non-Bool field are all E3905.
+        "state S { n: Int = 0 }\ntick every 100ms { state.n = 1 }\nscreen Main(state: S) { column { text(\"x\") } }",
+        "state S { run: Bool = false }\ntick every 50ms when run { state.run = true }\nscreen Main(state: S) { column { text(\"x\") } }",
+        "state S { n: Int = 0 }\ntick every 100ms when n { state.n = 1 }\nscreen Main(state: S) { column { text(\"x\") } }",
     ] { assert!(check_source(bad).is_err(), "bad tick accepted"); }
+    // Conditional fast tick (Clock stopwatch tenths): 100ms only while
+    // the named Bool field is true, 1s heartbeat otherwise.
+    let fast = check_source("state S { run: Bool = false, n: Int = 0 }\nfun onTick(inout state: S) { state.n = state.n + 1 }\ntick every 100ms when run { onTick(state) }\nscreen Main(state: S) { column { text(\"${state.n}\") } }")
+        .expect("conditional tick checks");
+    let (_c3, kt3, _m3) = generate(&fast).unwrap();
+    assert!(kt3.contains("if (nativeGetRun()) 100L else 1000L"),
+        "conditional tick delay missing");
+}
+
+#[test]
+fn canvas_logical_height_uniform_scale_and_diag_off() {
+    // Clock 0.1.1 dial: canvas height=300 drew in a fixed 360x220
+    // logical space stretched to the view — tall ellipse, clipped.
+    // Declared height is the logical height; scale is uniform.
+    let src = "state S { n: Int = 0 }\nscreen Main(state: S) { column { canvas(label = \"Dial\", height = 300) { circle(cx = 180, cy = 150, r = 110, color = \"#334155\", stroke = true) } text(\"${state.n}\") } }";
+    let prog = check_source(src).expect("canvas checks");
+    let (_c, kt, _m) = generate(&prog).unwrap();
+    assert!(kt.contains("logicalHeight: Double = 220.0"), "logicalHeight param missing");
+    assert!(kt.contains("budgetFrameAllocBytes, 300.0)"), "declared height not passed as logical height");
+    assert!(kt.contains("minOf(surfW / 360.0, surfH / logicalHeight)"), "GPU uniform scale missing");
+    assert!(kt.contains("minOf(width / 360.0, height / logicalHeight)"), "HWUI uniform scale missing");
+    assert!(!kt.contains("y / 220.0"), "fixed 220 logical height remains");
+    // Text updater invalidates fully: no ghost glyphs under partial damage.
+    assert!(kt.contains(".invalidate(); viewUpdates++"), "text invalidate missing");
+    // LAGHU_DIAGNOSTICS=off hides diag surface for user builds.
+    std::env::set_var("LAGHU_DIAGNOSTICS", "off");
+    let (_c2, kt2, _m2) = generate(&prog).unwrap();
+    std::env::remove_var("LAGHU_DIAGNOSTICS");
+    assert!(kt2.contains("diag.visibility = android.view.View.GONE"), "diag line not hidden");
+    assert!(kt2.contains("toggle.visibility = android.view.View.GONE"), "diag toggle not hidden");
 }
 
 #[test]

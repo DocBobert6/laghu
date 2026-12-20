@@ -79,7 +79,10 @@ pub(crate) enum Decl {
     // `background refresh every 3h { ... }` — declared, constrained,
     // budgeted background work (spec §5.4/§7.5, pillar 2 energy contracts).
     Background { interval_minutes: i64, body: Vec<Stmt>, line: usize, col: usize },
-    Tick { seconds: i64, body: Vec<Stmt>, line: usize, col: usize },
+    // `tick every 1s { ... }` foreground heartbeat; `tick every 100ms
+    // when swRunning { ... }` runs fast only while the named Bool state
+    // field is true, else at the 1s heartbeat (energy contract).
+    Tick { millis: i64, when_field: Option<String>, body: Vec<Stmt>, line: usize, col: usize },
     // `widget Weather { text(state.location) ... }` — home-screen widget
     // lines rendered from the persisted state value (spec §7.6).
     Widget { name: String, label: Option<String>, body: Vec<UiNode>, line: usize, col: usize },

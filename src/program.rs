@@ -941,11 +941,27 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             }
         }
         for d in &decls {
-            if let Decl::Tick { seconds, line, col, .. } = d {
-                if *seconds < 1 {
+            if let Decl::Tick { millis, when_field, line, col, .. } = d {
+                if *millis < 100 {
                     diags.push(Diag::new("E3905",
-                        format!("tick every {}s is not a heartbeat — the minimum foreground tick is 1s; faster animation belongs in canvas", seconds),
-                        *line, *col, "write tick every 1s { ... }"));
+                        format!("tick every {}ms is below the 100ms floor — sub-100ms animation belongs in canvas", millis),
+                        *line, *col, "write tick every 100ms when <boolField> { ... }"));
+                }
+                if *millis < 1000 && when_field.is_none() {
+                    diags.push(Diag::new("E3905",
+                        "a sub-second tick must name the Bool state field that needs it, so it slows to the 1s heartbeat when idle".to_string(),
+                        *line, *col, "write tick every 100ms when <boolField> { ... }"));
+                }
+                if let Some(field) = when_field {
+                    let is_bool_field = decls.iter().any(|d2| match d2 {
+                        Decl::State { fields, .. } => fields.iter().any(|f| &f.name == field && f.ty.name == "Bool"),
+                        _ => false,
+                    });
+                    if !is_bool_field {
+                        diags.push(Diag::new("E3905",
+                            format!("tick when {} does not name a Bool state field", field),
+                            *line, *col, "name a Bool field of the state record"));
+                    }
                 }
             }
         }

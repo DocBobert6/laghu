@@ -226,11 +226,16 @@ impl Parser {
                 _ => return Err(self.err("expected an interval like 1s", "write: tick every 1s { onTick(state) }")),
             };
             let (unit, _, _) = self.expect_ident()?;
-            if unit != "s" {
-                return Err(self.err("tick interval unit must be s (seconds)", "write: tick every 1s { onTick(state) }"));
-            }
+            let millis = match unit.as_str() {
+                "s" => n * 1000,
+                "ms" => n,
+                _ => return Err(self.err("tick interval unit must be s or ms", "write: tick every 1s { onTick(state) } or tick every 100ms when running { onTick(state) }")),
+            };
+            let when_field = if self.eat_ident("when") {
+                Some(self.expect_ident()?.0)
+            } else { None };
             let body = self.parse_block()?;
-            Ok(Decl::Tick { seconds: n, body, line: t.line, col: t.col })
+            Ok(Decl::Tick { millis, when_field, body, line: t.line, col: t.col })
         } else if self.at_ident("theme") {
             let t = self.bump();
             self.expect_sym("=")?;

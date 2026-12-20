@@ -16,7 +16,7 @@ Declarations, any order: `app "Name" package "app.example.name" version "1.0.0" 
 `module name`, `budget { ... }`, `state Name { field: Type = default, ... }`,
 `record Name { ... }`, `enum Name { A, B }`, `fun`, `draw fun`,
 `task`, `screen Name(state: S) { ... }`, `background name every 3h { ... }`,
-`widget Name label "Picker label" { text(...) ... }` (multiple widgets allowed, label optional), `notification name { channel = "x", name = "Y" }`, `tick every 1s { onTick(state) }` (foreground only: runs while resumed, stops on pause, never wakes the device; one per app, min 1s, E3905),
+`widget Name label "Picker label" { text(...) ... }` (multiple widgets allowed, label optional), `notification name { channel = "x", name = "Y" }`, `tick every 1s { onTick(state) }` (foreground only: runs while resumed, stops on pause, never wakes the device; one per app, E3905; sub-second `tick every 100ms when <boolField> { ... }` runs fast only while that Bool state field is true, else 1s heartbeat),
 `shareTarget { mime = "text/plain", field = "sharedText" }`,
 `deepLink "scheme://host/path" -> Screen`, `channel name capacity 16`,
 `pool name capacity 64`, `wakeLock { justification = "...", timeout = 10m }`,
