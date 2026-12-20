@@ -1155,7 +1155,10 @@ render-on-change, while `continuous = true` declares continuous
 rendering and is named as such in stats. With no producer or no
 frame yet the aperture shows blank dark glass, never a stale
 texture; surface recreation and producer changes detach and
-re-attach the glue. The shader chain over the external frame is
+re-attach the glue, and returning from background re-creates the
+external surface and re-attaches even when the EGL context was
+preserved across pause (no `onSurfaceCreated` fires then), so the
+aperture never stays black. The shader chain over the external frame is
 minimal and labelled as such: curvature barrel, scanlines,
 vignette.
 

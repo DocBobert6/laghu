@@ -145,7 +145,10 @@ glass, never stale), crop 0..0.9 cover-scale UV zoom (never
 stretched), scanlines/curvature/vignette F64 clamped 0..1 into a
 minimal labelled CRT chain (barrel coeff curvature*0.14);
 frame-available render-on-change, continuous=true declares
-RENDERMODE_CONTINUOUSLY in stats. Producer glue convention: a
+RENDERMODE_CONTINUOUSLY in stats; background return re-creates
+the surface + re-attaches even with a preserved EGL context
+(no onSurfaceCreated then), never a black aperture. Producer
+glue convention: a
 no-arg `ExtFrameGlue` class in the app package (custom
 `android/*.kt`) implementing generated `LaghuExtFrameProducer`
 attach(context, slot, kind, surface)/detach(slot), reflectively

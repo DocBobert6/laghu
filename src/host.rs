@@ -794,6 +794,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     override fun onSurfaceChanged(gl: javax.microedition.khronos.opengles.GL10?, w: Int, h: Int) {
         surfW = maxOf(w, 1); surfH = maxOf(h, 1)
         android.opengl.GLES20.glViewport(0, 0, surfW, surfH)
+        extRecoverIfNeeded()
     }
     private fun gScale() = minOf(surfW / 360.0, surfH / logicalHeight)
     private fun ndcX(x: Double) = (((surfW - 360.0 * gScale()) / 2.0 + x * gScale()) / surfW * 2.0 - 1.0).toFloat()
@@ -849,8 +850,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     private var extUTex = 0; private var extUTexMatrix = 0
     private var extUCentre = 0; private var extUHalf = 0
     private var extUCoeff = 0; private var extUScan = 0; private var extUVig = 0
-    private var extSurfaceTexture: android.graphics.SurfaceTexture? = null
-    private var extSurface: android.view.Surface? = null
+    @Volatile private var extSurfaceTexture: android.graphics.SurfaceTexture? = null
+    @Volatile private var extSurface: android.view.Surface? = null
     private val extTransform = FloatArray(16)
     private val extDrawRing = DoubleArray(120)
     private var extDrawIdx = 0
@@ -921,14 +922,39 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     }
     override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
         // Detach the producer and release the SurfaceTexture before
-        // the GL thread stops; recreation re-registers a fresh one.
+        // the GL thread stops. Recreation does NOT reliably come
+        // through onSurfaceCreated: preserveEGLContextOnPause keeps
+        // the context across backgrounding, so on return neither
+        // onSurfaceCreated nor (same size) onSurfaceChanged is
+        // guaranteed — extRecoverIfNeeded on the draw/changed paths
+        // is what re-registers a fresh surface. Bench 0.1.0 shipped
+        // without it and returned to a black aperture on device.
         extReleaseSurface()
         super.surfaceDestroyed(holder)
     }
+    // GL thread. Reaching draw/changed with no ext surface while an
+    // extFrame command is live proves onSurfaceCreated did not run
+    // since surfaceDestroyed released it — i.e. the EGL context was
+    // preserved, so the old texture/program ids are still valid in
+    // this context and safe to delete. A lost context takes the
+    // onSurfaceCreated path instead, which recreates first and
+    // makes this a no-op. Producer kind is whatever state last
+    // set, so switch-after-return, video, and none all land right.
+    private fun extRecoverIfNeeded() {
+        if (extSurfaceTexture != null) return
+        if (cmds.none { it.kind == "extframe" }) return
+        setupExtGl(deleteOldGl = true)
+    }
     // GL thread, from onSurfaceCreated (also the context-loss path:
     // a recreated context gets a new OES texture, a new
-    // SurfaceTexture, and the producer re-attaches to its Surface).
-    private fun setupExtGl() {
+    // SurfaceTexture, and the producer re-attaches to its Surface)
+    // and from extRecoverIfNeeded (preserved-context return).
+    private fun setupExtGl(deleteOldGl: Boolean = false) {
+        if (deleteOldGl) {
+            if (extProg != 0) android.opengl.GLES20.glDeleteProgram(extProg)
+            if (extTexId != 0) android.opengl.GLES20.glDeleteTextures(1, intArrayOf(extTexId), 0)
+            extProg = 0; extTexId = 0
+        }
         extReleaseSurface()
         val ids = IntArray(1)
         android.opengl.GLES20.glGenTextures(1, ids, 0)
@@ -1101,6 +1127,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_SCISSOR_TEST)
         android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT)
         if (!gpuOk || prog == 0) { drawFrames++; return }
+        extRecoverIfNeeded()
         android.opengl.GLES20.glUseProgram(prog)
         android.opengl.GLES20.glEnable(android.opengl.GLES20.GL_BLEND)
         android.opengl.GLES20.glBlendFunc(android.opengl.GLES20.GL_SRC_ALPHA,

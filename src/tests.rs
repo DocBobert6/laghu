@@ -2314,9 +2314,19 @@ fn extframe_slider_and_extstats_facade() {
                    "aperturePx=", "minimalCrt=", "extGlue=",
                    "android.widget.SeekBar", "nativeSetScan(",
                    "return LaghuExtFrames.stats()",
-                   "surfaceDestroyed"] {
+                   "surfaceDestroyed",
+                   "preserveEGLContextOnPause = true",
+                   "setupExtGl(deleteOldGl = true)"] {
         assert!(kt.contains(needle), "generated host missing {}", needle);
     }
+    // Background/return regression (device FAIL on bench 0.1.0):
+    // preserveEGLContextOnPause means onSurfaceCreated may not fire
+    // on resume, while surfaceDestroyed already released the ext
+    // surface. Recovery must therefore run from the draw and
+    // surface-changed paths, not only from onSurfaceCreated:
+    // definition + both call sites.
+    assert!(kt.matches("extRecoverIfNeeded()").count() >= 3,
+        "ext recovery must be defined and called from draw + changed");
     // Missing aperture geometry is E1304; unlabelled slider E1001.
     let bad = "state S { producer: Int = 1 }\nscreen Main(state: S) { column { canvas(label = \"x\") { extFrame(producer = state.producer, x = 0, y = 0) } } }";
     assert!(codes(bad).contains(&"E1304"), "{:?}", codes(bad));

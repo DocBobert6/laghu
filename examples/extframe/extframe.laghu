@@ -4,7 +4,7 @@
 // chain. Producer kinds: 0=none (blank glass), 1=pattern, 2=video.
 // Frame measurement: Read stats delivers extFrames, timestamp,
 // drawMs avg/max/p95 and aperture px into the status field.
-app "ExtFrame Bench" package "app.laghu.extframe" version "0.1.0" code 1
+app "ExtFrame Bench" package "app.laghu.extframe" version "0.1.1" code 2
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -28,7 +28,7 @@ state ExtFrameState {
 }
 screen Home(state: ExtFrameState) {
     column {
-        text("ExtFrame Bench 0.1.0", size = 24)
+        text("ExtFrame Bench 0.1.1", size = 24)
         text("Producer: ${state.producer} (0 none, 1 pattern, 2 video)")
         canvas(label = "External frame aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous)
