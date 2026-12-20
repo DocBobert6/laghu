@@ -754,6 +754,11 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
     // serialized as a trailing nav: line. Depth 1 = home screen.
     let _ = writeln!(out, "#define LAGHU_SCREEN_COUNT {}", gen.screens.len().max(1));
     out.push_str("static int g_nav[32];\nstatic int g_nav_depth = 1;\n");
+    // Guarded current-screen read: depth bounds checked, same recursive
+    // JNI mutex as nav writes (re-entrant on UI thread, excludes worker
+    // reads mid-write). Defined here, not task_runtime.c, so apps
+    // without tasks get it too; nativeCurrentScreen routes through it.
+    out.push_str("static int laghu_current_screen(void) { pthread_once(&g_laghu_jni_once, laghu_jni_mu_init); pthread_mutex_lock(&g_laghu_jni_mu); int screen = (g_nav_depth >= 1 && g_nav_depth <= 32) ? g_nav[g_nav_depth - 1] : 0; pthread_mutex_unlock(&g_laghu_jni_mu); return screen; }\n");
     if gen.has_tasks() {
         // Leaving a screen cancels its task scope (0.10.0): results are
         // dropped+counted, never delivered into the next screen.
@@ -1560,7 +1565,7 @@ static void laghu_unescape_inplace(char* s) {
         out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.28.2\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
     }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeSerialize(JNIEnv* env, jobject thiz) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    char* buf = laghu_serialize_alloc(NULL);\n    jstring r = (*env)->NewStringUTF(env, buf);\n    free(buf);\n    return r;\n}\n");
-    out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return g_nav[g_nav_depth-1]; }\n");
+    out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_current_screen(); }\n");
     out.push_str("JNIEXPORT jboolean JNICALL Java_app_laghu_proto_MainActivity_nativeBack(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_back() ? JNI_TRUE : JNI_FALSE; }\n");
     out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeNavDepth(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return g_nav_depth; }\n");
     // Host-driven navigation for declared deep links (0.9.0): the host

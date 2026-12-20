@@ -2,7 +2,7 @@
 
 Device numbers are from a Pixel 10a unless marked host. Point samples are labelled. Full reports are in `reports/`.
 
-UI-state gate, 10k items, 1,000 iterations: Laghu 48.0ms on 2026-12-18; latest saved run 72.9ms on 2026-12-19. Idiomatic Kotlin on ART 348.1ms. Hand-optimised Kotlin with shallow snapshot and identity diff 46.4ms warm, which is parity. Laghu's claim is that the fast shape is the default, not that Kotlin cannot reach it. Saved runs show a 54.2ms to 74.1ms step between builds that has not been bisected; no cause is claimed. A fresh 0.28.2 device report (gallery codes=84) is owed from the maintainer's phone.
+UI-state gate, 10k items, 1,000 iterations: Laghu 48.0ms on 2026-12-18; latest saved run 71.5ms on 2026-12-19 (0.28.2). Idiomatic Kotlin on ART 348.1ms. Hand-optimised Kotlin with shallow snapshot and identity diff 46.4ms warm, which is parity. Laghu's claim is that the fast shape is the default, not that Kotlin cannot reach it. Saved runs show a 54.2ms to 74.1ms step between builds that has not been bisected; no cause is claimed. The gate step bisect is still owed; no cause is claimed until it runs.
 
 Matched memory, same screens and data both sides: rest 92.6MB PSS Laghu, 94.6MB Kotlin. Animation 94.0MB Laghu after buffer pooling, 98.3MB Kotlin. Before pooling Laghu animation was 142.7MB. See defect log.
 
@@ -24,4 +24,4 @@ Map: 10,000 entries, 10,100 gets in 0.921ms, 1.19 probes per get, checksum 149,9
 
 Generic records: 10,000 records, checksum 49,995,000 both sides. Kotlin erased generics 0.8ms median. Laghu specialize-first clones 3ms elapsed in the Lab verdict. Kotlin wins that workload as measured.
 
-Latest Lab run: version 0.28.1, 52 PASS, 0 FAIL, saved in reports/ (2026-12-19). It logs gallery codes=83; current compiler gallery is 84 after E3903. Its imeA11y applied counters are 0 in run-all with no typing; manual session recorded nonzero. Battery drain claim remains labelled pending a 10 minute plus drain run. The cold-contestant token run has happened; see TOKEN-COLD-RUN.md.
+Latest Lab run: version 0.28.2, 52 PASS, 0 FAIL, gallery codes=84, saved in reports/ (2026-12-19). Its imeA11y applied counters are 0 in run-all with no typing; manual session recorded nonzero. Battery drain claim remains labelled pending a 10 minute plus drain run. The cold-contestant token run has happened; see TOKEN-COLD-RUN.md.

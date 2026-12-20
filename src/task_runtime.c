@@ -73,18 +73,8 @@ typedef struct LaghuTaskCompletion {
     char result_str[LAGHU_TASK_STRING_CAP];
     struct LaghuTaskCompletion* next;
 } LaghuTaskCompletion;
-/* Nav stack writes happen under the recursive JNI mutex (generated
-   host entry points). Task spawns can also originate on a worker
-   thread (parallel inside a task), so this read takes the same
-   recursive mutex: re-entrant on the UI thread, excluding nav
-   writes when called from a worker. */
-static int laghu_current_screen(void) {
-    pthread_once(&g_laghu_jni_once, laghu_jni_mu_init);
-    pthread_mutex_lock(&g_laghu_jni_mu);
-    int screen = (g_nav_depth >= 1 && g_nav_depth <= 32) ? g_nav[g_nav_depth - 1] : 0;
-    pthread_mutex_unlock(&g_laghu_jni_mu);
-    return screen;
-}
+/* laghu_current_screen() is emitted by emit_c.rs beside g_nav so
+   apps without tasks get the guarded read too. */
 static pthread_mutex_t g_task_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_task_work_cond = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_task_done_cond = PTHREAD_COND_INITIALIZER;

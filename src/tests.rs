@@ -2045,9 +2045,7 @@ fn phase5_gpu_renderer_crt_thermal() {
 fn task_runtime_calloc_and_nav_depth_guards() {
     let rt = include_str!("task_runtime.c");
     for needle in ["if (!c) return;", "if (!g) return NULL;", "if (!job) {",
-                   "if (!g) return 1;", "laghu_current_screen(void)",
-                   "g_nav_depth >= 1 && g_nav_depth <= 32",
-                   "pthread_mutex_lock(&g_laghu_jni_mu)",
+                   "if (!g) return 1;",
                    "g_task_worker_create_failures",
                    "atomic_load(&g_task_workers_started) == 0",
                    "size > LAGHU_TASK_GROUP_MAX",
@@ -2055,7 +2053,12 @@ fn task_runtime_calloc_and_nav_depth_guards() {
                    "group_index >= LAGHU_TASK_GROUP_MAX"] {
         assert!(rt.contains(needle), "task runtime guard missing: {}", needle);
     }
-    // The only raw depth-1 read is inside the guarded helper.
-    assert_eq!(rt.matches("g_nav[g_nav_depth - 1]").count(), 1);
+    // Helper moved to emit_c.rs (always emitted, tasks or not);
+    // task runtime must not redefine it or read nav raw.
+    assert!(!rt.contains("static int laghu_current_screen(void) {"));
+    assert_eq!(rt.matches("g_nav[g_nav_depth - 1]").count(), 0);
+    let emit = include_str!("emit_c.rs");
+    assert!(emit.contains("static int laghu_current_screen(void)"));
+    assert!(emit.contains("nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_current_screen(); }"));
     assert_eq!(env!("CARGO_PKG_VERSION"), "0.28.2");
 }
