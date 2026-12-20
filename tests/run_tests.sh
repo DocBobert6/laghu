@@ -716,6 +716,25 @@ else
 fi
 rm -rf "$diet_tmp"
 
+# Stable debug signing + per-seam size accounting (2026-12-20):
+# no keystore generated into the tree, persistent-home/secret
+# routes present, fingerprint printed, seam lines in size report,
+# Lab native cap labelled at its measured size.
+if grep -q 'LAGHU_DEBUG_KEYSTORE_B64' build.sh \
+   && grep -q '.android/debug.keystore' build.sh \
+   && grep -q 'adopted-legacy-build-keystore' build.sh \
+   && grep -q 'certSha256=' build.sh \
+   && ! grep -q 'genkeypair -keystore build/debug.keystore' build.sh \
+   && grep -q 'seamNativeBytes' build.sh \
+   && grep -q 'seamGenBytes' build.sh \
+   && grep -q 'native-symbols.txt' build.sh \
+   && grep -q 'nativeLibCapKb = 336' examples/lab.laghu \
+   && grep -q 'laghu-debug-keystore-v1' .github/workflows/extframe-bench.yml; then
+    echo "ok   stable debug signing + per-seam size accounting wiring"
+else
+    echo "FAIL stable debug signing + per-seam size accounting wiring"; fail=1
+fi
+
 # Phase 2 (0.16.1): dev hot reload surface, history/replay, preview
 # PNG, memory scenario protocol alignment, generated docs, testing
 # story (property/fuzz/snapshot/replay-deterministic).

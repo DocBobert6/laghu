@@ -31,10 +31,23 @@ jobs:
           unzip -q /tmp/kotlin.zip -d /tmp
           echo "/tmp/kotlinc/bin" >> "$GITHUB_PATH"
 
+      # Stable debug signing: a fresh key per run makes Android
+      # refuse install-over and resets bench state. Preferred:
+      # LAGHU_DEBUG_KEYSTORE_B64 repo secret (base64 debug
+      # keystore, password android). Fallback: cache the
+      # generated ~/.android/debug.keystore across runs. Debug
+      # key only, never a release key; no keystore in the repo.
+      - name: Restore debug keystore cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: laghu-debug-keystore-v1
+
       - name: Build ExtFrame Bench APK
         env:
           KOTLINC: /tmp/kotlinc/bin/kotlinc
           KOTLIN_STDLIB: /tmp/kotlinc/lib/kotlin-stdlib.jar
+          LAGHU_DEBUG_KEYSTORE_B64: ${{ secrets.LAGHU_DEBUG_KEYSTORE_B64 }}
         run: |
           ./build.sh examples/extframe/extframe.laghu build/extframe.apk
 

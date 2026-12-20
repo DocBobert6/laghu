@@ -112,6 +112,14 @@ done
 # libraries (GeckoView) are Mozilla's and are not covered here.
 "$CLANG" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
     -o "$WORK/lib/arm64-v8a/liblaghuapp.so" "${NATIVE_SRCS[@]}" -ldl
+# Per-seam size accounting: symbol sizes from the unstripped lib,
+# grouped in the size report below. Stripping first would erase
+# the evidence, so capture it here.
+NM="$(dirname "$CLANG")/llvm-nm"
+if [ -x "$NM" ]; then
+    "$NM" --print-size --size-sort --defined-only \
+        "$WORK/lib/arm64-v8a/liblaghuapp.so" > "$WORK/native-symbols.txt" 2>/dev/null || true
+fi
 "$STRIP" "$WORK/lib/arm64-v8a/liblaghuapp.so"
 READELF="$(dirname "$CLANG")/llvm-readelf"
 if [ -x "$READELF" ]; then
@@ -554,11 +562,59 @@ PYEOF
 fi
 "$BT/zipalign" -f -P 16 16 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 
-if [ ! -f build/debug.keystore ]; then
-    keytool -genkeypair -keystore build/debug.keystore -storepass android -keypass android \
-        -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+# Signing identity (stable debug, no keystore in the repo).
+# A fresh key per clone/CI run makes Android refuse install-over
+# (signature mismatch) and resets app state, so the debug key
+# lives outside the tree and is reused:
+#   1. LAGHU_KEYSTORE=<path> (+ LAGHU_KEYSTORE_PASS,
+#      LAGHU_KEY_ALIAS, LAGHU_KEY_PASS) - explicit; a missing
+#      file is an error, never a silent fresh key.
+#   2. LAGHU_DEBUG_KEYSTORE_B64 - base64 keystore from a CI
+#      secret; decoded to a private temp file, removed after
+#      signing. This is the CI route.
+#   3. $HOME/.android/debug.keystore - the standard Android
+#      debug location, shared across clones and Android Studio.
+#      A legacy build/debug.keystore is adopted (copied there)
+#      on first use so existing installs keep updating; only a
+#      machine with neither generates a new key, once.
+# Debug signing is for device iteration only, never a release.
+# The signer fingerprint prints every build so a mismatch is
+# diagnosable from the log alone.
+SIGN_KS=""; SIGN_SOURCE=""; SIGN_TMP=""
+SIGN_PASS="${LAGHU_KEYSTORE_PASS:-android}"
+SIGN_ALIAS="${LAGHU_KEY_ALIAS:-androiddebugkey}"
+SIGN_KEY_PASS="${LAGHU_KEY_PASS:-$SIGN_PASS}"
+if [ -n "${LAGHU_KEYSTORE:-}" ]; then
+    if [ ! -f "$LAGHU_KEYSTORE" ]; then
+        echo "error: LAGHU_KEYSTORE=$LAGHU_KEYSTORE does not exist; refusing to generate a different signing identity" >&2
+        exit 1
+    fi
+    SIGN_KS="$LAGHU_KEYSTORE"; SIGN_SOURCE="env-path"
+elif [ -n "${LAGHU_DEBUG_KEYSTORE_B64:-}" ]; then
+    SIGN_TMP="$(mktemp)"
+    chmod 600 "$SIGN_TMP"
+    printf '%s' "$LAGHU_DEBUG_KEYSTORE_B64" | base64 -d > "$SIGN_TMP" || {
+        echo "error: LAGHU_DEBUG_KEYSTORE_B64 is not valid base64" >&2; exit 1; }
+    SIGN_KS="$SIGN_TMP"; SIGN_SOURCE="env-b64-secret"
+else
+    SIGN_KS="$HOME/.android/debug.keystore"
+    if [ -f "$SIGN_KS" ]; then
+        SIGN_SOURCE="persistent-home"
+    elif [ -f build/debug.keystore ]; then
+        mkdir -p "$HOME/.android"
+        cp build/debug.keystore "$SIGN_KS"; chmod 600 "$SIGN_KS"
+        SIGN_SOURCE="adopted-legacy-build-keystore"
+    else
+        mkdir -p "$HOME/.android"
+        keytool -genkeypair -keystore "$SIGN_KS" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+        chmod 600 "$SIGN_KS"
+        SIGN_SOURCE="generated-once-persistent-home"
+    fi
 fi
+SIGN_FP="$(keytool -list -v -keystore "$SIGN_KS" -storepass "$SIGN_PASS" -alias "$SIGN_ALIAS" 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: *//' || true)"
+echo "signing: source=$SIGN_SOURCE keystore=$([ "$SIGN_SOURCE" = "env-b64-secret" ] && echo '(secret, not printed)' || echo "$SIGN_KS") alias=$SIGN_ALIAS certSha256=${SIGN_FP:-unreadable}"
 if [ "$AAB" = "1" ]; then
     # Assemble the bundle by hand (no bundletool in this toolchain):
     # base module from the proto-format link, dex, native libs, and
@@ -602,15 +658,16 @@ out.close()
 print("bundle: base module assembled (proto manifest/resources, dex, lib/arm64-v8a)")
 PYEOF
     mkdir -p "$(dirname "$OUT")"
-    jarsigner -keystore build/debug.keystore -storepass android -keypass android \
+    jarsigner -keystore "$SIGN_KS" -storepass "$SIGN_PASS" -keypass "$SIGN_KEY_PASS" \
         -sigalg SHA256withRSA -digestalg SHA-256 \
-        -signedjar "$OUT" "$WORK/unsigned.aab" androiddebugkey >/dev/null
+        -signedjar "$OUT" "$WORK/unsigned.aab" "$SIGN_ALIAS" >/dev/null
     echo "aab: signed with debug key; Play upload not tested (unverified ceiling)"
 else
     mkdir -p "$(dirname "$OUT")"
-    "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android \
+    "$BT/apksigner" sign --ks "$SIGN_KS" --ks-pass "pass:$SIGN_PASS" --key-pass "pass:$SIGN_KEY_PASS" \
         --out "$OUT" "$WORK/aligned.apk"
 fi
+[ -n "$SIGN_TMP" ] && rm -f "$SIGN_TMP"
 echo "built $OUT ($(stat -c%s "$OUT") bytes)"
 sha256sum "$OUT"
 
@@ -634,6 +691,50 @@ kotlin_classes="$(grep -c "Class descriptor.*'Lkotlin/" "$WORK/dexdump.txt" || t
 proto_classes="$(grep -c "Class descriptor.*'L$(echo "$PKG" | tr . /)/" "$WORK/dexdump.txt" || true)"
 stdlib_classes="$(unzip -l "$KOTLIN_STDLIB" | grep -c '\.class' || true)"
 echo "size: format=$([ "$AAB" = "1" ] && echo aab || echo apk) apkBytes=$(stat -c%s "$OUT") dexBytes=$(cat "$WORK"/dex/classes*.dex | wc -c) nativeLibBytes=$(stat -c%s "$WORK/lib/arm64-v8a/liblaghuapp.so") manifestResBytes=$manifest_res_bytes signingBytes=$signing_bytes hostClasses=$host_classes kotlinClassesRetained=$kotlin_classes protoClasses=$proto_classes kotlinStdlibJarBytes=$(stat -c%s "$KOTLIN_STDLIB") kotlinStdlibClasses=$stdlib_classes hostShrink=r8(no-obfuscation,keep=$PKG.**+native,minApi=29,source=$R8_SOURCE)"
+
+# Per-seam accounting: where the bytes went, by seam, so a cap
+# move names its cause. Native groups are unstripped symbol sizes
+# (text+rodata symbols; section padding/eh_frame/dynsym sit
+# outside them, so groups sum below nativeLibBytes - labelled).
+# Generated-source bytes show which host/native seams this app
+# actually carries; marker counts are presence, not linked size.
+python3 - "$WORK/native-symbols.txt" "$GEN/MainActivity.kt" "$GEN/native.c" <<'PYEOF'
+import os, re, sys
+groups = [("extframe", r"extframe|ExtFrame|ext_|Ext[A-Z]"),
+          ("facade", r"facade|Facade"),
+          ("task", r"task|channel|Channel"), ("lab", r"lab|Lab"),
+          ("jni", r"^Java_"), ("state", r"serial|restore|state|migration|nav|persist"),
+          ("collections", r"pv_|node_|_map|Map|_set|Set|_list|List|_vec|Vec"),
+          ("canvas", r"canvas|Canvas|crt|Crt|gpu|Gpu"),
+          ("laghuOther", r"laghu"), ("other", r".")]
+tot = {g: 0 for g, _ in groups}; total = 0
+try:
+    for line in open(sys.argv[1]):
+        parts = line.split()
+        if len(parts) < 4: continue
+        # File-backed symbols only: B/b are BSS (zero-filled at
+        # load, no APK bytes - g_state alone is 210KB of it).
+        if parts[2] not in "TtRrDdWw": continue
+        try: size = int(parts[1], 16)
+        except ValueError: continue
+        name = parts[3]; total += size
+        for g, pat in groups:
+            if re.search(pat, name): tot[g] += size; break
+except OSError:
+    pass
+def read(p):
+    try: return open(p, errors="replace").read()
+    except OSError: return ""
+host, native = read(sys.argv[2]), read(sys.argv[3])
+def markers(text, pat): return len(re.findall(pat, text))
+print("seamNativeBytes: " + " ".join(f"{g}={tot[g]}" for g, _ in groups)
+      + f" symbolTotal={total} (file-backed unstripped symbols; BSS/padding/eh_frame/dynsym excluded)")
+print(f"seamGenBytes: hostKt={len(host.encode())} nativeC={len(native.encode())} "
+      f"extFrameMarkers={markers(host, 'extFrame|ExtFrame')} "
+      f"sliderMarkers={markers(host, 'SeekBar|slider')} "
+      f"facadeMarkers={markers(host + native, 'facade|Facade')} "
+      f"depsTxt={'present' if os.path.exists(os.path.join(os.path.dirname(sys.argv[2]), 'deps.txt')) else 'absent'}")
+PYEOF
 
 # Phase 1.7 size budgets: declared apkCapKb/nativeLibCapKb in source
 # checked against signed APK + native lib, labelled pass/fail/none.

@@ -116,7 +116,18 @@ SDK 36, and the native library is linked with 16 KB page alignment
 and checked with `llvm-readelf` on every build. The ceiling is
 plain: bundles are signed with the debug key here, a Play upload
 has not been tested, and you would sign with your own keystore
-before any real submission.
+before any real submission. Debug signing is stable across
+builds so install-over keeps app state: the key lives at
+~/.android/debug.keystore (the standard Android debug location,
+generated once, never committed), a legacy build/debug.keystore
+is adopted there on first use, and CI passes
+LAGHU_DEBUG_KEYSTORE_B64 from a secret or caches that file.
+LAGHU_KEYSTORE points at an explicit keystore and a missing
+file fails the build instead of silently changing identity.
+Every build prints the signer certificate fingerprint. The size
+report also breaks native and generated-source bytes down by
+seam (seamNativeBytes, seamGenBytes), so when a size cap moves,
+the growth that caused it is named in the same log.
 
 **iOS or Kotlin Multiplatform?** Refused on purpose. Laghu is
 Android only, ARM64 only, API 29 and up. The correctness claims
