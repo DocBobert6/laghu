@@ -442,7 +442,7 @@ fn collections_ops_filter_map_sort_rows_and_lab_verdicts() {
     for code in ["E3104", "E3105", "E3106", "E3107"] {
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 86);
+    assert_eq!(ERROR_CODE_FIXES.len(), 87);
     // Misuse shapes: sort() on records, sortBy on scalars, impure
     // filter function, mutation in draw.
     let sort_rec = "record Item { id: Int = 0, title: String = \"\", value: Int = 0 } state S { items: List<Item> = [] } screen M(state: S) { column { button(label = \"G\") { state.items.sort() } } }";
@@ -1383,7 +1383,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     assert!(load_program_file("examples/lab.laghu").is_ok());
     // Gallery: every E-code literal in this file has a fix entry,
     // and every entry has non-empty fix text.
-    assert_eq!(ERROR_CODE_FIXES.len(), 86);
+    assert_eq!(ERROR_CODE_FIXES.len(), 87);
     for (code, fix) in ERROR_CODE_FIXES { assert!(!fix.is_empty(), "{}", code); }
     let own = include_str!("main.rs");
     let mut i = 0;
@@ -1409,7 +1409,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     let (c, kt, manifest) = generate(&lab).unwrap();
     assert!(kt.contains("toolchainInfo"));
     assert!(kt.contains("hostShrink=r8"), "Phase 1.4 host diet constant");
-    assert!(kt.contains("galleryCodes=86"));
+    assert!(kt.contains("galleryCodes=87"));
     assert!(kt.contains("toolchainVerdict()"));
     assert!(kt.contains("galleryVerdict()"));
     assert!(kt.contains("hotReloadVerdict()"));
@@ -1440,7 +1440,7 @@ fn checker_depth_phase13_expression_typing() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 86);
+    assert_eq!(ERROR_CODE_FIXES.len(), 87);
     // Previously-C-failing ill-typed snippets now get E-codes.
     let base = "state S { count: Int = 0, name: String = \"x\", flag: Bool = true, ratio: F64 = 1, items: List<Int> = [] } ";
     let screen = |body: &str| format!(
@@ -1580,7 +1580,7 @@ fn facade_extension_points_phase15() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 86);
+    assert_eq!(ERROR_CODE_FIXES.len(), 87);
     let base = "state S { r: String = \"\", n: Int = 0 } ";
     for (src, code) in [
         // widget context
@@ -1595,7 +1595,9 @@ fn facade_extension_points_phase15() {
         (format!("facade fun f() -> String into r effects [block] {} screen M(state: S) {{ column {{ text(state.r) button(label = \"G\") {{ f() }} }} }}", base), "E2301"),
         // non-plain parameter / return
         (format!("facade fun f(xs: List<Int>) -> String into r effects [] {} screen M(state: S) {{ column {{ text(state.r) }} }}", base), "E2301"),
-        (format!("facade fun f() -> F64 into r effects [] {} screen M(state: S) {{ column {{ text(state.r) }} }}", base), "E2301"),
+        // F64 return is declarable (seam 0.2); delivering it into
+        // a String field is the E2303 mismatch.
+        (format!("facade fun f() -> F64 into r effects [] {} screen M(state: S) {{ column {{ text(state.r) }} }}", base), "E2303"),
         // colliding with a compiler intrinsic
         (format!("facade fun notify() -> String into r effects [] {} screen M(state: S) {{ column {{ text(state.r) }} }}", base), "E2301"),
         // call-site typing still applies to facades
@@ -1620,7 +1622,7 @@ fn memory_startup_size_budgets_phase16_17() {
         "nativeSetRMemoryBudget", "nativeSetRStartupBudget"] {
         assert!(kt.contains(needle), "missing {}", needle);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 86);
+    assert_eq!(ERROR_CODE_FIXES.len(), 87);
     // Weather/hello declare no memory/size caps: constants -1.
     for src in [include_str!("../examples/weather.laghu"), include_str!("../examples/hello.laghu")] {
         let prog = check_source(src).expect("checks");
@@ -1723,7 +1725,7 @@ fn phase4_generics_result_modules_ime_security() {
             "{} expected {} got {:?}", file, code, diags.iter().map(|d| d.code).collect::<Vec<_>>());
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 86);
+    assert_eq!(ERROR_CODE_FIXES.len(), 87);
 }
 
 
@@ -2382,4 +2384,74 @@ fn extframe_slider_and_extstats_facade() {
     let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
     let (_c2, kt2, _m2) = generate(&plain).unwrap();
     assert!(!kt2.contains("LaghuExtFrames") && !kt2.contains("SeekBar"));
+}
+
+#[test]
+fn facade_glue_dispatch_for_unknown_names() {
+    // Seam 0.2 (A), on the LaghuAppFacade convention landed on
+    // main (210724e): a facade name the host template does not
+    // implement delegates reflectively to a typed method on an
+    // object named LaghuAppFacade in the app package,
+    // fun <name>(context: Context, ...): <ret>; numeric results
+    // convert through Number, absent glue / missing method /
+    // exception keeps the labelled PARTIAL stub, never a crash
+    // or a fake pass. Known template names (extStats here) stay
+    // on their template implementation. F64 facade returns are
+    // declarable (E2301 allowance) and route the same way.
+    let src = "app \"Media Bench\" package \"app.example.media\" version \"0.2.0\" code 4\nfacade fun extStats() -> String into status effects []\nfacade fun mediaCmd(cmd: String) -> String into mediaStatus effects [io]\nfacade fun mediaPosition() -> Int into resumeMs effects []\nfacade fun mediaPlaying() -> Bool into playing effects []\nfacade fun mediaRate() -> F64 into rate effects []\nstate S { status: String = \"\", mediaStatus: String = \"\", resumeMs: Int = 0, playing: Bool = false, rate: F64 = 0 }\nscreen Main(state: S) { column { button(label = \"Play\") { mediaCmd(\"play\") } button(label = \"Poll\") { mediaPosition() } text(state.mediaStatus) } }";
+    let prog = check_source(src).expect("media facade shape checks");
+    let (_c, kt, _m) = generate(&prog).unwrap();
+    for needle in ["LaghuAppFacade",
+                   "appFacade(context, \"mediaCmd\", arrayOf(cmd), arrayOf(String::class.java))",
+                   "appFacade(context, \"mediaPosition\", arrayOf(), arrayOf())",
+                   "appFacade(context, \"mediaPlaying\"",
+                   "appFacade(context, \"mediaRate\"",
+                   "(appResult as? Number)?.toLong()",
+                   "(appResult as? Number)?.toDouble()",
+                   "(appResult as? Boolean)",
+                   "PARTIAL facade mediaCmd stub-not-implemented (no LaghuAppFacade.mediaCmd in app glue)",
+                   "Persist before draining facade requests",
+                   "return LaghuExtFrames.stats()"] {
+        assert!(kt.contains(needle), "generated host missing {}", needle);
+    }
+    // No second, competing glue convention is emitted.
+    assert!(!kt.contains("LaghuFacadeHandler") && !kt.contains("\".FacadeGlue\""),
+        "competing FacadeGlue convention must not be emitted");
+    // Apps with no facade declaration carry no glue surface.
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, kt2, _m2) = generate(&plain).unwrap();
+    assert!(!kt2.contains("\".LaghuAppFacade\"") && !kt2.contains("appFacade(context,"));
+}
+
+#[test]
+fn pinned_app_deps_txt_validation() {
+    // Seam 0.2 (B): android/deps.txt pins app dependencies, one
+    // per line, geckoview-deps.txt format. Valid file validates
+    // and counts; every malformed shape is E3906 naming the line.
+    let good = "# comment\n\nandroidx.media3:media3-exoplayer:1.8.0 aar 1700000 sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncom.google.guava:guava:33.3.1-android jar 2918070 sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+    assert_eq!(validate_deps_txt(good).expect("valid deps.txt"), 2);
+    for bad in [
+        // wrong field count
+        "androidx.media3:media3-exoplayer:1.8.0 aar 1700000\n",
+        // coordinate not group:artifact:version
+        "media3-exoplayer aar 1700000 sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        // type not aar|jar
+        "androidx.media3:media3-exoplayer:1.8.0 zip 1700000 sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        // size not a positive integer
+        "androidx.media3:media3-exoplayer:1.8.0 aar big sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "androidx.media3:media3-exoplayer:1.8.0 aar 0 sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        // sha not hex64
+        "androidx.media3:media3-exoplayer:1.8.0 aar 1700000 sha256=xyz\n",
+        // duplicate coordinate
+        "a.b:c:1 jar 10 sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\na.b:c:1 jar 10 sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        // comments only: present but pins nothing
+        "# nothing pinned\n",
+    ] {
+        let d = validate_deps_txt(bad).expect_err("malformed deps.txt must be rejected");
+        assert_eq!(d.code, "E3906", "{}", bad);
+    }
+    // Line number points at the offending line.
+    let d = validate_deps_txt("# c\n\na.b:c:1 jar 10 sha256=nope\n").unwrap_err();
+    assert_eq!(d.line, 3);
+    assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == "E3906"));
 }

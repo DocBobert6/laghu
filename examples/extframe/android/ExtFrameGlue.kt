@@ -5,17 +5,37 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Surface
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
 
-// ExtFrame Bench glue (Channel 3L seam 0.1): the app-side producer
-// behind Laghu's generic extFrame slot. Kind is opaque to Laghu:
-// 0 = none (host shows blank glass), 1 = animated test pattern
-// drawn with Canvas into the Surface at about 30 fps,
+// ExtFrame Bench glue (Channel 3L seams 0.1 + 0.2): the app-side
+// producers behind Laghu's generic extFrame slot. Kind is opaque
+// to Laghu: 0 = none (host shows blank glass), 1 = animated test
+// pattern drawn with Canvas into the Surface at about 30 fps,
 // 2 = bundled generated video (assets/testsrc2.mp4) via
-// MediaPlayer looping into the same Surface. Every failure is
-// caught, logged, and kept in the companion status string; detach
-// stops and releases whichever producer is running.
+// MediaPlayer looping into the same Surface, 3 = Media3
+// (headless ExoPlayer, seam 0.2) rendering into the Surface.
+// Every failure is caught, logged, and kept in a status string;
+// detach stops whichever producer is running.
+//
+// Seam 0.2 boundary: Laghu owns policy (playlist index/URI,
+// resumeMs, playIntent) as state and issues commands through the
+// mediaCmd/mediaPosition facades; this glue owns the one
+// ExoPlayer and executes one item at a time. Player events are
+// reported on facade poll (labelled ceiling: no push events into
+// Laghu state in the bench; Phase 1 tuner owns push policy).
+// Background: pause on detach/background is the bench default;
+// the background-playback decision is deferred to Phase 4 and
+// labelled in every status string, not product behaviour.
 class ExtFrameGlue : LaghuExtFrameProducer {
     companion object {
         @Volatile var status: String = "glue idle"
@@ -31,6 +51,14 @@ class ExtFrameGlue : LaghuExtFrameProducer {
         when (kind) {
             1 -> startPattern(surface)
             2 -> startVideo(context, surface)
+            3 -> {
+                // The attach surface is handed to the player for
+                // this attach only; it is never cached across
+                // attaches (the host recreates SurfaceTexture+
+                // Surface on producer switch, seam 0.1.2).
+                Media3Controller.attach(context, surface)
+                status = "glue media3 attached slot=$slot"
+            }
             else -> status = "glue kind=$kind none"
         }
     }
@@ -56,6 +84,12 @@ class ExtFrameGlue : LaghuExtFrameProducer {
             Log.w("ExtFrameGlue", "player release failed: " + e)
         }
         player = null
+        // Media3: pause + clear the video surface. The one player
+        // is kept across producer switches (paused, surface
+        // cleared) and reused per load via setMediaItem, so item
+        // and producer switches leak neither players nor surfaces;
+        // it is released only with the process in this bench.
+        Media3Controller.detach()
     }
 
     private fun startPattern(surface: Surface) {
@@ -152,5 +186,283 @@ class ExtFrameGlue : LaghuExtFrameProducer {
             status = "glue video error " + e.javaClass.simpleName + ":" + e.message
             Log.w("ExtFrameGlue", "video start failed", e)
         }
+    }
+}
+
+// Facade glue (seam 0.2): typed methods on the LaghuAppFacade
+// object Laghu's generated host dispatch reflectively calls for
+// facade names the host template does not implement (the
+// convention from Laghu main: fun <name>(context: Context, ...):
+// <ret>). mediaCmd carries load|<uri>|<startMs>|<play 0/1>, play,
+// pause, seek|<ms>, status and returns the status string;
+// mediaPosition returns the position in ms as a Long for the
+// declared Int. No matching method keeps the host's labelled
+// PARTIAL stub.
+object LaghuAppFacade {
+    fun mediaCmd(context: Context, cmd: String): String =
+        Media3Controller.command(context, cmd)
+
+    fun mediaPosition(context: Context): Long =
+        Media3Controller.positionMs(context)
+}
+
+// The one shared Media3 controller: ExtFrameGlue kind-3
+// attach/detach and LaghuAppFacade commands act on the same player.
+// All player access is serialised onto the main looper (the
+// player's looper); facade dispatch already runs there, extFrame
+// attach/detach may arrive on the GL thread and are posted in
+// order. The attach Surface is never stored in a field.
+object Media3Controller {
+    private const val TAG = "Media3Controller"
+    private val main = Handler(Looper.getMainLooper())
+
+    // Main-thread only.
+    private var player: ExoPlayer? = null
+
+    @Volatile var status: String =
+        "media3 idle (no load yet) background=pause-on-background(bench,Phase4-deferred) events=poll-only(labelled)"
+        private set
+    @Volatile private var lastError: String = ""
+    @Volatile private var positionSnapshotMs: Long = 0
+    @Volatile private var attached: Boolean = false
+    @Volatile private var wantPlay: Boolean = false
+    @Volatile private var currentUri: String = ""
+    // load|<uri>|<startMs>|<play> received while not attached;
+    // applied on the next kind-3 attach. Never plays audio-only
+    // behind another producer.
+    @Volatile private var pendingLoad: String? = null
+
+    fun attach(context: Context, surface: Surface) {
+        runOnMain("attach") {
+            val p = ensurePlayer(context)
+            attached = true
+            p.setVideoSurface(surface)
+            val pending = pendingLoad
+            if (pending != null) {
+                pendingLoad = null
+                applyLoad(pending)
+            } else if (wantPlay && p.currentMediaItem != null &&
+                p.playbackState != Player.STATE_ENDED && lastError.isEmpty()
+            ) {
+                // Background/rotation return: surface re-attached,
+                // resume where Laghu's play intent left it.
+                p.play()
+            }
+            refreshStatus("attach")
+        }
+    }
+
+    fun detach() {
+        runOnMain("detach") {
+            attached = false
+            player?.let { p ->
+                positionSnapshotMs = p.currentPosition
+                p.pause()
+                p.clearVideoSurface()
+            }
+            refreshStatus("detach-paused")
+        }
+    }
+
+    fun command(context: Context, cmd: String): String {
+        runOnMain("cmd") {
+            val parts = cmd.split("|")
+            when (parts.getOrElse(0) { "" }) {
+                "load" -> {
+                    if (parts.size < 4) {
+                        lastError = "malformed load cmd: $cmd"
+                        Log.w(TAG, lastError)
+                    } else if (!attached) {
+                        pendingLoad = cmd
+                        wantPlay = parts[3] == "1"
+                        currentUri = parts[1]
+                    } else {
+                        ensurePlayer(context)
+                        applyLoad(cmd)
+                    }
+                }
+                "play" -> {
+                    wantPlay = true
+                    val p = player
+                    if (attached && p != null) {
+                        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+                        if (lastError.isNotEmpty()) {
+                            // Retry after a labelled error (e.g. the
+                            // missing item): re-prepare, error stays
+                            // visible until a load succeeds.
+                            p.prepare()
+                        }
+                        p.play()
+                    }
+                }
+                "pause" -> {
+                    wantPlay = false
+                    player?.let { p ->
+                        positionSnapshotMs = p.currentPosition
+                        p.pause()
+                    }
+                }
+                "seek" -> {
+                    val ms = (parts.getOrNull(1)?.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                    val pending = pendingLoad
+                    if (pending != null) {
+                        val pp = pending.split("|").toMutableList()
+                        if (pp.size >= 4) {
+                            pp[2] = ms.toString()
+                            pendingLoad = pp.joinToString("|")
+                        }
+                    } else {
+                        player?.seekTo(ms)
+                        positionSnapshotMs = ms
+                    }
+                }
+                "status" -> Unit
+                else -> {
+                    lastError = "unknown media cmd: $cmd"
+                    Log.w(TAG, lastError)
+                }
+            }
+            refreshStatus("cmd:" + parts.getOrElse(0) { "" })
+        }
+        return status
+    }
+
+    fun positionMs(context: Context): Long {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            try {
+                player?.let { positionSnapshotMs = it.currentPosition }
+            } catch (e: Throwable) {
+                lastError = "position read failed " + e.javaClass.simpleName + ":" + e.message
+                Log.w(TAG, "position read failed", e)
+            }
+        }
+        return positionSnapshotMs
+    }
+
+    // Main thread only. One player, reused per load.
+    private fun ensurePlayer(context: Context): ExoPlayer {
+        player?.let { return it }
+        val attrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        // Audio focus handling is ExoPlayer's default via
+        // setAudioAttributes(attrs, handleAudioFocus=true);
+        // becoming-noisy pauses (headphone unplug), labelled.
+        val p = ExoPlayer.Builder(context.applicationContext)
+            .setLooper(Looper.getMainLooper())
+            .setAudioAttributes(attrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+        p.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                lastError = "errorCode=" + error.errorCodeName +
+                    " message=" + (error.message ?: "")
+                Log.w(TAG, "player error " + lastError, error)
+                refreshStatus("player-error")
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) lastError = ""
+                if (playbackState == Player.STATE_ENDED) {
+                    // No auto-advance in glue: Laghu's tuner
+                    // decides next on poll (labelled ceiling).
+                    positionSnapshotMs = p.currentPosition
+                }
+                refreshStatus("state-changed")
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                refreshStatus("playing-changed")
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                refreshStatus("video-size")
+            }
+        })
+        player = p
+        return p
+    }
+
+    // Main thread only; attached. cmd = load|<uri>|<startMs>|<play>
+    private fun applyLoad(cmd: String) {
+        val parts = cmd.split("|")
+        val uri = parts[1]
+        val startMs = (parts[2].toLongOrNull() ?: 0L).coerceAtLeast(0L)
+        val play = parts[3] == "1"
+        wantPlay = play
+        val p = player ?: return
+        if (uri == currentUri && p.currentMediaItem != null && lastError.isEmpty()) {
+            // Same item re-selected (producer switch back, Media3
+            // re-tap): Laghu's resumeMs wins when it names a
+            // position; startMs=0 keeps the player's position so
+            // a switch away and back resumes instead of
+            // restarting (labelled bench rule).
+            if (startMs > 0) p.seekTo(startMs)
+            if (p.playbackState == Player.STATE_ENDED && play) p.seekTo(startMs)
+            if (p.playbackState == Player.STATE_IDLE) p.prepare()
+        } else {
+            currentUri = uri
+            lastError = ""
+            p.setMediaItem(MediaItem.fromUri(uri), startMs)
+            p.prepare()
+        }
+        p.playWhenReady = play
+        positionSnapshotMs = p.currentPosition
+    }
+
+    private fun runOnMain(label: String, block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            try {
+                block()
+            } catch (e: Throwable) {
+                lastError = label + " failed " + e.javaClass.simpleName + ":" + e.message
+                Log.w(TAG, label + " failed", e)
+                refreshStatus(label + "-error")
+            }
+        } else {
+            // Posted in order with other attach/detach/cmd work;
+            // the returned status is the pre-post snapshot and
+            // says so (labelled, never a fake fresh read).
+            main.post {
+                try {
+                    block()
+                } catch (e: Throwable) {
+                    lastError = label + " failed " + e.javaClass.simpleName + ":" + e.message
+                    Log.w(TAG, label + " failed", e)
+                    refreshStatus(label + "-error")
+                }
+            }
+            status = status + " queuedToMain=" + label + "(labelled)"
+        }
+    }
+
+    // Main thread only (listener + runOnMain callers).
+    private fun refreshStatus(action: String) {
+        val p = player
+        val stateName = when (p?.playbackState) {
+            Player.STATE_IDLE -> "IDLE"
+            Player.STATE_BUFFERING -> "BUFFERING"
+            Player.STATE_READY -> "READY"
+            Player.STATE_ENDED -> "ENDED"
+            else -> "NO-PLAYER"
+        }
+        if (p != null) positionSnapshotMs = p.currentPosition
+        val dur = p?.duration ?: C.TIME_UNSET
+        val vs = p?.videoSize
+        status = "media3 action=" + action +
+            " state=" + stateName +
+            " playing=" + (p?.isPlaying ?: false) +
+            " posMs=" + positionSnapshotMs +
+            " durMs=" + (if (dur == C.TIME_UNSET) "unset" else dur.toString()) +
+            " bufferedMs=" + (p?.bufferedPosition ?: 0) +
+            " video=" + (vs?.width ?: 0) + "x" + (vs?.height ?: 0) +
+            " uri=" + currentUri.ifEmpty { "none" } +
+            " attached=" + attached +
+            " wantPlay=" + wantPlay +
+            " pendingLoad=" + (pendingLoad != null) +
+            (if (lastError.isEmpty()) "" else " ERROR " + lastError) +
+            " background=pause-on-background(bench,Phase4-deferred)" +
+            " events=poll-only(labelled)"
     }
 }

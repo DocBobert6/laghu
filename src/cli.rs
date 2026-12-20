@@ -32,6 +32,58 @@ pub(crate) fn extern_source_diags(prog: &Program, laghu_file: &str) -> Vec<Diag>
 }
 
 
+// Pinned app dependencies (seam 0.2): android/deps.txt beside the
+// .laghu source, one dependency per line in the geckoview-deps.txt
+// format `group:artifact:version aar|jar <bytes> sha256=<hex64>`,
+// `#` comments and blank lines allowed. `laghu build` validates
+// every line (E3906, naming the line) and copies the file to
+// gen/deps.txt; build.sh fetches each artifact from Google Maven
+// (Maven Central fallback) and verifies exact size + sha256
+// before use. Versions never float: the pin is the contract.
+pub(crate) fn validate_deps_txt(content: &str) -> Result<usize, Diag> {
+    let fix = "write each line as group:artifact:version aar|jar <bytes> sha256=<64 hex>, e.g. androidx.media3:media3-exoplayer:1.8.0 aar 1700000 sha256=<sha256 of the .aar>";
+    let mut seen: Vec<String> = Vec::new();
+    let mut count = 0usize;
+    for (i, raw) in content.lines().enumerate() {
+        let line_no = i + 1;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let bad = |msg: String| Diag::new("E3906", msg, line_no, 1, fix.to_string());
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() != 4 {
+            return Err(bad(format!("android/deps.txt line {} has {} field(s), expected 4 (group:artifact:version aar|jar <bytes> sha256=<hex64>): {:?}", line_no, fields.len(), line)));
+        }
+        let coord: Vec<&str> = fields[0].split(':').collect();
+        let coord_ok = coord.len() == 3 && coord.iter().all(|part| !part.is_empty()
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')));
+        if !coord_ok {
+            return Err(bad(format!("android/deps.txt line {} coordinate {:?} is not group:artifact:version with plain [A-Za-z0-9._+-] parts", line_no, fields[0])));
+        }
+        if seen.iter().any(|c| c == fields[0]) {
+            return Err(bad(format!("android/deps.txt line {} pins {} twice — one exact version per coordinate, so the fetched set is unambiguous", line_no, fields[0])));
+        }
+        seen.push(fields[0].to_string());
+        if !matches!(fields[1], "aar" | "jar") {
+            return Err(bad(format!("android/deps.txt line {} type {:?} is not aar or jar", line_no, fields[1])));
+        }
+        match fields[2].parse::<u64>() {
+            Ok(n) if n > 0 => {}
+            _ => return Err(bad(format!("android/deps.txt line {} size {:?} is not a positive byte count — build.sh verifies the fetched artifact against it exactly", line_no, fields[2]))),
+        }
+        let sha = fields[3].strip_prefix("sha256=").unwrap_or("");
+        if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(bad(format!("android/deps.txt line {} hash {:?} is not sha256=<64 hex> — build.sh verifies the fetched artifact against it exactly", line_no, fields[3])));
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return Err(Diag::new("E3906",
+            "android/deps.txt pins no dependencies (comments/blank lines only) — a present-but-empty pin file would silently build without the libraries the glue expects".to_string(),
+            1, 1, fix.to_string()));
+    }
+    Ok(count)
+}
+
 pub(crate) fn run(args: &[String]) -> u8 {
     let json = args.iter().any(|a| a == "--json");
     let show_effects = args.iter().any(|a| a == "--effects");
@@ -165,6 +217,26 @@ pub(crate) fn run(args: &[String]) -> u8 {
             let mut files = vec![("native.c".to_string(), c), ("MainActivity.kt".to_string(), kt),
                                  ("AndroidManifest.xml".to_string(), manifest)];
             files.extend(android_files);
+            // Pinned app dependencies (seam 0.2): android/deps.txt
+            // validated (E3906) and copied to gen/deps.txt for
+            // build.sh to fetch + verify. Absent = no app deps.
+            {
+                let dir = std::path::Path::new(file).parent()
+                    .map(|d| d.to_path_buf()).unwrap_or_default();
+                let deps_path = dir.join("android").join("deps.txt");
+                if deps_path.is_file() {
+                    match std::fs::read_to_string(&deps_path) {
+                        Ok(content) => match validate_deps_txt(&content) {
+                            Ok(n) => {
+                                println!("pinned app dependencies: {} (android/deps.txt -> gen/deps.txt)", n);
+                                files.push(("deps.txt".to_string(), content));
+                            }
+                            Err(d) => { print_diags(&[d], &deps_path.to_string_lossy(), json); return 1; }
+                        },
+                        Err(e) => { eprintln!("error[E0000] cannot read {}: {}", deps_path.display(), e); return 2; }
+                    }
+                }
+            }
                 if prog.decls.iter().any(|d| matches!(d, Decl::Facade { name, .. } if name.starts_with("browser"))) {
                     files.push(("engine.txt".to_string(), "gecko org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261214154921\n".to_string()));
                 }

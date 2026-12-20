@@ -96,6 +96,7 @@ pub(crate) const ERROR_CODE_FIXES: &[(&str, &str)] = &[
     ("E3903", "theme = \"material\" is the only preset; declare it once"),
     ("E3904", "app identity: one app declaration; package is dotted lowercase segments; version non-empty; code a positive integer"),
     ("E3905", "tick: one foreground tick per app; sub-second (min 100ms) only with when <boolField>"),
+    ("E3906", "pin each android/deps.txt line as group:artifact:version aar|jar <bytes> sha256=<64 hex> (exact size+hash of the fetched artifact; no floating versions)"),
 ];
 
 pub(crate) fn expr_summary(e: &Expr) -> String {

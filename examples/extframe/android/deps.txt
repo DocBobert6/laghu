@@ -1,0 +1,35 @@
+# Media3 1.8.0 pinned app dependencies for the ExtFrame Bench
+# (Channel 3L seam 0.2): ExoPlayer MP4+MKV playback only
+# (exoplayer/extractor/datasource/common/container/decoder +
+# transitives; no dash/hls/ui/session). Resolved from Google
+# Maven POMs 2026-12-20, highest-version conflict resolution,
+# fetched from dl.google.com/dl/android/maven2 (Maven Central
+# fallback) and verified exact size+sha256 by build.sh.
+# Excluded, labelled: org.jetbrains.kotlin:kotlin-stdlib{,-common}
+# (host stdlib already merged by build.sh) and
+# com.google.guava:listenablefuture:9999.0-empty (empty jar;
+# guava itself defines ListenableFuture).
+# androidx.annotation:annotation:1.6.0 is an empty KMP umbrella
+# jar; its -jvm variant (the Android/JVM classes) is pinned
+# instead, as in geckoview-deps.txt.
+androidx.annotation:annotation-jvm:1.6.0 jar 55218 sha256=60b10b5ef5769b79570172e015b8159405c92f034ba88b9391a977589c9deb4e
+androidx.annotation:annotation-experimental:1.3.1 aar 36833 sha256=e4d49dc3880b7b7437ea54ce71461e02897faa4e1ecc53e63ecadb1a14c20c9c
+androidx.arch.core:core-common:2.1.0 jar 11257 sha256=fe1237bf029d063e7f29fe39aeaf73ef74c8b0a3658486fc29d3c54326653889
+androidx.arch.core:core-runtime:2.1.0 aar 6059 sha256=dd77615bd3dd275afb11b62df25bae46b10b4a117cd37943af45bdcbf8755852
+androidx.collection:collection:1.2.0 jar 40384 sha256=16d77e8c443fa55fe9a6074d00445d520ca5c9f913cefdbf4828356255214e42
+androidx.concurrent:concurrent-futures:1.0.0 jar 25895 sha256=5595a40e278a7b39fa78a09490e3d7f3faa95c7b01447148bd38b5ade0605c35
+androidx.core:core:1.8.0 aar 1077345 sha256=48c64a15ec3eb11bfb33339e5ceb70ec7f821bd2dfa2eb8675ebd5353317e792
+androidx.exifinterface:exifinterface:1.3.6 aar 64328 sha256=1804105e9e05fdd8f760413bad5de498c381aa329f4f9d94c851bc891ac654c6
+androidx.lifecycle:lifecycle-common:2.3.1 jar 23505 sha256=15848fb56db32f4c7cdc72b324003183d52a4884d6bf09be708ac7f587d139b5
+androidx.lifecycle:lifecycle-runtime:2.3.1 aar 11230 sha256=dd294f4a689c71ff877fd41f3b67a3a62f7760d44ce420e6130f1fc3569d8f00
+androidx.media3:media3-common:1.8.0 aar 537540 sha256=001efb6ce0d21965a32c17b9c5be317c07c8722fb680601b19906f64064536b2
+androidx.media3:media3-container:1.8.0 aar 55279 sha256=3860a15aa5b2a2baf2dcde38c3b638a384a84daf4855ac47867714c9dac0368d
+androidx.media3:media3-database:1.8.0 aar 7197 sha256=13bf4ccce6bc9e8ef8e04a62e90fa6c1589b89bee8633f0db9f61ae2c23f6ef6
+androidx.media3:media3-datasource:1.8.0 aar 165781 sha256=9bb676ab1f259b822b30f00755879c6111d7e88466622f9041d588fc7aeb6915
+androidx.media3:media3-decoder:1.8.0 aar 18231 sha256=ffa96597c2418de39d6b24975c788d3aa4bdab00fb89e6b5b22aef2a49a919e8
+androidx.media3:media3-exoplayer:1.8.0 aar 1581021 sha256=606275b20c57e5991834470457a23576ffd0e92db5bfa2a4562ac1782d2166fb
+androidx.media3:media3-extractor:1.8.0 aar 777827 sha256=778312cd8a9975debd50c86a20ae4ed7b0770ff43e9b72acfb6664b6ed36d3ae
+androidx.versionedparcelable:versionedparcelable:1.1.1 aar 31061 sha256=57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4
+com.google.guava:failureaccess:1.0.2 jar 4740 sha256=8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064
+com.google.guava:guava:33.3.1-android jar 2918070 sha256=2c3e41d1b380f2044d257947a3aa82dabf3ae4b978622745254aa18b6cf89ab0
+org.jetbrains:annotations:13.0 jar 17536 sha256=ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478

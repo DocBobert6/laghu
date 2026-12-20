@@ -584,10 +584,10 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             let ret_name = ret.as_ref().map(|r| r.name.as_str());
             if let Some(r) = ret {
                 if r.optional || !r.args.is_empty()
-                    || !matches!(r.name.as_str(), "Int" | "String" | "Bool" | "Unit") {
+                    || !matches!(r.name.as_str(), "Int" | "String" | "Bool" | "F64" | "Unit") {
                     diags.push(Diag::new("E2301",
-                        format!("facade '{}' returns '{}' — a facade result is delivered into a state field by the generated host, and only String/Int/Bool fields have a generated setter in this slice (Unit means no result)", name, r.name),
-                        r.line, r.col, "return String, Int, Bool, or declare no return type for a fire-and-forget facade"));
+                        format!("facade '{}' returns '{}' — a facade result is delivered into a state field by the generated host, and only String/Int/Bool/F64 fields have a generated setter in this slice (Unit means no result)", name, r.name),
+                        r.line, r.col, "return String, Int, Bool, F64, or declare no return type for a fire-and-forget facade"));
                 }
             }
             // Result delivery field (E2303): a value-returning facade
@@ -596,7 +596,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                 (Some("Unit") | None, Some(field)) => {
                     diags.push(Diag::new("E2303",
                         format!("facade '{}' returns no value but declares into {} — there is nothing for the host to deliver into that field", name, field),
-                        *line, *col, "drop the into clause, or give the facade a String/Int/Bool return type"));
+                        *line, *col, "drop the into clause, or give the facade a String/Int/Bool/F64 return type"));
                 }
                 (Some(_), None) => {
                     diags.push(Diag::new("E2303",

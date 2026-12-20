@@ -12,7 +12,7 @@ docs/ERROR-CODES.md. Negative examples: examples/bad-*.laghu.
 
 ## Program shape
 
-Declarations, any order: `app "Name" package "app.example.name" version "1.0.0" code 1` (identity clauses optional; defaults app.laghu.proto + compiler version; JNI names derive from package; custom host sources in sibling `android/*.kt` plus `android/manifest-permissions.xml` / `android/manifest-components.xml` fragments compile/splice with the generated host), `import "rel/path.laghu"`,
+Declarations, any order: `app "Name" package "app.example.name" version "1.0.0" code 1` (identity clauses optional; defaults app.laghu.proto + compiler version; JNI names derive from package; custom host sources in sibling `android/*.kt` plus `android/manifest-permissions.xml` / `android/manifest-components.xml` fragments compile/splice with the generated host; pinned app dependencies in sibling `android/deps.txt`, see facades below), `import "rel/path.laghu"`,
 `module name`, `budget { ... }`, `state Name { field: Type = default, ... }`,
 `record Name { ... }`, `enum Name { A, B }`, `fun`, `draw fun`,
 `task`, `screen Name(state: S) { ... }`, `background name every 3h { ... }`,
@@ -213,8 +213,35 @@ by vendoredCapKb. Facade:
 `facade fun vibrate(ms: Int) -> String into rVibrate effects [io] permission "android.permission.VIBRATE"`
 — declarable effects io wakesRadio gps notifies wakeLock allocate
 (E2301); foreground handler calls only (E2302); into field must
-exist and match return type (E2303); result delivers into the field,
-call returns a placeholder (no synchronous return). Extern:
+exist and match return type String/Int/Bool/F64/Unit (E2303);
+result delivers into the field, call returns a placeholder (no
+synchronous return). Known template names extStats/labDeviceInfo/
+labVibrate/browser* run the host template; every other facade name
+dispatches to app glue: object `LaghuAppFacade` in the app
+package (custom `android/*.kt`) with typed
+`fun <name>(context: Context, ...): <ret>` (String/Long/Boolean/
+Double for String/Int/Bool/F64; numeric results via Number
+toLong/toDouble); absent glue/missing method/exception keeps the
+labelled PARTIAL stub (in-band for String, logged + zero/false
+otherwise), never a crash or fake pass. Host persists state
+before draining, so glue reads current persisted state. Method
+runs synchronously on the host dispatch thread (glue must not
+block); no push events into state — glue reports on facade poll,
+Laghu policy decides. Pinned app dependencies:
+`android/deps.txt` beside the .laghu file, one per line
+`group:artifact:version aar|jar <bytes> sha256=<64 hex>` (# comments
+ok); laghu build validates (E3906, duplicate coordinate or
+comments-only file also E3906) and copies to gen/deps.txt;
+build.sh fetches from Google Maven (dl.google.com/dl/android/
+maven2, Maven Central fallback), verifies exact size+sha256 before
+use (mismatch fails loudly, cache build/deps-cache re-verified),
+merges AAR classes.jar/libs/res/manifest/proguard.txt (dep jars on
+kotlinc classpath + R8 inputs, dep res + R classes, manifests
+merged with ${applicationId} substituted, manifest-named dep
+components kept). Ceilings: no transitive/conflict resolution
+(pin the full set, -jvm variants for empty KMP umbrellas), AAR
+jni/assets not packaged, never pin kotlin-stdlib (host stdlib
+merged). Example: examples/extframe (Media3 1.8.0 pins). Extern:
 `extern "C" fun crc(text: String) -> Int source "native.c"` — plain
 Int/String/Bool/F64 only (E1902), bundled source must exist (E1903),
 handler/task calls only (E1901). Rust via the same C ABI.

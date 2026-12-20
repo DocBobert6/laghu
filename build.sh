@@ -126,88 +126,167 @@ else
     echo "elfAlign: llvm-readelf not found beside clang; alignment unverified" >&2
 fi
 
-# GeckoView facade host (0.23.0 spike, 0.23.1 deps fix): pinned
-# Mozilla AAR + its full runtime dependency set (AndroidX core/
-# annotation/collection/lifecycle/media3, Play Services FIDO,
-# SnakeYAML, Guava, coroutines — see geckoview-deps.txt), merged
-# only when the compiler emitted engine.txt (browser facades).
-# 0.23.0 shipped GeckoView classes without AndroidX and crashed
-# on launch (ClassNotFoundException
-# androidx.core.view.OnApplyWindowInsetsListener).
+# Dependency merging, two pinned sources sharing one path:
+#  - GeckoView facade host (0.23.0 spike, 0.23.1 deps fix): pinned
+#    Mozilla AAR + its full runtime dependency set (see
+#    geckoview-deps.txt), merged only when the compiler emitted
+#    engine.txt (browser facades). 0.23.0 shipped GeckoView
+#    classes without AndroidX and crashed on launch
+#    (ClassNotFoundException
+#    androidx.core.view.OnApplyWindowInsetsListener).
+#  - Pinned app dependencies (seam 0.2): gen/deps.txt, copied by
+#    laghu build from android/deps.txt beside the .laghu source
+#    after E3906 validation. Each artifact is fetched from Google
+#    Maven (dl.google.com/dl/android/maven2), Maven Central
+#    fallback, and verified against its pinned exact size+sha256
+#    before use; a mismatch fails the build loudly. Verified
+#    artifacts cache in build/deps-cache across builds (re-verified
+#    every build). AAR classes.jar/libs/res/manifest/proguard.txt
+#    merge through the same path as the engine deps; AAR jni/ and
+#    assets/ are not packaged (labelled ceiling).
 GECKO_DIR="$HOME/workspace/tools/geckoview/x"
 GECKO_DEPS="$HOME/workspace/tools/geckoview/deps"
 GECKO_CP=""
+APP_DEP_CP=""
 DEP_JARS=()
-DEP_RES=()
 DEP_PKGS=""
-if [ -f "$GEN/engine.txt" ]; then
-    echo "== geckoview engine: $(cat "$GEN/engine.txt")"
-    if [ ! -f "$GECKO_DIR/classes.jar" ]; then
-        echo "error: GeckoView AAR not extracted at $GECKO_DIR (pinned 162.0.20261214154921)" >&2; exit 1
-    fi
-    if [ ! -f "$GECKO_DEPS/core-1.19.1.aar" ]; then
-        echo "error: GeckoView runtime deps not fetched at $GECKO_DEPS (see geckoview-deps.txt)" >&2; exit 1
-    fi
-    GECKO_CP=":$GECKO_DIR/classes.jar"
+HAVE_ENGINE=0; [ -f "$GEN/engine.txt" ] && HAVE_ENGINE=1
+HAVE_DEPS=0; [ -f "$GEN/deps.txt" ] && HAVE_DEPS=1
+if [ "$HAVE_ENGINE" = "1" ] || [ "$HAVE_DEPS" = "1" ]; then
     mkdir -p "$WORK/deps" "$WORK/dep-res"
-    # Extract dep AARs: classes.jar -> dep jar, res/ -> aapt2 input,
-    # manifest -> merge list, proguard.txt -> consumer keep rules.
-    python3 - "$GECKO_DEPS" "$WORK" <<'PYEOF'
+    ENGINE_MANIFEST=""
+    ENGINE_DEP_DIR=""
+    APP_DEP_LIST=""
+    if [ "$HAVE_ENGINE" = "1" ]; then
+        echo "== geckoview engine: $(cat "$GEN/engine.txt")"
+        if [ ! -f "$GECKO_DIR/classes.jar" ]; then
+            echo "error: GeckoView AAR not extracted at $GECKO_DIR (pinned 162.0.20261214154921)" >&2; exit 1
+        fi
+        if [ ! -f "$GECKO_DEPS/core-1.19.1.aar" ]; then
+            echo "error: GeckoView runtime deps not fetched at $GECKO_DEPS (see geckoview-deps.txt)" >&2; exit 1
+        fi
+        GECKO_CP=":$GECKO_DIR/classes.jar"
+        ENGINE_MANIFEST="$GECKO_DIR/AndroidManifest.xml"
+        ENGINE_DEP_DIR="$GECKO_DEPS"
+    fi
+    if [ "$HAVE_DEPS" = "1" ]; then
+        echo "== pinned app dependencies: $GEN/deps.txt"
+        APP_DEP_LIST="$WORK/app-dep-files.txt"
+        python3 - "$GEN/deps.txt" "build/deps-cache" "$APP_DEP_LIST" <<'PYEOF'
+import hashlib,os,sys,urllib.request
+deps_txt,cache,out_list=sys.argv[1],sys.argv[2],sys.argv[3]
+os.makedirs(cache,exist_ok=True)
+bases=["https://dl.google.com/dl/android/maven2","https://repo1.maven.org/maven2"]
+files=[]
+for raw in open(deps_txt):
+    line=raw.strip()
+    if not line or line.startswith("#"): continue
+    coord,ext,size_s,sha_s=line.split()
+    g,a,v=coord.split(":"); size=int(size_s); sha=sha_s[len("sha256="):].lower()
+    path="%s/%s/%s/%s-%s.%s"%(g.replace(".","/"),a,v,a,v,ext)
+    dest=os.path.join(cache,"%s_%s-%s.%s"%(g,a,v,ext))
+    def verified(p):
+        return os.path.exists(p) and os.path.getsize(p)==size and \
+            hashlib.sha256(open(p,"rb").read()).hexdigest()==sha
+    if not verified(dest):
+        data=None; errors=[]
+        for b in bases:
+            try:
+                req=urllib.request.Request(b+"/"+path,headers={"User-Agent":"laghu-build-deps"})
+                data=urllib.request.urlopen(req,timeout=120).read(); break
+            except Exception as e:
+                errors.append("%s: %s"%(b,e))
+        if data is None:
+            sys.exit("error: cannot fetch pinned dependency %s (%s); tried %s"%(coord,path,"; ".join(errors)))
+        got_sha=hashlib.sha256(data).hexdigest()
+        if len(data)!=size or got_sha!=sha:
+            sys.exit("error: pinned dependency %s verification failed: got bytes=%d sha256=%s, pinned bytes=%d sha256=%s (refusing to use it)"%(coord,len(data),got_sha,size,sha))
+        tmp=dest+".tmp"; open(tmp,"wb").write(data); os.replace(tmp,dest)
+    files.append(dest)
+open(out_list,"w").write("\n".join(files)+"\n")
+print("pinned app deps: %d fetched/verified exact size+sha256 (cache %s)"%(len(files),cache))
+PYEOF
+    fi
+    # Extract dep AARs (engine + app): classes.jar -> dep jar,
+    # libs/*.jar -> dep jars, res/ -> aapt2 input, manifest ->
+    # merge list, proguard.txt -> consumer keep rules.
+    python3 - "$ENGINE_DEP_DIR" "$APP_DEP_LIST" "$WORK" <<'PYEOF'
 import zipfile,glob,os,sys,re
-deps,work=sys.argv[1],sys.argv[2]
-pkgs=[]; jars=[]; res=[]
-for f in sorted(glob.glob(deps+"/*.aar")+glob.glob(deps+"/*.jar")):
+engine_dir,app_list,work=sys.argv[1],sys.argv[2],sys.argv[3]
+inputs=[]
+if engine_dir:
+    inputs+=[(f,"engine") for f in sorted(glob.glob(engine_dir+"/*.aar")+glob.glob(engine_dir+"/*.jar"))]
+if app_list:
+    inputs+=[(f.strip(),"app") for f in open(app_list) if f.strip()]
+pkgs=[]; jars=[]; engine_jars=[]; app_jars=[]; res=[]; ignored=[]
+for f,label in inputs:
     base=os.path.basename(f)
+    stem=base.rsplit(".",1)[0]
+    def add_jar(j,label=label):
+        jars.append(j)
+        (engine_jars if label=="engine" else app_jars).append(j)
     if f.endswith(".jar"):
-        jars.append(f); continue
+        add_jar(f); continue
     z=zipfile.ZipFile(f); names=z.namelist()
     if "classes.jar" in names:
-        out=os.path.join(work,"deps",base[:-4]+".jar")
-        open(out,"wb").write(z.read("classes.jar")); jars.append(out)
+        out=os.path.join(work,"deps",stem+".jar")
+        open(out,"wb").write(z.read("classes.jar")); add_jar(out)
     for n in names:
         if n.startswith("libs/") and n.endswith(".jar"):
-            out=os.path.join(work,"deps",base[:-4]+"-"+os.path.basename(n))
-            open(out,"wb").write(z.read(n)); jars.append(out)
+            out=os.path.join(work,"deps",stem+"-"+os.path.basename(n))
+            open(out,"wb").write(z.read(n)); add_jar(out)
     resnames=[n for n in names if n.startswith("res/") and not n.endswith("/")]
     if resnames:
-        rd=os.path.join(work,"dep-res",base[:-4])
+        rd=os.path.join(work,"dep-res",stem)
         for n in resnames:
             p=os.path.join(rd,n[4:]); os.makedirs(os.path.dirname(p),exist_ok=True)
             open(p,"wb").write(z.read(n))
         res.append(rd)
     man=z.read("AndroidManifest.xml").decode("utf8","replace")
     m=re.search(r'package="([^"]+)"',man)
-    if m: pkgs.append(m.group(1))
-    open(os.path.join(work,"deps",base[:-4]+".manifest.xml"),"w").write(man)
+    if m and m.group(1) not in pkgs: pkgs.append(m.group(1))
+    open(os.path.join(work,"deps",stem+".manifest.xml"),"w").write(man)
     if "proguard.txt" in names:
-        open(os.path.join(work,"deps",base[:-4]+".pro"),"wb").write(z.read("proguard.txt"))
+        open(os.path.join(work,"deps",stem+".pro"),"wb").write(z.read("proguard.txt"))
+    for n in names:
+        if (n.startswith("jni/") or n.startswith("assets/")) and not n.endswith("/"):
+            ignored.append(base+":"+n)
 open(os.path.join(work,"dep-jars.txt"),"w").write("\n".join(jars)+"\n")
+open(os.path.join(work,"engine-dep-jars.txt"),"w").write("\n".join(engine_jars)+"\n" if engine_jars else "")
+open(os.path.join(work,"app-dep-jars.txt"),"w").write("\n".join(app_jars)+"\n" if app_jars else "")
 open(os.path.join(work,"dep-res.txt"),"w").write("\n".join(res)+"\n" if res else "")
 open(os.path.join(work,"dep-pkgs.txt"),"w").write(":".join(pkgs))
-print(f"gecko deps: jars={len(jars)} resDirs={len(res)} pkgs={len(pkgs)}")
+print("deps merged: jars=%d (engine=%d app=%d) resDirs=%d pkgs=%d"%(len(jars),len(engine_jars),len(app_jars),len(res),len(pkgs)))
+if ignored:
+    print("deps ceiling: AAR jni/assets not packaged (labelled): %s"%(", ".join(sorted(set(ignored))[:8])))
 PYEOF
     while IFS= read -r j; do [ -n "$j" ] && DEP_JARS+=("$j"); done < "$WORK/dep-jars.txt"
-    # kotlinc classpath: only deps GeckoView's public signatures
-    # expose (core/annotation/collection/lifecycle). Full dep set
-    # on the kotlinc classpath breaks it (FIDO kotlin_module
-    # metadata 2.3.0 vs kotlinc 2.0); R8 gets every dep jar below.
-    for j in "${DEP_JARS[@]}"; do
-        case "$(basename "$j")" in
-            core-1.19.1.jar|annotation-jvm-*.jar|collection-jvm-*.jar|lifecycle-common-jvm-*.jar)
-                GECKO_CP="$GECKO_CP:$j" ;;
-        esac
-    done
+    if [ "$HAVE_ENGINE" = "1" ]; then
+        # kotlinc classpath: only engine deps GeckoView's public
+        # signatures expose (core/annotation/collection/lifecycle).
+        # Full engine dep set on the kotlinc classpath breaks it
+        # (FIDO kotlin_module metadata 2.3.0 vs kotlinc 2.0); R8
+        # gets every dep jar below. App deps all go on the
+        # classpath: app glue compiles against them.
+        while IFS= read -r j; do
+            case "$(basename "$j")" in
+                core-1.19.1.jar|annotation-jvm-*.jar|collection-jvm-*.jar|lifecycle-common-jvm-*.jar)
+                    GECKO_CP="$GECKO_CP:$j" ;;
+            esac
+        done < "$WORK/engine-dep-jars.txt"
+    fi
+    while IFS= read -r j; do [ -n "$j" ] && APP_DEP_CP="$APP_DEP_CP:$j"; done < "$WORK/app-dep-jars.txt"
     DEP_PKGS="$(cat "$WORK/dep-pkgs.txt")"
-    # Merge GeckoView + dep AAR manifests into generated manifest:
-    # application children (child-process services, providers,
-    # meta-data), uses-permission/permission deduped,
-    # ${applicationId} substituted, tools: attrs stripped,
+    # Merge engine + dep AAR manifests into generated manifest:
+    # application children (services, providers, meta-data),
+    # uses-permission/permission deduped, ${applicationId}
+    # substituted with the app package, tools: attrs stripped,
     # duplicate providers merged by name (androidx-startup).
-    python3 - "$GEN/AndroidManifest.xml" "$GECKO_DIR/AndroidManifest.xml" "$WORK/deps" <<'PYEOF'
+    python3 - "$GEN/AndroidManifest.xml" "$ENGINE_MANIFEST" "$WORK/deps" <<'PYEOF'
 import re,sys,glob,os
 gen_path=sys.argv[1]; gen=open(gen_path).read()
-app_id="$(sed -n 's/.*package="\([^"]*\)".*/\1/p' "$GEN/AndroidManifest.xml" | head -1)"
-[ -n "$app_id" ] || app_id="app.laghu.proto"
+m=re.search(r'package="([^"]+)"',gen)
+app_id=m.group(1) if m else "app.laghu.proto"
 def children(man):
     m=re.search(r'<application[^>]*>(.*)</application>',man,re.S)
     return m.group(1) if m else ""
@@ -216,15 +295,11 @@ def top(man,tag):
 merged_app=""; seen_comp=set(); providers={}
 def add_app(fragment):
     global merged_app
-    # split top-level elements crudely by known component tags
-    parts=re.findall(r'<(activity|service|receiver|provider|meta-data|activity-alias)\b.*?(?:/>|</\1>)',fragment,re.S)
-    # re-find with full text
     for m in re.finditer(r'<(activity|service|receiver|provider|meta-data|activity-alias)\b[^>]*(?:/>|>.*?</\1>)',fragment,re.S):
         el=m.group(0); tag=m.group(1)
         name=re.search(r'android:name="([^"]+)"',el)
         key=(tag,name.group(1) if name else el[:60])
         if tag=="provider" and key in providers:
-            # merge meta-data children into existing provider
             metas=re.findall(r'<meta-data\b[^>]*/>',el)
             idx=providers[key]
             for meta in metas:
@@ -238,7 +313,9 @@ def add_app(fragment):
         merged_app+=el+"\n"
 perms=set(re.findall(r'<uses-permission android:name="([^"]+)"',gen))
 extra_top=""
-for path in [sys.argv[2]]+sorted(glob.glob(sys.argv[3]+"/*.manifest.xml")):
+paths=[sys.argv[2]] if sys.argv[2] else []
+paths+=sorted(glob.glob(sys.argv[3]+"/*.manifest.xml"))
+for path in paths:
     man=open(path).read().replace("${applicationId}",app_id)
     man=re.sub(r'\s+tools:[a-zA-Z]+="[^"]*"','',man)
     add_app(children(man))
@@ -253,7 +330,7 @@ gen=gen.replace("</application>",merged_app+"</application>",1)
 if extra_top:
     gen=gen.replace("<application",extra_top+"<application",1)
 open(gen_path,"w").write(gen)
-print("manifest merge: components=%d permissions=%d"%(len(seen_comp),len(perms)))
+print("manifest merge: components=%d permissions=%d appId=%s"%(len(seen_comp),len(perms),app_id))
 PYEOF
 fi
 echo "== kotlin host"
@@ -262,7 +339,7 @@ echo "== kotlin host"
 KT_SOURCES=("$GEN/MainActivity.kt")
 for kt in "$GEN"/android/*.kt; do [ -e "$kt" ] && KT_SOURCES+=("$kt"); done
 echo "kotlin sources: ${#KT_SOURCES[@]}"
-"$KOTLINC" -classpath "$ANDROID_JAR$GECKO_CP" -d "$WORK/classes.jar" "${KT_SOURCES[@]}"
+"$KOTLINC" -classpath "$ANDROID_JAR$GECKO_CP$APP_DEP_CP" -d "$WORK/classes.jar" "${KT_SOURCES[@]}"
 
 echo "== package"
 # Generated resources (widget layout/metadata) when the app declares them.
@@ -272,9 +349,11 @@ if [ -d "$GEN/res" ]; then
     RES_ARGS=("$WORK/res.zip")
 fi
 AAPT_EXTRA=()
-if [ -f "$GEN/engine.txt" ]; then
-    "$BT/aapt2" compile --dir "$GECKO_DIR/res" -o "$WORK/gecko-res.zip"
-    RES_ARGS+=("$WORK/gecko-res.zip")
+if [ "$HAVE_ENGINE" = "1" ] || [ "$HAVE_DEPS" = "1" ]; then
+    if [ "$HAVE_ENGINE" = "1" ]; then
+        "$BT/aapt2" compile --dir "$GECKO_DIR/res" -o "$WORK/gecko-res.zip"
+        RES_ARGS+=("$WORK/gecko-res.zip")
+    fi
     i=0
     while IFS= read -r rd; do
         [ -n "$rd" ] || continue
@@ -284,12 +363,14 @@ if [ -f "$GEN/engine.txt" ]; then
     done < "$WORK/dep-res.txt"
     # R classes for dep packages (androidx.core.R etc.) referenced
     # by dep bytecode; generated, compiled, fed to R8 below.
-    mkdir -p "$WORK/rgen"
-    AAPT_EXTRA=(--extra-packages "$DEP_PKGS" --java "$WORK/rgen")
+    if [ -n "$DEP_PKGS" ]; then
+        mkdir -p "$WORK/rgen"
+        AAPT_EXTRA=(--extra-packages "$DEP_PKGS" --java "$WORK/rgen")
+    fi
 fi
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$ANDROID_JAR" --manifest "$GEN/AndroidManifest.xml" "${AAPT_EXTRA[@]}" "${RES_ARGS[@]}"
 R_JAR=""
-if [ -f "$GEN/engine.txt" ]; then
+if [ -d "$WORK/rgen" ] && [ -n "$(find "$WORK/rgen" -name '*.java' -print -quit)" ]; then
     find "$WORK/rgen" -name '*.java' > "$WORK/rgen.txt"
     mkdir -p "$WORK/rclasses"
     javac -source 8 -target 8 -nowarn -d "$WORK/rclasses" @"$WORK/rgen.txt"
@@ -329,30 +410,45 @@ for comp in LaghuWidgetProvider LaghuRefreshJob ReloadActivity; do
         echo "-keep class $PKG.$comp { *; }" >> "$WORK/r8-keep.pro"
     fi
 done
-if [ -f "$GEN/engine.txt" ]; then
-    cat "$GECKO_DIR/proguard.txt" >> "$WORK/r8-keep.pro" || true
+if [ "$HAVE_ENGINE" = "1" ] || [ "$HAVE_DEPS" = "1" ]; then
+    if [ "$HAVE_ENGINE" = "1" ]; then
+        cat "$GECKO_DIR/proguard.txt" >> "$WORK/r8-keep.pro" || true
+    fi
     for pro in "$WORK"/deps/*.pro; do [ -e "$pro" ] && cat "$pro" >> "$WORK/r8-keep.pro"; done
+    # Manifest-named dep components (providers/services/receivers
+    # merged from dep AAR manifests) are reached by name, not by
+    # bytecode reachability: keep each fully-qualified component
+    # class outside the app package.
+    python3 - "$GEN/AndroidManifest.xml" "$PKG" >> "$WORK/r8-keep.pro" <<'PYEOF'
+import re,sys
+man=open(sys.argv[1]).read(); pkg=sys.argv[2]
+seen=set()
+for m in re.finditer(r'<(activity|service|receiver|provider|activity-alias)\b[^>]*android:name="([^"]+)"',man):
+    name=m.group(2)
+    if "." in name and not name.startswith(pkg+".") and name not in seen:
+        seen.add(name)
+        print("-keep class %s { *; }"%(name,))
+PYEOF
     cat >> "$WORK/r8-keep.pro" <<'PROEOF'
--keep class org.mozilla.** { *; }
-# Manifest-named dep components + startup/profileinstaller entry
-# points reached by name; everything else AndroidX/Play/media3 is
-# retained by reachability from the kept Mozilla classes.
--keep class androidx.startup.InitializationProvider { *; }
--keep class androidx.profileinstaller.ProfileInstallReceiver { *; }
--keep class androidx.core.app.CoreComponentFactory { *; }
--keep class com.google.android.gms.common.api.GoogleApiActivity { *; }
--keep class * extends androidx.startup.Initializer { *; }
--dontwarn org.mozilla.**
 -dontwarn androidx.**
 -dontwarn com.google.**
--dontwarn org.yaml.**
--dontwarn org.webrtc.**
 -dontwarn kotlinx.**
 -dontwarn org.jspecify.**
 -dontwarn org.checkerframework.**
 -dontwarn com.google.errorprone.**
 -dontwarn javax.annotation.**
 PROEOF
+    if [ "$HAVE_ENGINE" = "1" ]; then
+        cat >> "$WORK/r8-keep.pro" <<'PROEOF'
+-keep class org.mozilla.** { *; }
+-keep class * extends androidx.startup.Initializer { *; }
+-dontwarn org.mozilla.**
+-dontwarn org.yaml.**
+-dontwarn org.webrtc.**
+PROEOF
+    elif grep -q '^androidx\.startup:' "$GEN/deps.txt"; then
+        echo '-keep class * extends androidx.startup.Initializer { *; }' >> "$WORK/r8-keep.pro"
+    fi
 fi
 echo "== r8 shrink host (no obfuscation, keep $PKG.** + native, min-api 29, $R8_SOURCE)"
 java -cp "$R8_JAR" com.android.tools.r8.R8 --release --min-api 29 \
@@ -392,6 +488,24 @@ if [ -f "$GEN/engine.txt" ]; then
     done
     echo "engine deps guard: androidx/core+lifecycle+media3, fido, snakeyaml defined in dex"
 fi
+if [ "$HAVE_DEPS" = "1" ]; then
+    if grep -q 'media3-exoplayer' "$GEN/deps.txt" \
+       && ! grep -q "Class descriptor.*'Landroidx/media3/exoplayer/ExoPlayer;'" "$WORK/dexdump.txt"; then
+        echo "error: R8 shrink dropped pinned dependency androidx/media3/exoplayer/ExoPlayer" >&2
+        exit 1
+    fi
+    echo "pinned deps guard: $(grep -cvE '^#|^$' "$GEN/deps.txt") pinned dependencies merged$(grep -q 'media3-exoplayer' "$GEN/deps.txt" && echo ', ExoPlayer defined in dex')"
+fi
+# App-glue classes are reached reflectively by name (ExtFrameGlue
+# seam 0.1, LaghuAppFacade seam 0.2): if the app ships one, it must
+# survive the shrink under its real name.
+for glue in ExtFrameGlue LaghuAppFacade; do
+    if [ -d "$GEN/android" ] && grep -rEq "(class|object) $glue" "$GEN/android" \
+       && ! grep -q "Class descriptor.*'L$(echo "$PKG" | tr . /)/$glue;'" "$WORK/dexdump.txt"; then
+        echo "error: R8 shrink dropped app glue class $glue" >&2
+        exit 1
+    fi
+done
 if [ "$AAB" = "1" ]; then
     # Proto-format resources for the bundle: same manifest and res
     # inputs as base.apk, emitted as protobuf for bundletool/Play.

@@ -166,9 +166,12 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
     out.push_str("            else -> Log.w(\"LaghuFacade\", \"unknown facade request: \" + parts[0])\n");
     out.push_str("        }\n    }\n\n");
     out.push_str("    // LaghuFacade: the generated host implementation slot, one\n");
-    out.push_str("    // function per declared facade. Real implementations for new\n");
-    out.push_str("    // platform surfaces land in this generated host template\n");
-    out.push_str("    // library; unknown names stay labelled stubs (PARTIAL).\n");
+    out.push_str("    // function per declared facade. Known template names\n");
+    out.push_str("    // (extStats, labDeviceInfo, labVibrate, browser*) run the\n");
+    out.push_str("    // host template implementation; every other name\n");
+    out.push_str("    // dispatches to app glue (LaghuAppFacade) and\n");
+    out.push_str("    // keeps the labelled PARTIAL stub when glue is absent,\n");
+    out.push_str("    // returns null, or throws.\n");
     out.push_str("    object LaghuFacade {\n");
     if gen.facades.iter().any(|f| f.0.starts_with("browser")) {
         out.push_str(BROWSER_FACADE_STATE);

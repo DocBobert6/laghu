@@ -1018,11 +1018,13 @@ and return a placeholder; delivery into the `into` field is the
 result, so draw reads the field. Declarable effects are `io`,
 `wakesRadio`, `gps`, `notifies`, `wakeLock`, `allocate` (E2301 for
 anything else); calls belong in foreground handlers (E2302); the
-`into` field must exist and match the return type (E2303). Ceilings,
-labelled: no synchronous return value. A facade the host template
+`into` field must exist and match the return type (E2303); return
+types are `String`, `Int`, `Bool`, `F64`, or Unit. Ceilings,
+labelled: no synchronous return value into Laghu — delivery into
+the `into` field is the result. A facade the host template
 does not implement delegates to the app's own glue: an object named
 `LaghuAppFacade` in the app package, shipped as custom
-`android/*.kt`, with a matching `fun <name>(context, ...)` — the
+`android/*.kt`, with a matching typed `fun <name>(context, ...)` — the
 same reflective convention as `ExtFrameGlue`. The host persists
 state before draining facade requests, so glue reads the current
 persisted state value. No matching glue delivers a labelled stub
@@ -1060,6 +1062,53 @@ screen Main(state: S) {
 browser spike hosts GeckoView this way): Laghu owns chrome, tabs,
 and history as state values; the engine renders pages. It is never
 a Laghu web engine.
+
+App glue facades: a facade name the host template does not
+implement dispatches to app glue. Known template names are
+`extStats`, `labDeviceInfo`, `labVibrate`, and `browser*`; every
+other declared name calls a typed method on an object named
+`LaghuAppFacade` in the app package (custom `android/*.kt` source
+beside the `.laghu` file): `fun <name>(context: Context, ...): <ret>`
+with the declared plain types (`String`/`Long`/`Boolean`/`Double`
+for `String`/`Int`/`Bool`/`F64`). Numeric results convert through
+`Number` (`toLong`/`toDouble`). Absent glue, a missing method, or
+an exception keeps the labelled `PARTIAL ... stub-not-implemented`
+result — in-band for `String`, a zero/false value for
+numeric/Bool/Unit (logged as unavailable) — never a crash, never a
+fake pass. The host persists state before draining facade
+requests, so glue reads the current persisted state value. Laghu
+owns policy as state values and issues commands; glue owns the
+platform object and executes. Ceilings, labelled: the method runs
+synchronously on the host dispatch thread, so glue must not block
+(post its own work); there are no push events into Laghu state —
+glue reports on facade poll, and the app decides what a reported
+state means.
+
+Pinned app dependencies: when glue needs a library, pin it in
+`android/deps.txt` beside the `.laghu` file, one dependency per
+line in the `geckoview-deps.txt` format
+`group:artifact:version aar|jar <bytes> sha256=<64 hex>`, with
+`#` comments allowed. `laghu build` validates every line (E3906,
+naming the line; a duplicate coordinate or a comments-only file
+is also E3906) and copies it to `gen/deps.txt`. `build.sh`
+fetches each artifact from Google Maven
+(`dl.google.com/dl/android/maven2`), Maven Central as fallback,
+verifies the exact pinned size and sha256 before use (a mismatch
+fails the build loudly; verified artifacts cache in
+`build/deps-cache` and are re-verified every build), and merges
+AAR `classes.jar`/`libs`/`res`/manifest/`proguard.txt` through
+the same path as the engine dependencies: dep jars on the
+kotlinc classpath (glue compiles against them) and R8 inputs,
+dep resources compiled with R classes generated, dep manifests
+merged (`${applicationId}` substituted), manifest-named dep
+components kept through the shrink. Ceilings, labelled: no
+transitive resolution and no version-conflict resolution — pin
+the full set yourself, including `-jvm` variants where a KMP
+umbrella jar is empty (as `geckoview-deps.txt` does for
+annotation/collection/lifecycle); AAR `jni/` and `assets/` are
+not packaged; do not pin `kotlin-stdlib` (the host stdlib is
+already merged). The ExtFrame Bench pins Media3 1.8.0 this way
+in `examples/extframe/android/deps.txt`.
 
 ## 17. Extern: C and Rust through the C ABI
 
@@ -1375,6 +1424,7 @@ state-field stubs). The repairs that matter most, by pillar:
 | E3801 | cleartext HTTP | https, or `allowCleartext "reason"` |
 | E3901/E3902 | IME/a11y argument values | declared values; customAction on buttons, distinct focusOrder |
 | E3903 | unknown or repeated theme preset | `theme = "material"` once, or no declaration |
+| E3904–E3906 | app identity / tick / pinned deps | dotted package, positive code; one tick; `android/deps.txt` lines pinned exact (size+sha256) |
 
 A type error names both types and the position; there is no
 implicit conversion to hide behind (templates join strings, section
@@ -1429,7 +1479,10 @@ background GPS. Cross-platform, server, launcher, and accessibility-
 service use are out of scope; the language is Android-only.
 
 Ceilings that are labelled rather than hidden: facade results
-deliver into fields (no synchronous return); the dictionary fallback
+deliver into fields (no synchronous return, no push events —
+app glue reports on facade poll); pinned app dependencies are
+fetched and verified exact but never resolved transitively, and
+AAR `jni/`/`assets/` are not packaged; the dictionary fallback
 for generics with no concrete instantiation supports only return,
 equality, and passing on; Map/Set support exactly the shapes in
 section 5; one background and one Int channel per app, multiple named widgets;

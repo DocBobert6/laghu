@@ -1,10 +1,24 @@
-// ExtFrame Bench — Channel 3L Phase 0 seam 0.1 proof app.
-// A live external frame (test pattern or bundled generated video)
-// composited inside Laghu's GLES canvas through the minimal CRT
-// chain. Producer kinds: 0=none (blank glass), 1=pattern, 2=video.
-// Frame measurement: Read stats delivers extFrames, timestamp,
-// drawMs avg/max/p95 and aperture px into the status field.
-app "ExtFrame Bench" package "app.laghu.extframe" version "0.1.2" code 3
+// ExtFrame Bench — Channel 3L Phase 0 seam 0.1 + 0.2 proof app.
+// A live external frame composited inside Laghu's GLES canvas
+// through the minimal CRT chain. Producer kinds: 0=none (blank
+// glass), 1=pattern, 2=video (MediaPlayer, generated testsrc2),
+// 3=Media3 (headless ExoPlayer in app glue, seam 0.2).
+//
+// Seam 0.2 policy lives here, in Laghu state: itemIndex/itemUri,
+// resumeMs, playIntent, mediaStatus. The playlist is three
+// generated items: 0 asset:///testsrc2.mp4 (MP4), 1
+// asset:///bars.mkv (MKV, generated smptebars + sine tone), 2
+// asset:///missing-generated.mp4 (deliberately absent: the error
+// item). Next/Prev wrap 0..2, reset resumeMs, derive the URI in
+// Laghu, and issue load through the mediaCmd facade; the glue
+// executes one item at a time and reports state back into
+// mediaStatus. mediaPosition polls the player position into
+// resumeMs (typed Int conversion through the glue dispatch).
+// Player events are delivered on facade poll in this bench
+// (labelled ceiling: no push events; Phase 1 tuner owns policy).
+// Background behaviour: pause on background (bench default;
+// background-playback decision deferred to Phase 4, labelled).
+app "ExtFrame Bench" package "app.laghu.extframe" version "0.2.0" code 4
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -13,10 +27,18 @@ budget {
     handlerAllocBudgetBytes = 1048576,
     frameAllocBudgetBytes = 262144,
     coldStartCapMs = 2000,
-    apkCapKb = 1024,
+    // Raised deliberately for seam 0.2: Media3 1.8.0 dex
+    // (exoplayer/extractor/datasource/common/container/decoder
+    // + AndroidX/guava transitives, pinned in android/deps.txt)
+    // does not fit the 0.1 bench's 1024 KB cap (local build
+    // measured 1215 KB). Final APK size is reported from the
+    // verified CI artifact, not estimated here.
+    apkCapKb = 2048,
     nativeLibCapKb = 256
 }
 facade fun extStats() -> String into status effects []
+facade fun mediaCmd(cmd: String) -> String into mediaStatus effects [io]
+facade fun mediaPosition() -> Int into resumeMs effects []
 state ExtFrameState {
     producer: Int = 1,
     crop: F64 = 0,
@@ -24,27 +46,93 @@ state ExtFrameState {
     curv: F64 = 0,
     vig: F64 = 0,
     continuous: Bool = false,
-    status: String = "stats not read yet"
+    status: String = "stats not read yet",
+    itemIndex: Int = 0,
+    itemUri: String = "asset:///testsrc2.mp4",
+    resumeMs: Int = 0,
+    playIntent: Bool = true,
+    mediaStatus: String = "media not loaded yet"
+}
+fun uriFor(index: Int) -> String {
+    if (index == 1) { return "asset:///bars.mkv" }
+    if (index == 2) { return "asset:///missing-generated.mp4" }
+    return "asset:///testsrc2.mp4"
+}
+fun loadCurrent(inout state: ExtFrameState) {
+    state.itemUri = uriFor(state.itemIndex)
+    var play = 0
+    if (state.playIntent) { play = 1 }
+    mediaCmd("load|${state.itemUri}|${state.resumeMs}|${play}")
+}
+fun selectProducer(inout state: ExtFrameState, kind: Int) {
+    state.producer = kind
+    if (kind == 3) { loadCurrent(state) }
+}
+fun nextItem(inout state: ExtFrameState) {
+    state.itemIndex = state.itemIndex + 1
+    if (state.itemIndex > 2) { state.itemIndex = 0 }
+    state.resumeMs = 0
+    loadCurrent(state)
+}
+fun prevItem(inout state: ExtFrameState) {
+    state.itemIndex = state.itemIndex - 1
+    if (state.itemIndex < 0) { state.itemIndex = 2 }
+    state.resumeMs = 0
+    loadCurrent(state)
+}
+fun playMedia(inout state: ExtFrameState) {
+    state.playIntent = true
+    mediaCmd("play")
+}
+fun pauseMedia(inout state: ExtFrameState) {
+    state.playIntent = false
+    // Pending queue drains in order: position poll delivers into
+    // resumeMs first, then pause executes and reports status.
+    mediaPosition()
+    mediaCmd("pause")
+}
+fun seekForward(inout state: ExtFrameState) {
+    state.resumeMs = state.resumeMs + 10000
+    mediaCmd("seek|${state.resumeMs}")
+}
+fun pollMedia(inout state: ExtFrameState) {
+    mediaPosition()
+    mediaCmd("status")
 }
 screen Home(state: ExtFrameState) {
     column {
-        text("ExtFrame Bench 0.1.2", size = 24)
-        text("Producer: ${state.producer} (0 none, 1 pattern, 2 video)")
+        text("ExtFrame Bench 0.2.0", size = 24)
+        text("Producer: ${state.producer} (0 none, 1 pattern, 2 video, 3 Media3)")
         canvas(label = "External frame aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous)
         }
         row {
-            button(label = "Producer: None") { state.producer = 0 }
-            button(label = "Producer: Pattern") { state.producer = 1 }
-            button(label = "Producer: Video") { state.producer = 2 }
+            button(label = "Producer: None") { selectProducer(state, 0) }
+            button(label = "Producer: Pattern") { selectProducer(state, 1) }
         }
+        row {
+            button(label = "Producer: Video") { selectProducer(state, 2) }
+            button(label = "Producer: Media3") { selectProducer(state, 3) }
+        }
+        text("Item ${state.itemIndex}/2 ${state.itemUri} resumeMs=${state.resumeMs} playIntent=${state.playIntent}", size = 12)
+        row {
+            button(label = "Play") { playMedia(state) }
+            button(label = "Pause") { pauseMedia(state) }
+            button(label = "Prev item") { prevItem(state) }
+            button(label = "Next item") { nextItem(state) }
+        }
+        row {
+            button(label = "Seek +10s") { seekForward(state) }
+            button(label = "Poll status") { pollMedia(state) }
+            button(label = "Read stats") { extStats() }
+        }
+        text("Media: ${state.mediaStatus}", size = 12)
         slider(label = "Scanlines", bind = state.scan, min = 0, max = 1)
         slider(label = "Curvature", bind = state.curv, min = 0, max = 1)
         slider(label = "Vignette", bind = state.vig, min = 0, max = 1)
         slider(label = "Crop", bind = state.crop, min = 0, max = 0.9)
         switch(label = "Continuous rendering (declared)", bind = state.continuous) { state.continuous = state.continuous == false }
-        button(label = "Read stats") { extStats() }
         text("Stats: ${state.status}", size = 12)
-        text("Minimal CRT chain (curvature, scanlines, vignette) labelled; video is generated testsrc2 640x480.", size = 12)
+        text("Minimal CRT chain labelled; media is generated (testsrc2 MP4, smptebars MKV, one deliberately missing item). Events arrive on Poll status (labelled ceiling); background pauses (Phase 4 decision deferred).", size = 12)
     }
 }
