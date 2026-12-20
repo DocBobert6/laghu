@@ -128,8 +128,43 @@ pub(crate) fn run(args: &[String]) -> u8 {
             if let Err(e) = std::fs::create_dir_all(&outdir) {
                 eprintln!("error[E0000] cannot create {}: {}", outdir, e); return 2;
             }
+            // Custom host sources (0.29.0): android/*.kt beside the
+            // .laghu source compile with the generated host;
+            // android/manifest-permissions.xml and
+            // android/manifest-components.xml splice into the
+            // generated manifest. Absent android/ = unchanged build.
+            let (manifest, android_files) = {
+                let dir = std::path::Path::new(file).parent()
+                    .map(|d| d.to_path_buf()).unwrap_or_default();
+                let adir = dir.join("android");
+                let mut extra: Vec<(String, String)> = Vec::new();
+                let mut manifest = manifest;
+                if adir.is_dir() {
+                    let read_frag = |name: &str| std::fs::read_to_string(adir.join(name)).unwrap_or_default();
+                    manifest = apply_manifest_fragments(&manifest,
+                        &read_frag("manifest-permissions.xml"),
+                        &read_frag("manifest-components.xml"));
+                    let mut names: Vec<String> = std::fs::read_dir(&adir)
+                        .map(|rd| rd.filter_map(|e| e.ok())
+                            .map(|e| e.file_name().to_string_lossy().to_string())
+                            .filter(|n| n.ends_with(".kt")).collect())
+                        .unwrap_or_default();
+                    names.sort();
+                    for n in names {
+                        match std::fs::read_to_string(adir.join(&n)) {
+                            Ok(content) => extra.push((format!("android/{}", n), content)),
+                            Err(e) => { eprintln!("error[E0000] cannot read android/{}: {}", n, e); return 2; }
+                        }
+                    }
+                    if !extra.is_empty() {
+                        println!("custom host sources: {} android/*.kt", extra.len());
+                    }
+                }
+                (manifest, extra)
+            };
             let mut files = vec![("native.c".to_string(), c), ("MainActivity.kt".to_string(), kt),
                                  ("AndroidManifest.xml".to_string(), manifest)];
+            files.extend(android_files);
                 if prog.decls.iter().any(|d| matches!(d, Decl::Facade { name, .. } if name.starts_with("browser"))) {
                     files.push(("engine.txt".to_string(), "gecko org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261214154921\n".to_string()));
                 }

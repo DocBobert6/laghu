@@ -83,7 +83,7 @@ pub(crate) enum Decl {
     // lines rendered from the persisted state value (spec §7.6).
     Widget { name: String, body: Vec<UiNode>, line: usize, col: usize },
     // `app "Laghu Lab"` — display label (default: "<FirstScreen> (Laghu)").
-    App { label: String },
+    App { label: String, package: Option<String>, version_name: Option<String>, version_code: Option<i64>, line: usize, col: usize },
     // `theme = "material"` — opt-in Material-like preset for the
     // generated host (colours, shape, type scale). Host styling
     // only; no Material library is linked. Unknown or repeated

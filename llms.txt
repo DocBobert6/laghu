@@ -12,7 +12,7 @@ docs/ERROR-CODES.md. Negative examples: examples/bad-*.laghu.
 
 ## Program shape
 
-Declarations, any order: `app "Name"`, `import "rel/path.laghu"`,
+Declarations, any order: `app "Name" package "app.example.name" version "1.0.0" code 1` (identity clauses optional; defaults app.laghu.proto + compiler version; JNI names derive from package; custom host sources in sibling `android/*.kt` plus `android/manifest-permissions.xml` / `android/manifest-components.xml` fragments compile/splice with the generated host), `import "rel/path.laghu"`,
 `module name`, `budget { ... }`, `state Name { field: Type = default, ... }`,
 `record Name { ... }`, `enum Name { A, B }`, `fun`, `draw fun`,
 `task`, `screen Name(state: S) { ... }`, `background name every 3h { ... }`,

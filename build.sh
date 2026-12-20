@@ -206,7 +206,8 @@ PYEOF
     python3 - "$GEN/AndroidManifest.xml" "$GECKO_DIR/AndroidManifest.xml" "$WORK/deps" <<'PYEOF'
 import re,sys,glob,os
 gen_path=sys.argv[1]; gen=open(gen_path).read()
-app_id="app.laghu.proto"
+app_id="$(sed -n 's/.*package="\([^"]*\)".*/\1/p' "$GEN/AndroidManifest.xml" | head -1)"
+[ -n "$app_id" ] || app_id="app.laghu.proto"
 def children(man):
     m=re.search(r'<application[^>]*>(.*)</application>',man,re.S)
     return m.group(1) if m else ""
@@ -256,7 +257,12 @@ print("manifest merge: components=%d permissions=%d"%(len(seen_comp),len(perms))
 PYEOF
 fi
 echo "== kotlin host"
-"$KOTLINC" -classpath "$ANDROID_JAR$GECKO_CP" -d "$WORK/classes.jar" "$GEN/MainActivity.kt"
+# Custom host sources (0.29.0): android/*.kt copied by laghu build
+# compile with the generated host in the app package.
+KT_SOURCES=("$GEN/MainActivity.kt")
+for kt in "$GEN"/android/*.kt; do [ -e "$kt" ] && KT_SOURCES+=("$kt"); done
+echo "kotlin sources: ${#KT_SOURCES[@]}"
+"$KOTLINC" -classpath "$ANDROID_JAR$GECKO_CP" -d "$WORK/classes.jar" "${KT_SOURCES[@]}"
 
 echo "== package"
 # Generated resources (widget layout/metadata) when the app declares them.
@@ -302,10 +308,12 @@ fi
 # either — only classes.dex enters the APK — so excluding them
 # changes nothing shipped. Usage (removed classes/members) is
 # kept at $WORK/r8-usage.txt for inspection.
+PKG="$(sed -n 's/.*package="\([^"]*\)".*/\1/p' "$GEN/AndroidManifest.xml" | head -1)"
+[ -n "$PKG" ] || PKG="app.laghu.proto"
 cat > "$WORK/r8-keep.pro" <<EOF
 -dontobfuscate
--keep class app.laghu.proto.** { *; }
--keep class app.laghu.proto.MainActivity { *; }
+-keep class $PKG.** { *; }
+-keep class $PKG.MainActivity { *; }
 -keepclassmembers class * { native <methods>; }
 -keep class kotlin.Metadata { *; }
 -keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod
@@ -318,7 +326,7 @@ EOF
 # silently drop the widget provider / job service).
 for comp in LaghuWidgetProvider LaghuRefreshJob ReloadActivity; do
     if grep -q "android:name=\".$comp\"" "$GEN/AndroidManifest.xml"; then
-        echo "-keep class app.laghu.proto.$comp { *; }" >> "$WORK/r8-keep.pro"
+        echo "-keep class $PKG.$comp { *; }" >> "$WORK/r8-keep.pro"
     fi
 done
 if [ -f "$GEN/engine.txt" ]; then
@@ -346,7 +354,7 @@ if [ -f "$GEN/engine.txt" ]; then
 -dontwarn javax.annotation.**
 PROEOF
 fi
-echo "== r8 shrink host (no obfuscation, keep app.laghu.proto.** + native, min-api 29, $R8_SOURCE)"
+echo "== r8 shrink host (no obfuscation, keep $PKG.** + native, min-api 29, $R8_SOURCE)"
 java -cp "$R8_JAR" com.android.tools.r8.R8 --release --min-api 29 \
     --lib "$ANDROID_JAR" --pg-conf "$WORK/r8-keep.pro" \
     --no-data-resources --output "$WORK/dex" \
@@ -356,7 +364,7 @@ java -cp "$R8_JAR" com.android.tools.r8.R8 --release --min-api 29 \
 for d in "$WORK"/dex/classes*.dex; do "$BT/dexdump" "$d" >> "$WORK/dexdump.txt" 2>/dev/null; done
 for comp in MainActivity LaghuWidgetProvider LaghuRefreshJob ReloadActivity; do
     if grep -q "android:name=\".$comp\"" "$GEN/AndroidManifest.xml" \
-       && ! grep -q "Class descriptor.*'Lapp/laghu/proto/$comp;'" "$WORK/dexdump.txt"; then
+       && ! grep -q "Class descriptor.*'L$(echo "$PKG" | tr . /)/$comp;'" "$WORK/dexdump.txt"; then
         echo "error: R8 shrink dropped manifest component $comp" >&2
         exit 1
     fi
@@ -484,9 +492,9 @@ $(unzip -l "$OUT" | awk '$1 ~ /^[0-9]+$/ && $4 != "" {
 EOF
 host_classes="$(grep -c 'Class descriptor' "$WORK/dexdump.txt" || true)"
 kotlin_classes="$(grep -c "Class descriptor.*'Lkotlin/" "$WORK/dexdump.txt" || true)"
-proto_classes="$(grep -c "Class descriptor.*'Lapp/laghu/proto/" "$WORK/dexdump.txt" || true)"
+proto_classes="$(grep -c "Class descriptor.*'L$(echo "$PKG" | tr . /)/" "$WORK/dexdump.txt" || true)"
 stdlib_classes="$(unzip -l "$KOTLIN_STDLIB" | grep -c '\.class' || true)"
-echo "size: format=$([ "$AAB" = "1" ] && echo aab || echo apk) apkBytes=$(stat -c%s "$OUT") dexBytes=$(cat "$WORK"/dex/classes*.dex | wc -c) nativeLibBytes=$(stat -c%s "$WORK/lib/arm64-v8a/liblaghuapp.so") manifestResBytes=$manifest_res_bytes signingBytes=$signing_bytes hostClasses=$host_classes kotlinClassesRetained=$kotlin_classes protoClasses=$proto_classes kotlinStdlibJarBytes=$(stat -c%s "$KOTLIN_STDLIB") kotlinStdlibClasses=$stdlib_classes hostShrink=r8(no-obfuscation,keep=app.laghu.proto.**+native,minApi=29,source=$R8_SOURCE)"
+echo "size: format=$([ "$AAB" = "1" ] && echo aab || echo apk) apkBytes=$(stat -c%s "$OUT") dexBytes=$(cat "$WORK"/dex/classes*.dex | wc -c) nativeLibBytes=$(stat -c%s "$WORK/lib/arm64-v8a/liblaghuapp.so") manifestResBytes=$manifest_res_bytes signingBytes=$signing_bytes hostClasses=$host_classes kotlinClassesRetained=$kotlin_classes protoClasses=$proto_classes kotlinStdlibJarBytes=$(stat -c%s "$KOTLIN_STDLIB") kotlinStdlibClasses=$stdlib_classes hostShrink=r8(no-obfuscation,keep=$PKG.**+native,minApi=29,source=$R8_SOURCE)"
 
 # Phase 1.7 size budgets: declared apkCapKb/nativeLibCapKb in source
 # checked against signed APK + native lib, labelled pass/fail/none.

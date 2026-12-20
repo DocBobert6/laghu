@@ -1840,6 +1840,12 @@ static void laghu_restore_from(const char* s_in) {
             wrap(&mut out, "nativeWeatherError", "void", ", jstring v", ", v");
         }
     }
+    // Per-app package (0.29.0): JNI symbols are generated against the
+    // prototype package above, then renamed to the declared package
+    // in one pass. Default-package apps are byte-identical to before.
+    if gen.package != "app.laghu.proto" {
+        out = out.replace("Java_app_laghu_proto_", &format!("{}_", gen.jni_prefix()));
+    }
     out
 }
 

@@ -37,6 +37,9 @@ pub(crate) struct Gen<'a> {
     #[allow(dead_code)] pub(crate) screen_body: Vec<UiNode>,
     pub(crate) screens: Vec<(String, Vec<Param>, Vec<UiNode>)>, // all screens, decl order; [0] is home
     pub(crate) app_label: Option<String>,
+    pub(crate) package: String, // app package clause or app.laghu.proto default
+    pub(crate) version_name: String,
+    pub(crate) version_code: i64,
     pub(crate) theme: Option<String>, // theme = "material" preset
     pub(crate) fun_rets: BTreeMap<String, Cat>,
     pub(crate) state_types: BTreeSet<String>,
@@ -92,8 +95,15 @@ impl<'a> Gen<'a> {
             _ => None,
         }).collect();
         let app_label = prog.decls.iter().find_map(|d| match d {
-            Decl::App { label } => Some(label.clone()), _ => None,
+            Decl::App { label, .. } => Some(label.clone()), _ => None,
         });
+        let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
+            Decl::App { package, version_name, version_code, .. } => Some((
+                package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
+                version_name.clone().unwrap_or_else(|| "0.28.4".into()),
+                version_code.unwrap_or(50),
+            )), _ => None,
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.28.4".into(), 50));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
@@ -165,7 +175,7 @@ impl<'a> Gen<'a> {
                 return Ok(Gen {
                     prog, records, state_name: state_param.ty.name.clone(), fields,
                     screen_name: name.clone(), screen_params: params.clone(),
-                    screen_body: body.clone(), screens, app_label, theme, fun_rets, state_types, background, widget,
+                    screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widget,
                     budget, notification, wake_lock, share_target, deep_link, tasks, channel, pool, externs, facades,
                     generic_modes: generic_modes(&prog.decls), dev_reload,
                 });
@@ -205,6 +215,12 @@ impl<'a> Gen<'a> {
             }
             None
         })
+    }
+    /// JNI symbol prefix derived from the app package (0.29.0):
+    /// app.laghu.clock -> Java_app_laghu_clock. Underscores in a
+    /// segment escape as _1 per JNI name mangling.
+    pub(crate) fn jni_prefix(&self) -> String {
+        format!("Java_{}", self.package.replace('_', "_1").replace('.', "_"))
     }
     pub(crate) fn has_lists(&self) -> bool {
         self.fields.iter().any(|f| f.ty.name == "List")

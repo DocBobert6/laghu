@@ -8,6 +8,7 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
     let modes = generic_modes(decls);
     let allow_cleartext = decls.iter().any(|d| matches!(d, Decl::AllowCleartext { reason, .. } if !reason.trim().is_empty()));
     let mut theme_seen = false;
+    let mut app_seen = false;
     for d in decls {
         match d {
             Decl::AllowCleartext { reason, line, col } if reason.trim().is_empty() => {
@@ -72,6 +73,39 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
                             format!("state field '{}.{}' is {} — Result/Option are computation values in this slice, not yet serializable state", name, f.name, f.ty.name),
                             f.ty.line, f.ty.col,
                             "store the plain value plus a status/error String field; keep Result/Option in locals and returns"));
+                    }
+                }
+            }
+            Decl::App { package, version_name, version_code, line, col, .. } => {
+                if app_seen {
+                    diags.push(Diag::new("E3904",
+                        "app is declared twice: one identity (label/package/version) per app".to_string(),
+                        *line, *col, "keep one app declaration"));
+                }
+                app_seen = true;
+                if let Some(pkg) = package {
+                    let ok = pkg.contains('.') && pkg.split('.').all(|seg| {
+                        !seg.is_empty()
+                            && seg.chars().next().map(|c| c.is_ascii_lowercase()).unwrap_or(false)
+                            && seg.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                    });
+                    if !ok {
+                        diags.push(Diag::new("E3904",
+                            format!("package \"{}\" is not a valid Android application id (dotted lowercase segments, each starting with a letter)", pkg),
+                            *line, *col, "write package \"app.example.myapp\""));
+                    }
+                }
+                if let Some(v) = version_name {
+                    if v.trim().is_empty() {
+                        diags.push(Diag::new("E3904", "app version must not be empty".to_string(),
+                            *line, *col, "write version \"1.0.0\""));
+                    }
+                }
+                if let Some(c) = version_code {
+                    if *c < 1 || *c > 2100000000 {
+                        diags.push(Diag::new("E3904",
+                            format!("app version code {} is out of range (1..2100000000)", c),
+                            *line, *col, "write code 1 and increment per release"));
                     }
                 }
             }

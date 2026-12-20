@@ -223,11 +223,33 @@ impl Parser {
                 Tok::Str(name) => Ok(Decl::Theme { name, line: t.line, col: t.col }),
                 _ => Err(self.err("expected a quoted theme name", "write: theme = \"material\"")),
             }
-        } else if self.eat_ident("app") {
-            match self.bump().tok {
-                Tok::Str(label) => Ok(Decl::App { label }),
-                _ => Err(self.err("expected a quoted app label", "write: app \"My App\"")),
+        } else if self.at_ident("app") {
+            let t = self.bump();
+            let label = match self.bump().tok {
+                Tok::Str(label) => label,
+                _ => return Err(self.err("expected a quoted app label", "write: app \"My App\" package \"app.example.myapp\" version \"1.0.0\" code 1")),
+            };
+            // Optional identity clauses (0.29.0): package / version /
+            // code, any order, each at most once. Absent clauses keep
+            // the prototype defaults (app.laghu.proto, compiler
+            // version), so existing apps are unaffected.
+            let (mut package, mut version_name, mut version_code) = (None, None, None);
+            loop {
+                if self.eat_ident("package") {
+                    if package.is_some() { return Err(Diag::new("E3904", "app package declared twice".to_string(), t.line, t.col, "keep one package clause")); }
+                    match self.bump().tok { Tok::Str(v) => package = Some(v),
+                        _ => return Err(self.err("expected a quoted package", "write: package \"app.example.myapp\"")) }
+                } else if self.eat_ident("version") {
+                    if version_name.is_some() { return Err(Diag::new("E3904", "app version declared twice".to_string(), t.line, t.col, "keep one version clause")); }
+                    match self.bump().tok { Tok::Str(v) => version_name = Some(v),
+                        _ => return Err(self.err("expected a quoted version", "write: version \"1.0.0\"")) }
+                } else if self.eat_ident("code") {
+                    if version_code.is_some() { return Err(Diag::new("E3904", "app version code declared twice".to_string(), t.line, t.col, "keep one code clause")); }
+                    match self.bump().tok { Tok::Int(n) => version_code = Some(n),
+                        _ => return Err(self.err("expected an integer version code", "write: code 1")) }
+                } else { break; }
             }
+            Ok(Decl::App { label, package, version_name, version_code, line: t.line, col: t.col })
         } else if self.eat_ident("widget") {
             let (name, line, col) = self.expect_ident()?;
             self.expect_sym("{")?;

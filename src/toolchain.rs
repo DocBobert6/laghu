@@ -94,6 +94,7 @@ pub(crate) const ERROR_CODE_FIXES: &[(&str, &str)] = &[
     ("E3901", "use a declared inputType/autofill/imeAction/liveRegion value"),
     ("E3902", "customAction on a button; distinct integer focusOrder ranks"),
     ("E3903", "theme = \"material\" is the only preset; declare it once"),
+    ("E3904", "app identity: one app declaration; package is dotted lowercase segments; version non-empty; code a positive integer"),
 ];
 
 pub(crate) fn expr_summary(e: &Expr) -> String {
@@ -133,7 +134,13 @@ pub(crate) fn context_dump(prog: &Program, target: Option<&str>) -> String {
     let want = |name: &str| target.is_none() || target == Some(name);
     for d in &prog.decls {
         match d {
-            Decl::App { label } => { let _ = writeln!(out, "app \"{}\"", label); }
+            Decl::App { label, package, version_name, version_code, .. } => {
+                let _ = write!(out, "app \"{}\"", label);
+                if let Some(p) = package { let _ = write!(out, " package \"{}\"", p); }
+                if let Some(v) = version_name { let _ = write!(out, " version \"{}\"", v); }
+                if let Some(c) = version_code { let _ = write!(out, " code {}", c); }
+                let _ = writeln!(out);
+            }
             Decl::State { name, fields, .. } => {
                 // State schema always included: every screen depends on it.
                 let _ = writeln!(out, "state {} {{ {} }}", name, fields.iter()
