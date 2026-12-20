@@ -2327,6 +2327,22 @@ fn extframe_slider_and_extstats_facade() {
     // definition + both call sites.
     assert!(kt.matches("extRecoverIfNeeded()").count() >= 3,
         "ext recovery must be defined and called from draw + changed");
+    // Producer-switch regression (device FAIL on bench 0.1.1):
+    // a Canvas producer's lockCanvas connects the BufferQueue as
+    // NATIVE_WINDOW_API_CPU and nothing disconnects it while the
+    // Surface lives, so a MediaCodec producer handed the SAME
+    // Surface cannot connect as NATIVE_WINDOW_API_MEDIA
+    // (already-connected, -22) and queues no frames: aperture
+    // black, extHasFrame=false, until surface recreation on
+    // background/return masked it. A kind/slot switch must
+    // therefore recreate the SurfaceTexture+Surface (fresh
+    // BufferQueue) on the GL thread before attaching the new
+    // producer, never attach a different producer to the old
+    // Surface. Definition + draw-path call site:
+    assert!(kt.matches("extRecreateIfProducerChanged()").count() >= 2,
+        "producer switch must recreate ext surface from draw path");
+    assert!(kt.contains("extProducerSurfaceStale"),
+        "producer switch must mark the old surface stale, not reuse it");
     // Missing aperture geometry is E1304; unlabelled slider E1001.
     let bad = "state S { producer: Int = 1 }\nscreen Main(state: S) { column { canvas(label = \"x\") { extFrame(producer = state.producer, x = 0, y = 0) } } }";
     assert!(codes(bad).contains(&"E1304"), "{:?}", codes(bad));

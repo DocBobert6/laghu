@@ -838,6 +838,10 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     @Volatile private var extFrameH = 480
     @Volatile private var extHasFrame = false
     @Volatile private var extFramePending = false
+    // True between a producer kind/slot switch and the GL thread
+    // recreating the ext surface for the new producer (see
+    // extSyncProducer): the old Surface must never be reused.
+    @Volatile private var extProducerSurfaceStale = false
     @Volatile private var extFrames = 0L
     @Volatile private var extTimestampNs = 0L
     @Volatile private var extApertureW = 0
@@ -891,14 +895,36 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             " drawMsP95=" + fmt(p95) + " drawSamples=" + copy.size +
             " minimalCrt=curvature+scanlines+vignette(labelled-minimal)"
     }
-    // Attach/detach glue to the current Surface. Kind or slot change
-    // and surface recreation all funnel here; hasFrame resets so a
+    // Attach/detach glue to the current Surface. Surface creation
+    // funnels here with nothing attached; hasFrame resets so a
     // producer switch never shows the previous producer's frame.
+    // A kind/slot SWITCH never attaches to the existing Surface:
+    // a Canvas producer's lockCanvas connects the BufferQueue as
+    // NATIVE_WINDOW_API_CPU and nothing disconnects it while that
+    // Surface lives, so a MediaCodec producer handed the same
+    // Surface cannot connect as NATIVE_WINDOW_API_MEDIA
+    // (BufferQueueProducer already-connected, -22) and queues no
+    // frames at all — bench 0.1.1 switched pattern->video to a
+    // black aperture with extHasFrame=false until background/
+    // return recreated the surface and masked it. Instead the
+    // switch detaches the old producer, marks the surface stale,
+    // and the GL thread recreates SurfaceTexture+Surface (fresh
+    // BufferQueue) in extRecreateIfProducerChanged before the new
+    // producer attaches. Blank glass shows meanwhile.
     private fun extSyncProducer() {
         synchronized(extLock) {
             val surface = extSurface ?: return
+            if (extProducerSurfaceStale) return
             if (extAttachedKind == extProducerKind && extAttachedSlot == extSlot) return
-            if (extAttachedKind != Int.MIN_VALUE) LaghuExtFrames.detach(extAttachedSlot)
+            if (extAttachedKind != Int.MIN_VALUE) {
+                LaghuExtFrames.detach(extAttachedSlot)
+                extAttachedKind = Int.MIN_VALUE
+                extHasFrame = false
+                extFramePending = false
+                extProducerSurfaceStale = true
+                requestRender()
+                return
+            }
             extHasFrame = false
             extFramePending = false
             extAttachedKind = extProducerKind
@@ -908,12 +934,23 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             }
         }
     }
+    // GL thread, from onDrawFrame. A producer switch marked the
+    // old surface stale (see extSyncProducer); recreate the whole
+    // ext surface here, where the EGL context is current, and let
+    // setupExtGl attach the new producer to the fresh Surface.
+    private fun extRecreateIfProducerChanged() {
+        if (!extProducerSurfaceStale) return
+        if (extSurfaceTexture == null) return
+        if (cmds.none { it.kind == "extframe" }) return
+        setupExtGl(deleteOldGl = true)
+    }
     private fun extReleaseSurface() {
         synchronized(extLock) {
             if (extAttachedKind != Int.MIN_VALUE) LaghuExtFrames.detach(extAttachedSlot)
             extAttachedKind = Int.MIN_VALUE
             extHasFrame = false
             extFramePending = false
+            extProducerSurfaceStale = false
             try { extSurface?.release() } catch (e: Throwable) { }
             try { extSurfaceTexture?.release() } catch (e: Throwable) { }
             extSurface = null
@@ -1012,8 +1049,13 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         val st = android.graphics.SurfaceTexture(extTexId)
         st.setDefaultBufferSize(maxOf(extFrameW, 1), maxOf(extFrameH, 1))
         st.setOnFrameAvailableListener({
-            extFramePending = true
-            requestRender()
+            // A replaced SurfaceTexture (producer switch, recovery)
+            // can still deliver a late callback; only the current
+            // one may mark a frame pending.
+            if (st === extSurfaceTexture) {
+                extFramePending = true
+                requestRender()
+            }
         }, android.os.Handler(android.os.Looper.getMainLooper()))
         synchronized(extLock) {
             extSurfaceTexture = st
@@ -1021,6 +1063,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             extAttachedKind = Int.MIN_VALUE
             extHasFrame = false
             extFramePending = false
+            extProducerSurfaceStale = false
         }
         extSyncProducer()
     }
@@ -1128,6 +1171,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT)
         if (!gpuOk || prog == 0) { drawFrames++; return }
         extRecoverIfNeeded()
+        extRecreateIfProducerChanged()
         android.opengl.GLES20.glUseProgram(prog)
         android.opengl.GLES20.glEnable(android.opengl.GLES20.GL_BLEND)
         android.opengl.GLES20.glBlendFunc(android.opengl.GLES20.GL_SRC_ALPHA,
