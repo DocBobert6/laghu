@@ -1065,7 +1065,7 @@ a Laghu web engine.
 
 App glue facades: a facade name the host template does not
 implement dispatches to app glue. Known template names are
-`extStats`, `safCmd`, `safProgress`, `labDeviceInfo`,
+`extStats`, `safCmd`, `safProgress`, `pointerStats`, `labDeviceInfo`,
 `labVibrate`, and `browser*`; every
 other declared name calls a typed method on an object named
 `LaghuAppFacade` in the app package (custom `android/*.kt` source
@@ -1500,6 +1500,81 @@ Provider differences (seekable fds, rename support, delete
 support, fsync refusal) are reported in the result line, not
 papered over. One op runs at a time; a second command during an
 op reads `busy=true` with the running op named.
+
+### Pointer pad: batched multi-touch stream (seam 0.4)
+
+`pad(label = "...", height = 200, bind = state.batch) { handler }`
+is a touch surface delivering one batch per MotionEvent (Android
+coalesces moves to vsync; historical samples ride along, `hist=1`).
+The host writes the batch into the bound String field, runs the
+handler, then clears the field before any persist — transient
+pointer state is never persisted, and pad batches never write the
+state file (derived state persists on the next ordinary event or
+onPause). Rotation/process death clears the view and every
+pointer; `ACTION_CANCEL` clears all pointers, so nothing sticks.
+The label is required (E1001); every gesture-only action needs a
+non-gesture alternative in the app (buttons writing the same
+state), by construction.
+
+Batch format: a header line of scaled-integer tokens plus one
+sample line per pointer sample. Header: `batch= phase=
+pointers= maxPointers= samples= hist= pinchMilli= spanMilli=
+dragDxMilli= dragDyMilli= travelMilli= gestureMs= ended=
+cancelled= t=` (milli-units: pinch scale 1000 = gesture-start
+span, drag/travel normalised to pad width; gestureMs from first
+down). Sample: `s id= phase=down|move|up|cancel x= y= p= sz= t=
+hist=` with x/y normalised 0..1000, pressure/size milli where the
+device reports them, t = event time (uptime ms). The host
+computes only raw geometry summary — no tap/pinch thresholds
+host-side. Derived gestures are pure Laghu over the header via
+the `fieldInt(text, key) -> Int` intrinsic (first `key=<int>`
+token, 0 when absent; pure, no effects):
+
+```laghu
+state S {
+    batch: String = "",
+    preset: String = "bedroom",
+    taps: Int = 0
+}
+fun onPad(inout state: S) {
+    if (fieldInt(state.batch, "pinchMilli") > 1150) {
+        state.preset = "prominent"
+    }
+    if (fieldInt(state.batch, "pinchMilli") > 0) {
+        if (fieldInt(state.batch, "pinchMilli") < 870) {
+            state.preset = "bedroom"
+        }
+    }
+    if (fieldInt(state.batch, "ended") == 1) {
+        if (fieldInt(state.batch, "maxPointers") == 1) {
+            if (fieldInt(state.batch, "gestureMs") < 300) {
+                if (fieldInt(state.batch, "travelMilli") < 40) {
+                    state.taps = state.taps + 1
+                }
+            }
+        }
+    }
+}
+screen Main(state: S) {
+    column {
+        text("Preset: ${state.preset} taps=${state.taps}")
+        pad(label = "Gesture pad: tap or pinch", height = 200, bind = state.batch) { onPad(state) }
+    }
+}
+```
+
+`facade fun pointerStats() -> String into padStats effects []`
+(exact shape only, like `extStats`) reports
+batches/samples/draws/activePointers/lastBatchSamples/lastPhase.
+Energy: the pad invalidates only on touch events — no frame
+callback, no polling — so `draws` standing still between two
+polls with no touch is the idle proof. Ceilings, labelled: one
+pad batch encoding (scaled integers, not typed samples — typed
+pointer records are future work if a real app needs per-sample
+policy beyond the header); pressure/size are device-reported and
+may read 0/1000 constants on some hardware; the handler must not
+queue facade requests expecting immediate drain (pad path does
+not drain; they run at the next ordinary event).
 
 ## 21. Errors and repairs
 

@@ -245,6 +245,21 @@ pub(crate) fn check_ui(
                     } },
                 }
             }
+            "pad" => {
+                // Pointer pad (seam 0.4): the label is the
+                // accessibility contract (E1001); every gesture-only
+                // action also needs a non-gesture alternative in the
+                // app (buttons), by construction.
+                match arg("label") {
+                    None => diags.push(Diag::new("E1001",
+                        "this pad has no label — TalkBack users will hear only \"pad\"",
+                        node.line, node.col, "add label = \"...\" describing what the pad controls")),
+                    Some(a) => if let Expr::Str(s) = &a.expr { if s.trim().is_empty() {
+                        diags.push(Diag::new("E1001", "this pad's label is empty",
+                            node.line, node.col, "give the pad a descriptive label"));
+                    } },
+                }
+            }
             "column" | "row" | "text" | "list" => {}
             // Draw commands are only meaningful inside canvas (checked
             // above); their argument expressions are draw code, so the
@@ -252,7 +267,7 @@ pub(crate) fn check_ui(
             "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" => {}
             other => {
                 diags.push(Diag::new("E1304", format!("'{}' is not a known UI element", other),
-                    node.line, node.col, "use column, row, text, button, switch, slider, textfield, list, imagePlaceholder, cover, canvas, or engineView"));
+                    node.line, node.col, "use column, row, text, button, switch, slider, pad, textfield, list, imagePlaceholder, cover, canvas, or engineView"));
             }
         }
         // UI argument expressions are draw code (pillar 2).

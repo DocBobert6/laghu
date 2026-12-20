@@ -2554,3 +2554,51 @@ fn saf_facade_surface() {
     assert!(!c3.contains("nativeSafHashFd"),
         "wrong-shape safCmd must not generate SAF native code");
 }
+
+#[test]
+fn pad_pointer_stream_surface() {
+    // Channel 3L seam 0.4: pad element delivers batched multi-touch
+    // samples into a Laghu handler. The batch is written into the
+    // bound String field, the handler runs, and the host clears the
+    // field before any persist — transient pointer state is never
+    // persisted. Derived gestures are pure Laghu over the batch
+    // header via fieldInt (scaled-integer tokens, no float parse).
+    // pointerStats() is a known-template facade (exact shape only)
+    // reporting batches/samples/draws so idle cost is provable.
+    let src = "app \"Pad Bench\" package \"app.example.pad\" version \"0.4.0\" code 7\nfacade fun pointerStats() -> String into padStats effects []\nstate S { batch: String = \"\", preset: String = \"bedroom\", taps: Int = 0, padStats: String = \"\" }\nfun onPad(inout state: S) { if (fieldInt(state.batch, \"pinchMilli\") > 1150) { state.preset = \"prominent\" } if (fieldInt(state.batch, \"ended\") == 1) { if (fieldInt(state.batch, \"maxPointers\") == 1) { if (fieldInt(state.batch, \"gestureMs\") < 300) { state.taps = state.taps + 1 } } } }\nscreen Main(state: S) { column { pad(label = \"Gesture pad\", height = 180, bind = state.batch) { onPad(state) } button(label = \"Pad stats\") { pointerStats() } text(state.preset) } }";
+    let prog = check_source(src).expect("pad bench shape checks");
+    let (c, kt, manifest) = generate(&prog).unwrap();
+    assert!(!manifest.contains("uses-permission"),
+        "pad bench must carry no permission: {}", manifest);
+    for needle in ["LaghuPadView", "LaghuPadStats", "ACTION_CANCEL",
+                   "ACTION_POINTER_DOWN", "historySize",
+                   "getHistoricalX", "requestDisallowInterceptTouchEvent",
+                   "pinchMilli=", "maxPointers=", "gestureMs=",
+                   "travelMilli=", "dragDxMilli=", "hist=",
+                   "nativeSetBatch(", "LaghuPadStats.stats()"] {
+        assert!(kt.contains(needle), "generated host missing {}", needle);
+    }
+    // Transient: batch cleared after handler, pad path never persists.
+    assert!(kt.contains("nativeSetBatch(\"\")"),
+        "host must clear the batch field after the handler");
+    assert!(c.contains("laghu_builtin_fieldInt"),
+        "generated C missing fieldInt builtin");
+    // Unlabelled pad is E1001 (accessibility contract).
+    let bad = "state S { batch: String = \"\" }\nscreen Main(state: S) { column { pad(bind = state.batch) { } } }";
+    assert!(codes(bad).contains(&"E1001"), "{:?}", codes(bad));
+    // Plain app: no pad surface at all.
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (c2, kt2, _m2) = generate(&plain).unwrap();
+    for needle in ["LaghuPadView", "LaghuPadStats", "pinchMilli"] {
+        assert!(!kt2.contains(needle), "plain host must not carry {}", needle);
+        assert!(!c2.contains(needle), "plain C must not carry {}", needle);
+    }
+    // Wrong shape: pointerStats(Int) falls through to app glue.
+    let wrong = "facade fun pointerStats(n: Int) -> String into padStats effects []\nstate S { padStats: String = \"\" }\nscreen Main(state: S) { column { button(label = \"Go\") { pointerStats(1) } text(state.padStats) } }";
+    let prog3 = check_source(wrong).expect("wrong-shape pointerStats still checks");
+    let (_c3, kt3, _m3) = generate(&prog3).unwrap();
+    assert!(kt3.contains("appFacade(context, \"pointerStats\""),
+        "wrong-shape pointerStats must dispatch to app glue");
+    assert!(!kt3.contains("LaghuPadStats.stats()"),
+        "wrong-shape pointerStats must not use the template stats");
+}

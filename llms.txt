@@ -133,7 +133,24 @@ own GLES pipeline), `engineView(label = "...", height = 520)`
 `imagePlaceholder(label = "...")`,
 `slider(label = "...", bind = state.<F64>, min = 0, max = 1)`
 (SeekBar bound to an F64 field; drag writes + refreshes live,
-persist on stop; label required E1001). Canvas draw commands
+persist on stop; label required E1001). `pad(label = "...", height = 200,
+bind = state.<String>) { handler }` (batched multi-touch stream:
+one batch per MotionEvent incl. historical samples hist=1; host
+writes batch into bound field, runs handler, clears field before
+any persist — transient pointer state never persisted, pad never
+writes state file; header tokens batch=/phase=/pointers=/
+maxPointers=/samples=/hist=/pinchMilli=/spanMilli=/dragDxMilli=/
+dragDyMilli=/travelMilli=/gestureMs=/ended=/cancelled=/t= in
+milli-units, sample lines s id=/phase=down|move|up|cancel/x=/y=/
+p=/sz=/t=/hist= normalised 0..1000; host geometry summary only,
+no thresholds — derived gestures pure Laghu via fieldInt(text,
+key) -> Int first key=<int> token; cancel clears all pointers;
+label E1001, gesture actions need button alternatives;
+facade pointerStats() -> String exact shape reports batches/
+samples/draws/activePointers — draws move only on touch, idle
+proof; ceilings: scaled-int encoding not typed samples,
+pressure/size device-reported, pad handler facade requests drain
+at next ordinary event). Canvas draw commands
 also include `extFrame(slot = 0, producer = state.producer,
 x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480,
 crop = state.crop, scanlines = state.scan, curvature =
@@ -216,7 +233,7 @@ by vendoredCapKb. Facade:
 exist and match return type String/Int/Bool/F64/Unit (E2303);
 result delivers into the field, call returns a placeholder (no
 synchronous return). Known template names extStats/safCmd/
-safProgress/labDeviceInfo/labVibrate/browser* run the host
+safProgress/pointerStats/labDeviceInfo/labVibrate/browser* run the host
 template; every other facade name
 dispatches to app glue: object `LaghuAppFacade` in the app
 package (custom `android/*.kt`) with typed

@@ -314,7 +314,7 @@ impl<'a> Gen<'a> {
     pub(crate) fn buttons(&self) -> Vec<&UiNode> {
         fn walk<'b>(nodes: &'b [UiNode], out: &mut Vec<&'b UiNode>) {
             for n in nodes {
-                if n.kind == "button" || n.kind == "switch" { out.push(n); }
+                if n.kind == "button" || n.kind == "switch" || n.kind == "pad" { out.push(n); }
                 // Row-template switch/button are row actions, not
                 // screen events; do not descend into list templates.
                 if n.kind != "list" { walk(&n.children, out); }
@@ -384,6 +384,19 @@ impl<'a> Gen<'a> {
             name == "safProgress" && params.is_empty()
                 && ret.as_ref().map(cat_of_type) == Some(Cat::Int)
         })
+    }
+    /// Pointer pad element (Channel 3L seam 0.4): any pad node in
+    /// any screen generates the host pad view + stats surface;
+    /// plain apps carry none of it.
+    pub(crate) fn has_pad(&self) -> bool {
+        fn walk(nodes: &[UiNode]) -> bool {
+            nodes.iter().any(|n| n.kind == "pad" || walk(&n.children))
+        }
+        self.screens.iter().any(|(_, _, body)| walk(body))
+            || self.facades.iter().any(|(name, params, ret, ..)| {
+                name == "pointerStats" && params.is_empty()
+                    && ret.as_ref().map(cat_of_type) == Some(Cat::Str)
+            })
     }
     pub(crate) fn has_saf_facade(&self) -> bool {
         self.has_saf_cmd_facade() || self.has_saf_progress_facade()
@@ -831,6 +844,7 @@ impl<'a> CCtx<'a> {
                     match name.as_str() {
                         "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "arenaBytes" | "arenaUsed" | "handleAlloc" | "handleGet" | "labJniWork" => return Cat::Int,
                         "handleFree" | "containsText" => return Cat::Bool,
+                        "fieldInt" => return Cat::Int,
                         "delay" | "cancelled" | "channelSend" => return Cat::Bool,
                         "channelReceive" | "taskNowMs" | "channelBackpressure" => return Cat::Int,
                         "cancelTasks" | "channelReset" => return Cat::Unit,

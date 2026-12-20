@@ -244,6 +244,42 @@ impl<'a> KGen<'a> {
                     }
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
                 }
+                "pad" => {
+                    // Pointer pad (seam 0.4): batched multi-touch
+                    // samples into the bound String field, handler
+                    // runs, field cleared before any persist —
+                    // transient pointer state is never persisted.
+                    // No afterEvent(): pad batches must not write
+                    // the state file per motion event; derived
+                    // state persists on the next ordinary event /
+                    // onPause. Refresh only.
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Pad".into(),
+                    };
+                    let height = match arg("height").map(|a| &a.expr) {
+                        Some(Expr::Int(n)) => *n,
+                        _ => 180,
+                    };
+                    let bind_field = match arg("bind").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()),
+                        _ => None,
+                    };
+                    let idx = self.event_idx; self.event_idx += 1;
+                    match &bind_field {
+                        Some(field) => {
+                            let cap = cap_first(field);
+                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); refresh() }}",
+                                indent, v, c_escape(&label), cap, idx, cap);
+                        }
+                        None => {
+                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeEvent{}(); refresh() }}",
+                                indent, v, c_escape(&label), idx);
+                        }
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                }
                 "textfield" => {
                     let hint = match arg("hint").map(|a| &a.expr) {
                         Some(Expr::Str(s)) => s.clone(),
@@ -519,6 +555,193 @@ object LaghuExtFrames {
         return "extGlue=" + glueLabel +
             (if (glueError.isEmpty()) "" else " extGlueError=" + glueError.replace(' ', '_')) +
             " " + canvas
+    }
+}
+"##;
+
+// Pointer pad (seam 0.4): host delivers one batch per MotionEvent
+// (Android already coalesces moves to vsync; historical samples are
+// included, hist=1). Batch = header line of scaled-integer tokens
+// (milli-units: normalised coords/pressure/size, pinch scale where
+// 1000 = gesture-start span) plus one sample line per pointer
+// sample: s id=<id> phase=<down|move|up|cancel> x= y= p= sz= t=
+// hist=<0|1>. Laghu derives gestures as pure functions over the
+// header (fieldInt); the host computes only raw geometry summary
+// (span/travel/drag), never policy (no tap/pinch thresholds here).
+// Energy: the view invalidates only on touch events; no frame
+// callback, no polling. draws/batches/samples counters make idle
+// cost provable via pointerStats. Cancel clears every pointer:
+// nothing can stick. Rotation/process death clears the view and
+// with it all transient pointer state (never persisted: the UI
+// glue clears the bound field after the handler, before persist).
+pub(crate) const PAD_VIEW: &str = r##"
+object LaghuPadStats {
+    @Volatile var batches = 0L
+    @Volatile var samples = 0L
+    @Volatile var draws = 0L
+    @Volatile var activePointers = 0
+    @Volatile var lastBatchSamples = 0
+    @Volatile var lastPhase: String = "none"
+    fun stats(): String = "pad batches=" + batches + " samples=" + samples +
+        " draws=" + draws + " activePointers=" + activePointers +
+        " lastBatchSamples=" + lastBatchSamples + " lastPhase=" + lastPhase +
+        " idle=event-driven(no frame callback; draws move only on touch)"
+}
+class LaghuPadView(context: Context, private val padLabel: String,
+                   private val onBatch: (String) -> Unit) : View(context) {
+    private val bgPaint = android.graphics.Paint().apply { color = 0xFF20242C.toInt() }
+    private val dotPaint = android.graphics.Paint().apply {
+        color = 0xFF7FD4FF.toInt(); isAntiAlias = true
+    }
+    private val textPaint = android.graphics.Paint().apply {
+        color = 0xFFD8DEE9.toInt(); textSize = 36f; isAntiAlias = true
+    }
+    private val pointers = LinkedHashMap<Int, FloatArray>()
+    private var gestureStartMs = 0L
+    private var startCx = 0f
+    private var startCy = 0f
+    private var maxPointers = 0
+    private var travelPx = 0f
+    private var pinchStartSpan = 0f
+    init {
+        contentDescription = padLabel
+        isFocusable = true
+        isClickable = true
+    }
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        LaghuPadStats.draws++
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        canvas.drawText(padLabel, 24f, 48f, textPaint)
+        for ((_, pos) in pointers) {
+            canvas.drawCircle(pos[0], pos[1], 42f, dotPaint)
+        }
+    }
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+    private fun milli(v: Float, extent: Int): Int =
+        if (extent <= 0) 0 else (v / extent * 1000f).toInt().coerceIn(0, 1000)
+    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+        parent?.requestDisallowInterceptTouchEvent(true)
+        val action = ev.actionMasked
+        val phase = when (action) {
+            android.view.MotionEvent.ACTION_DOWN -> "down"
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> "pointerDown"
+            android.view.MotionEvent.ACTION_MOVE -> "move"
+            android.view.MotionEvent.ACTION_POINTER_UP -> "pointerUp"
+            android.view.MotionEvent.ACTION_UP -> "up"
+            android.view.MotionEvent.ACTION_CANCEL -> "cancel"
+            else -> "other"
+        }
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            pointers.clear()
+            gestureStartMs = ev.eventTime
+            startCx = ev.getX(0); startCy = ev.getY(0)
+            maxPointers = 1; travelPx = 0f; pinchStartSpan = 0f
+        }
+        val lines = StringBuilder()
+        var sampleCount = 0
+        var histCount = 0
+        // Historical samples first (batched by Android between vsyncs).
+        if (action == android.view.MotionEvent.ACTION_MOVE) {
+            for (h in 0 until ev.historySize) {
+                for (i in 0 until ev.pointerCount) {
+                    lines.append("\ns id=").append(ev.getPointerId(i))
+                        .append(" phase=move")
+                        .append(" x=").append(milli(ev.getHistoricalX(i, h), width))
+                        .append(" y=").append(milli(ev.getHistoricalY(i, h), height))
+                        .append(" p=").append((ev.getHistoricalPressure(i, h) * 1000f).toInt())
+                        .append(" sz=").append((ev.getHistoricalSize(i, h) * 1000f).toInt())
+                        .append(" t=").append(ev.getHistoricalEventTime(h))
+                        .append(" hist=1")
+                    sampleCount++; histCount++
+                }
+            }
+        }
+        val actionIndex = ev.actionIndex
+        for (i in 0 until ev.pointerCount) {
+            val id = ev.getPointerId(i)
+            val x = ev.getX(i); val y = ev.getY(i)
+            val samplePhase = when {
+                action == android.view.MotionEvent.ACTION_CANCEL -> "cancel"
+                i == actionIndex && (action == android.view.MotionEvent.ACTION_DOWN ||
+                    action == android.view.MotionEvent.ACTION_POINTER_DOWN) -> "down"
+                i == actionIndex && (action == android.view.MotionEvent.ACTION_UP ||
+                    action == android.view.MotionEvent.ACTION_POINTER_UP) -> "up"
+                else -> "move"
+            }
+            lines.append("\ns id=").append(id)
+                .append(" phase=").append(samplePhase)
+                .append(" x=").append(milli(x, width))
+                .append(" y=").append(milli(y, height))
+                .append(" p=").append((ev.getPressure(i) * 1000f).toInt())
+                .append(" sz=").append((ev.getSize(i) * 1000f).toInt())
+                .append(" t=").append(ev.eventTime)
+                .append(" hist=0")
+            sampleCount++
+            if (samplePhase == "up" || samplePhase == "cancel") {
+                pointers.remove(id)
+            } else {
+                pointers[id] = floatArrayOf(x, y)
+            }
+        }
+        if (action == android.view.MotionEvent.ACTION_CANCEL) pointers.clear()
+        val active = pointers.size
+        if (active > maxPointers) maxPointers = active
+        if (ev.pointerCount > maxPointers &&
+            action != android.view.MotionEvent.ACTION_UP &&
+            action != android.view.MotionEvent.ACTION_CANCEL) {
+            maxPointers = ev.pointerCount
+        }
+        // Raw geometry summary (no policy thresholds host-side).
+        var cx = 0f; var cy = 0f
+        for ((_, pos) in pointers) { cx += pos[0]; cy += pos[1] }
+        if (active > 0) { cx /= active; cy /= active }
+        val dragDx = if (active > 0) cx - startCx else 0f
+        val dragDy = if (active > 0) cy - startCy else 0f
+        val travel = kotlin.math.hypot(dragDx, dragDy)
+        if (maxPointers == 1 && travel > travelPx) travelPx = travel
+        var span = 0f
+        if (active >= 2) {
+            val pts = pointers.values.toList()
+            span = kotlin.math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1])
+            if (pinchStartSpan <= 0f) pinchStartSpan = span
+        }
+        val pinchMilli = if (pinchStartSpan > 0f && span > 0f) {
+            (span / pinchStartSpan * 1000f).toInt()
+        } else 0
+        val ended = action == android.view.MotionEvent.ACTION_UP ||
+            action == android.view.MotionEvent.ACTION_CANCEL
+        val header = "pad batch=" + (LaghuPadStats.batches + 1) +
+            " phase=" + phase +
+            " pointers=" + active +
+            " maxPointers=" + maxPointers +
+            " samples=" + sampleCount +
+            " hist=" + histCount +
+            " pinchMilli=" + pinchMilli +
+            " spanMilli=" + milli(span, width) +
+            " dragDxMilli=" + (if (width > 0) (dragDx / width * 1000f).toInt() else 0) +
+            " dragDyMilli=" + (if (height > 0) (dragDy / height * 1000f).toInt() else 0) +
+            " travelMilli=" + milli(travelPx, width) +
+            " gestureMs=" + (ev.eventTime - gestureStartMs) +
+            " ended=" + (if (ended) 1 else 0) +
+            " cancelled=" + (if (action == android.view.MotionEvent.ACTION_CANCEL) 1 else 0) +
+            " t=" + ev.eventTime
+        LaghuPadStats.batches++
+        LaghuPadStats.samples += sampleCount
+        LaghuPadStats.activePointers = active
+        LaghuPadStats.lastBatchSamples = sampleCount
+        LaghuPadStats.lastPhase = phase
+        onBatch(header + lines.toString())
+        if (ended) {
+            pointers.clear()
+            maxPointers = 0; travelPx = 0f; pinchStartSpan = 0f
+            LaghuPadStats.activePointers = 0
+        }
+        invalidate()
+        return true
     }
 }
 "##;
@@ -1715,6 +1938,7 @@ import org.json.JSONObject
         out.push_str(EXT_FRAME_REGISTRY);
     }
     if gen.has_canvas() { out.push_str(CANVAS_VIEW); }
+    if gen.has_pad() { out.push_str(PAD_VIEW); }
     if gen.has_list_ui() { out.push_str(LIST_ADAPTER); }
     out.push_str("open class MainActivity : Activity() {\n");
     for f in &gen.fields {

@@ -1,4 +1,4 @@
-// ExtFrame Bench — Channel 3L Phase 0 seam 0.1 + 0.2 + 0.3 proof app.
+// ExtFrame Bench — Channel 3L Phase 0 seam 0.1 + 0.2 + 0.3 + 0.4 proof app.
 // A live external frame composited inside Laghu's GLES canvas
 // through the minimal CRT chain. Producer kinds: 0=none (blank
 // glass), 1=pattern, 2=video (MediaPlayer, generated testsrc2),
@@ -36,7 +36,7 @@
 // permission: the folder grant is the capability. The bench
 // only ever touches the generated test file — no library or
 // ROM bytes.
-app "ExtFrame Bench" package "app.laghu.extframe" version "0.3.0" code 6
+app "ExtFrame Bench" package "app.laghu.extframe" version "0.4.0" code 7
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -59,6 +59,7 @@ facade fun mediaCmd(cmd: String) -> String into mediaStatus effects [io]
 facade fun mediaPosition() -> Int into resumeMs effects []
 facade fun safCmd(cmd: String) -> String into safStatus effects [io]
 facade fun safProgress() -> Int into safProgressPct effects []
+facade fun pointerStats() -> String into padStats effects []
 state ExtFrameState {
     producer: Int = 1,
     crop: F64 = 0,
@@ -73,7 +74,17 @@ state ExtFrameState {
     playIntent: Bool = true,
     mediaStatus: String = "media not loaded yet",
     safStatus: String = "saf not started (tap Grant folder)",
-    safProgressPct: Int = -1
+    safProgressPct: Int = -1,
+    pointerBatch: String = "",
+    preset: String = "bedroom",
+    lastGesture: String = "none",
+    tapCount: Int = 0,
+    pointerCount: Int = 0,
+    pinchMilli: Int = 0,
+    dragDxMilli: Int = 0,
+    dragDyMilli: Int = 0,
+    batchCount: Int = 0,
+    padStats: String = "pad stats not read yet"
 }
 fun uriFor(index: Int) -> String {
     if (index == 1) { return "asset:///bars.mkv" }
@@ -156,9 +167,57 @@ fun pollSaf(inout state: ExtFrameState) {
     safProgress()
     safCmd("status")
 }
+// Seam 0.4 policy: derived gestures are pure Laghu over the pad
+// batch header (scaled-integer tokens via fieldInt). Preset pinch
+// only: pinch out past 1150 milli flips to prominent, pinch in
+// below 870 flips back to bedroom; no custom zoom levels, no
+// double-tap. Tap = single pointer, under 300ms, travel under 40
+// milli. The batch itself is transient (host clears it after this
+// handler, before any persist); only derived state remains.
+fun onPad(inout state: ExtFrameState) {
+    state.pointerCount = fieldInt(state.pointerBatch, "pointers")
+    state.pinchMilli = fieldInt(state.pointerBatch, "pinchMilli")
+    state.dragDxMilli = fieldInt(state.pointerBatch, "dragDxMilli")
+    state.dragDyMilli = fieldInt(state.pointerBatch, "dragDyMilli")
+    state.batchCount = fieldInt(state.pointerBatch, "batch")
+    if (state.pinchMilli > 1150) {
+        state.preset = "prominent"
+        state.lastGesture = "pinch-out"
+    }
+    if (state.pinchMilli > 0) {
+        if (state.pinchMilli < 870) {
+            state.preset = "bedroom"
+            state.lastGesture = "pinch-in"
+        }
+    }
+    if (fieldInt(state.pointerBatch, "ended") == 1) {
+        if (fieldInt(state.pointerBatch, "cancelled") == 1) {
+            state.lastGesture = "cancel"
+        }
+        if (fieldInt(state.pointerBatch, "cancelled") == 0) {
+            if (fieldInt(state.pointerBatch, "maxPointers") == 1) {
+                if (fieldInt(state.pointerBatch, "gestureMs") < 300) {
+                    if (fieldInt(state.pointerBatch, "travelMilli") < 40) {
+                        state.tapCount = state.tapCount + 1
+                        state.lastGesture = "tap"
+                    }
+                }
+            }
+        }
+    }
+}
+fun setPreset(inout state: ExtFrameState, name: String) {
+    // Non-gesture alternative for the preset flip (accessibility
+    // by construction): same state the pinch writes.
+    state.preset = name
+    state.lastGesture = "button"
+}
+fun pollPad(inout state: ExtFrameState) {
+    pointerStats()
+}
 screen Home(state: ExtFrameState) {
     column {
-        text("ExtFrame Bench 0.3.0", size = 24)
+        text("ExtFrame Bench 0.4.0", size = 24)
         text("Producer: ${state.producer} (0 none, 1 pattern, 2 video, 3 Media3)")
         canvas(label = "External frame aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous)
@@ -171,6 +230,15 @@ screen Home(state: ExtFrameState) {
             button(label = "Producer: Video") { selectProducer(state, 2) }
             button(label = "Producer: Media3") { selectProducer(state, 3) }
         }
+        text("Preset: ${state.preset} (pinch out = prominent, pinch in = bedroom)", size = 16)
+        pad(label = "Gesture pad: tap, drag, or pinch", height = 200, bind = state.pointerBatch) { onPad(state) }
+        text("Gesture: ${state.lastGesture} pointers=${state.pointerCount} pinchMilli=${state.pinchMilli} dragDx=${state.dragDxMilli} dragDy=${state.dragDyMilli} taps=${state.tapCount} batches=${state.batchCount}", size = 12)
+        row {
+            button(label = "Bedroom preset") { setPreset(state, "bedroom") }
+            button(label = "Prominent preset") { setPreset(state, "prominent") }
+            button(label = "Pad stats") { pollPad(state) }
+        }
+        text("Pad: ${state.padStats}", size = 12)
         text("Item ${state.itemIndex}/2 ${state.itemUri} resumeMs=${state.resumeMs} playIntent=${state.playIntent}", size = 12)
         row {
             button(label = "Play") { playMedia(state) }

@@ -24,7 +24,7 @@ pub(crate) fn builtin_effects(name: &str) -> Option<&'static [&'static str]> {
         // SAF document pickers are foreground io performed by the host.
         "shareText" | "pickFile" | "createFile" | "saveToDownloads"
         | "pickLibraryFolder" | "rescanLibraryFolder" | "launchAtomic" => &["io"],
-        "containsText" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
+        "containsText" | "fieldInt" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
         "holdWakeLock" => &["wakeLock"],
         "allocateList" | "loadImage" => &["allocate"],
         "log" | "now" => &[],

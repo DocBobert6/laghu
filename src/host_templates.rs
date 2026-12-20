@@ -167,7 +167,7 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
     out.push_str("        }\n    }\n\n");
     out.push_str("    // LaghuFacade: the generated host implementation slot, one\n");
     out.push_str("    // function per declared facade. Known template names\n");
-    out.push_str("    // (extStats, safCmd, safProgress, labDeviceInfo, labVibrate,\n");
+    out.push_str("    // (extStats, safCmd, safProgress, pointerStats, labDeviceInfo, labVibrate,\n");
     out.push_str("    // browser*) run the\n");
     out.push_str("    // host template implementation; every other name\n");
     out.push_str("    // dispatches to app glue (LaghuAppFacade) and\n");
@@ -192,6 +192,11 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
             // canvas measurements (frames, timestamp, drawMs ring,
             // aperture). No canvas in the app reads canvas=none.
             out.push_str("            return LaghuExtFrames.stats()\n");
+        } else if name == "pointerStats" && params.is_empty() && ret_cat == Cat::Str {
+            // Pointer pad stats (seam 0.4): batches/samples/draws
+            // counters; draws move only on touch, so two polls
+            // apart with no touch prove idle cost.
+            out.push_str("            return LaghuPadStats.stats()\n");
         } else if name == "safCmd" && params.len() == 1
             && cat_of_type(&params[0].ty) == Cat::Str && ret_cat == Cat::Str {
             // SAF byte streaming (seam 0.3): the command string is
