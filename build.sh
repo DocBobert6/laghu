@@ -173,10 +173,10 @@ if [ "$HAVE_ENGINE" = "1" ] || [ "$HAVE_DEPS" = "1" ]; then
         echo "== pinned app dependencies: $GEN/deps.txt"
         APP_DEP_LIST="$WORK/app-dep-files.txt"
         python3 - "$GEN/deps.txt" "build/deps-cache" "$APP_DEP_LIST" <<'PYEOF'
-import hashlib,os,sys,urllib.request
+import hashlib,os,sys,time,urllib.error,urllib.request
 deps_txt,cache,out_list=sys.argv[1],sys.argv[2],sys.argv[3]
 os.makedirs(cache,exist_ok=True)
-bases=["https://dl.google.com/dl/android/maven2","https://repo1.maven.org/maven2"]
+bases=["https://dl.google.com/dl/android/maven2","https://repo1.maven.org/maven2","https://repo.maven.apache.org/maven2"]
 files=[]
 for raw in open(deps_txt):
     line=raw.strip()
@@ -191,11 +191,20 @@ for raw in open(deps_txt):
     if not verified(dest):
         data=None; errors=[]
         for b in bases:
-            try:
-                req=urllib.request.Request(b+"/"+path,headers={"User-Agent":"laghu-build-deps"})
-                data=urllib.request.urlopen(req,timeout=120).read(); break
-            except Exception as e:
-                errors.append("%s: %s"%(b,e))
+            # 404 = not on this repo, move on; 429/5xx/network are
+            # transient (Maven Central rate-limits CI runners):
+            # retry with backoff before giving up on the base.
+            for attempt,delay in enumerate([0,5,15,30]):
+                if delay: time.sleep(delay)
+                try:
+                    req=urllib.request.Request(b+"/"+path,headers={"User-Agent":"laghu-build-deps"})
+                    data=urllib.request.urlopen(req,timeout=120).read(); break
+                except urllib.error.HTTPError as e:
+                    errors.append("%s: %s"%(b,e))
+                    if e.code not in (408,429,500,502,503,504): break
+                except Exception as e:
+                    errors.append("%s: %s"%(b,e))
+            if data is not None: break
         if data is None:
             sys.exit("error: cannot fetch pinned dependency %s (%s); tried %s"%(coord,path,"; ".join(errors)))
         got_sha=hashlib.sha256(data).hexdigest()
