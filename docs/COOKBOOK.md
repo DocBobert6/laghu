@@ -665,7 +665,7 @@ screen Main(state: S) {
 
 Background work is inexact periodic work (JobScheduler batches the
 wakeup; no exact alarms, no wake locks, no GPS in background —
-E2102). One background and one widget declaration per app (E2104).
+E2102). One background declaration per app; multiple widgets allowed, each named once (E2104).
 A widget is `text(...)` lines rendered from the persisted state
 value (E2103 for anything richer); it has no periodic wakeups of its
 own. Notifications need a declared channel surface before `notify()`
@@ -1336,7 +1336,7 @@ Ceilings that are labelled rather than hidden: facade results
 deliver into fields (no synchronous return); the dictionary fallback
 for generics with no concrete instantiation supports only return,
 equality, and passing on; Map/Set support exactly the shapes in
-section 5; one background, one widget, and one Int channel per app;
+section 5; one background and one Int channel per app, multiple named widgets;
 notification actions and deep-link payloads are not built. Where a
 ceiling blocks a design, the compiler says so with an E-code and a
 fix — it does not silently fall back to a slower or less safe path.

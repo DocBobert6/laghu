@@ -2168,3 +2168,28 @@ fn switch_node_and_inline_row_actions() {
         assert!(check_source(bad).is_err(), "bad switch accepted: {}", bad);
     }
 }
+
+#[test]
+fn multiple_widgets_with_picker_labels() {
+    let src = "app \"Laghu Clock\" package \"app.laghu.clock\" version \"0.1.0\" code 1\nstate S { next: String = \"7:00\" }\nwidget Digital label \"Laghu Clock\" { text(state.next) }\nwidget Analog label \"Laghu Clock Analog\" { text(state.next) text(\"analog\") }\nscreen Main(state: S) { column { text(state.next) } }";
+    let prog = check_source(src).expect("two widgets check");
+    let (_c, kt, m) = generate(&prog).unwrap();
+    for needle in [".LaghuWidgetProvider\"", "android:label=\"Laghu Clock\"",
+                   ".LaghuWidgetProvider2\"", "android:label=\"Laghu Clock Analog\"",
+                   "@xml/laghu_widget_info", "@xml/laghu_widget2_info"] {
+        assert!(m.contains(needle), "manifest missing {}", needle);
+    }
+    for needle in ["class LaghuWidgetProvider ", "class LaghuWidgetProvider2 ",
+                   "fun widgetLines()", "fun widgetLines2()"] {
+        assert!(kt.contains(needle), "host missing {}", needle);
+    }
+    let res = gen_resources(&prog);
+    let paths: Vec<&str> = res.iter().map(|(p, _)| p.as_str()).collect();
+    for needle in ["res/layout/laghu_widget.xml", "res/layout/laghu_widget2.xml",
+                   "res/xml/laghu_widget_info.xml", "res/xml/laghu_widget2_info.xml"] {
+        assert!(paths.contains(&needle), "resources missing {}", needle);
+    }
+    // Duplicate widget name is E2104; unlabelled widget falls back to app label.
+    let dup = "state S { n: String = \"\" }\nwidget A { text(state.n) }\nwidget A { text(state.n) }\nscreen Main(state: S) { column { text(state.n) } }";
+    assert!(check_source(dup).is_err());
+}

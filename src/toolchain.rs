@@ -190,7 +190,7 @@ pub(crate) fn context_dump(prog: &Program, target: Option<&str>) -> String {
             Decl::Background { interval_minutes, .. } if target.is_none() => {
                 let _ = writeln!(out, "background every {}m", interval_minutes);
             }
-            Decl::Widget { name, .. } if want(name) => { let _ = writeln!(out, "widget {}", name); }
+            Decl::Widget { name, label, .. } if want(name) => { let _ = writeln!(out, "widget {}{}", name, label.as_ref().map(|l| format!(" label \"{}\"", l)).unwrap_or_default()); }
             Decl::Budget { wakeups_per_day, background_interval_min_minutes, pss_cap_mb, heap_cap_mb, handler_alloc_bytes, frame_alloc_bytes, cold_start_cap_ms, apk_cap_kb, native_cap_kb, vendored_cap_kb, .. } if target.is_none() => {
                 let _ = writeln!(out, "budget wakeupsPerDay={:?} intervalFloorMin={:?} pssCapMb={:?} heapCapMb={:?} handlerAllocBytes={:?} frameAllocBytes={:?} coldStartCapMs={:?} apkCapKb={:?} nativeLibCapKb={:?} vendoredCapKb={:?}",
                     wakeups_per_day, background_interval_min_minutes, pss_cap_mb, heap_cap_mb, handler_alloc_bytes, frame_alloc_bytes, cold_start_cap_ms, apk_cap_kb, native_cap_kb, vendored_cap_kb);

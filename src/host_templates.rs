@@ -266,23 +266,38 @@ pub(crate) fn gen_bridge(gen: &Gen, interval_ms: i64) -> String {
         out.push_str("    external fun nativeWeatherError(msg: String)\n");
         out.push_str(BRIDGE_WEATHER);
     }
-    if let Some((wname, nodes)) = &gen.widget {
-        let lines: Vec<String> = nodes.iter().map(|n| {
-            n.args.first().map(|a| format!("{}.toString()", kotlin_expr(gen, &a.expr)))
-                .unwrap_or_else(|| "\"\"".into())
-        }).collect();
-        let _ = writeln!(out, "    // Widget '{}' lines, declared in .laghu, rendered from state.", wname);
-        let _ = writeln!(out, "    fun widgetLines(): List<String> = listOf({})", lines.join(", "));
-        let _ = writeln!(out, "    const val WIDGET_LINE_COUNT = {}", lines.len());
-        out.push_str(BRIDGE_WIDGET);
+    if !gen.widgets.is_empty() {
+        let mut when_arms = String::new();
+        let mut providers = String::new();
+        for (wi, (wname, _wlabel, nodes)) in gen.widgets.iter().enumerate() {
+            let suffix = if wi == 0 { String::new() } else { format!("{}", wi + 1) };
+            let lines: Vec<String> = nodes.iter().map(|n| {
+                n.args.first().map(|a| format!("{}.toString()", kotlin_expr(gen, &a.expr)))
+                    .unwrap_or_else(|| "\"\"".into())
+            }).collect();
+            let _ = writeln!(out, "    // Widget '{}' lines, declared in .laghu, rendered from state.", wname);
+            let _ = writeln!(out, "    fun widgetLines{}(): List<String> = listOf({})", suffix, lines.join(", "));
+            let _ = writeln!(out, "    const val WIDGET{}_LINE_COUNT = {}", suffix, lines.len());
+            when_arms.push_str(&format!("{} -> widgetLines{}(); ", wi, suffix));
+            if wi > 0 { providers.push_str(", "); }
+            providers.push_str(&format!("LaghuWidgetProvider{}::class.java", suffix));
+        }
+        out.push_str(&BRIDGE_WIDGET
+            .replace("__WIDGET_LINES_WHEN__", &when_arms)
+            .replace("__WIDGET_PROVIDERS__", &format!("listOf({})", providers)));
     }
     if gen.background.is_some() {
         let _ = writeln!(out, "    const val BG_INTERVAL_MS = {}L", interval_ms);
         out.push_str(&BRIDGE_BACKGROUND.replace("__BG_NETWORK__", if gen.has_weather_facade() { ".setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)" } else { "" }));
     }
     out.push_str("    init { System.loadLibrary(\"laghuapp\") }\n}\n");
-    if gen.widget.is_some() {
-        out.push_str(WIDGET_PROVIDER);
+    for (wi, (_wname, _wlabel, nodes)) in gen.widgets.iter().enumerate() {
+        let suffix = if wi == 0 { String::new() } else { format!("{}", wi + 1) };
+        out.push_str(&WIDGET_PROVIDER
+            .replace("__PROVIDER_CLASS__", &format!("LaghuWidgetProvider{}", suffix))
+            .replace("__LAYOUT__", &format!("laghu_widget{}", suffix))
+            .replace("__WHICH__", &format!("{}", wi))
+            .replace("__LINE_COUNT__", &format!("{}", nodes.len())));
     }
     if gen.background.is_some() {
         if gen.has_weather_facade() { out.push_str(REFRESH_JOB); }
@@ -3821,11 +3836,14 @@ pub(crate) const BRIDGE_WIDGET: &str = r#"
     // init block. In-memory native state is saved/restored around the
     // read so a placement while the app is open cannot clobber it; with
     // nothing persisted yet, restore("") yields honest defaults.
-    fun widgetLinesFromPersistedState(context: Context): List<String> {
+    fun widgetLinesFromPersistedState(context: Context): List<String> =
+        widgetLinesFromPersistedState(context, 0)
+
+    fun widgetLinesFromPersistedState(context: Context, which: Int): List<String> {
         val prefs = context.getSharedPreferences("lang", Context.MODE_PRIVATE)
         val before = nativeSerialize()
         nativeRestore(LaghuStateStore.read(context) ?: "")
-        val lines = widgetLines()
+        val lines = when (which) { __WIDGET_LINES_WHEN__ else -> widgetLines() }
         nativeRestore(before)
         prefs.edit().putString("widgetText", lines.map { it.take(512) }.joinToString("\n")).apply()
         return lines
@@ -3846,12 +3864,14 @@ pub(crate) const BRIDGE_WIDGET: &str = r#"
         prefs.edit().putString("widgetText", text).putString("widgetRender", render)
             .putInt("diagWidgetUpdates", prefs.getInt("diagWidgetUpdates", 0) + 1).apply()
         val mgr = AppWidgetManager.getInstance(context)
-        val ids = mgr.getAppWidgetIds(ComponentName(context, LaghuWidgetProvider::class.java))
-        if (ids.isNotEmpty()) {
-            val intent = Intent(context, LaghuWidgetProvider::class.java)
-                .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
-            context.sendBroadcast(intent)
+        for (provider in __WIDGET_PROVIDERS__) {
+            val ids = mgr.getAppWidgetIds(ComponentName(context, provider))
+            if (ids.isNotEmpty()) {
+                val intent = Intent(context, provider)
+                    .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                context.sendBroadcast(intent)
+            }
         }
     }
 "#;
@@ -3967,13 +3987,13 @@ pub(crate) const BRIDGE_BACKGROUND: &str = r#"
 "#;
 
 pub(crate) const WIDGET_PROVIDER: &str = r#"
-class LaghuWidgetProvider : AppWidgetProvider() {
+class __PROVIDER_CLASS__ : AppWidgetProvider() {
     // onEnabled fires when the first widget is placed, onUpdate on every
     // placement/update broadcast: both render from the persisted state
     // value immediately — no app launch or refresh needed (0.4.2 fix).
     override fun onEnabled(context: Context) {
         val mgr = AppWidgetManager.getInstance(context)
-        val ids = mgr.getAppWidgetIds(ComponentName(context, LaghuWidgetProvider::class.java))
+        val ids = mgr.getAppWidgetIds(ComponentName(context, __PROVIDER_CLASS__::class.java))
         for (id in ids) mgr.updateAppWidget(id, render(context))
     }
 
@@ -3984,10 +4004,10 @@ class LaghuWidgetProvider : AppWidgetProvider() {
     private fun render(context: Context): RemoteViews {
         val res = context.resources
         val pkg = context.packageName
-        val views = RemoteViews(pkg, res.getIdentifier("laghu_widget", "layout", pkg))
+        val views = RemoteViews(pkg, res.getIdentifier("__LAYOUT__", "layout", pkg))
         val prefs = context.getSharedPreferences("lang", Context.MODE_PRIVATE)
-        val lines = LaghuBridge.widgetLinesFromPersistedState(context)
-        for (i in 0 until LaghuBridge.WIDGET_LINE_COUNT) {
+        val lines = LaghuBridge.widgetLinesFromPersistedState(context, __WHICH__)
+        for (i in 0 until __LINE_COUNT__) {
             views.setTextViewText(
                 res.getIdentifier("widget_line_" + i, "id", pkg),
                 lines.getOrElse(i) { "" })
@@ -4003,7 +4023,7 @@ class LaghuWidgetProvider : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         views.setOnClickPendingIntent(rootId, open)
         if (Build.VERSION.SDK_INT >= 31) {
-            views.setContentDescription(rootId, lines.joinToString(", ") + ". " + updated + ". Tap to open weather.")
+            views.setContentDescription(rootId, lines.joinToString(", ") + ". " + updated + ". Tap to open.")
         }
         return views
     }

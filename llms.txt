@@ -16,7 +16,7 @@ Declarations, any order: `app "Name" package "app.example.name" version "1.0.0" 
 `module name`, `budget { ... }`, `state Name { field: Type = default, ... }`,
 `record Name { ... }`, `enum Name { A, B }`, `fun`, `draw fun`,
 `task`, `screen Name(state: S) { ... }`, `background name every 3h { ... }`,
-`widget Name { text(...) ... }`, `notification name { channel = "x", name = "Y" }`,
+`widget Name label "Picker label" { text(...) ... }` (multiple widgets allowed, label optional), `notification name { channel = "x", name = "Y" }`,
 `shareTarget { mime = "text/plain", field = "sharedText" }`,
 `deepLink "scheme://host/path" -> Screen`, `channel name capacity 16`,
 `pool name capacity 64`, `wakeLock { justification = "...", timeout = 10m }`,
@@ -292,6 +292,6 @@ history.txt; laghu context app.laghu; laghu docs -o docs.
 Every diagnostic: stable E-code + fix suggestion; codes append,
 never renumber. Ceilings are labelled, never silent fallbacks:
 facade delivery into fields, dictionary-fallback generics,
-exact Set/Map shapes above, one background/widget/Int-channel per
+exact Set/Map shapes above, one background/Int-channel per
 app, no exact alarms, no background GPS. Android-only: no
 cross-platform, server, launcher, or accessibility-service use.

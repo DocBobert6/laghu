@@ -75,7 +75,7 @@ background refresh every 3h {
 // adds exactly one generated "Updated HH:mm" line (render metadata), so
 // state.status — transient fetch progress for the screen — is NOT a
 // widget line; declaring it duplicated the updated line on device.
-widget Weather {
+widget Weather label "Weather (Laghu)" {
     text(state.location)
     text(displayTemp(state))
     text(state.condition)

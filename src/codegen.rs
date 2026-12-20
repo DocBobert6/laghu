@@ -45,7 +45,7 @@ pub(crate) struct Gen<'a> {
     pub(crate) state_types: BTreeSet<String>,
     pub(crate) records: Vec<(String, Vec<Field>, Option<String>)>, // record element types + @layout pin (0.6.0/0.11.0)
     pub(crate) background: Option<(i64, Vec<Stmt>)>, // interval minutes + handler
-    pub(crate) widget: Option<(String, Vec<UiNode>)>,
+    pub(crate) widgets: Vec<(String, String, Vec<UiNode>)>, // (name, picker label, lines)
     pub(crate) budget: Option<(Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>)>, // wakeups, floor, pssMb, heapMb, handlerAlloc, frameAlloc, coldStartMs, apkKb, nativeKb, vendoredKb
     pub(crate) notification: Option<(String, String, String)>, // decl name, channel, display name
     pub(crate) wake_lock: Option<(String, Option<i64>)>, // justification, timeout minutes
@@ -119,10 +119,13 @@ impl<'a> Gen<'a> {
                     Decl::Background { interval_minutes, body, .. } => Some((*interval_minutes, body.clone())),
                     _ => None,
                 });
-                let widget = prog.decls.iter().find_map(|d| match d {
-                    Decl::Widget { name, body, .. } => Some((name.clone(), body.clone())),
+                let widgets: Vec<(String, String, Vec<UiNode>)> = prog.decls.iter().filter_map(|d| match d {
+                    Decl::Widget { name, label, body, .. } => Some((
+                        name.clone(),
+                        label.clone().unwrap_or_else(|| app_label.clone().unwrap_or_else(|| name.clone())),
+                        body.clone())),
                     _ => None,
-                });
+                }).collect();
                 let budget = prog.decls.iter().find_map(|d| match d {
                     Decl::Budget { wakeups_per_day, background_interval_min_minutes, pss_cap_mb, heap_cap_mb, handler_alloc_bytes, frame_alloc_bytes, cold_start_cap_ms, apk_cap_kb, native_cap_kb, vendored_cap_kb, .. } =>
                         Some((*wakeups_per_day, *background_interval_min_minutes, *pss_cap_mb, *heap_cap_mb, *handler_alloc_bytes, *frame_alloc_bytes, *cold_start_cap_ms, *apk_cap_kb, *native_cap_kb, *vendored_cap_kb)),
@@ -175,7 +178,7 @@ impl<'a> Gen<'a> {
                 return Ok(Gen {
                     prog, records, state_name: state_param.ty.name.clone(), fields,
                     screen_name: name.clone(), screen_params: params.clone(),
-                    screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widget,
+                    screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widgets,
                     budget, notification, wake_lock, share_target, deep_link, tasks, channel, pool, externs, facades,
                     generic_modes: generic_modes(&prog.decls), dev_reload,
                 });
@@ -487,7 +490,7 @@ impl<'a> Gen<'a> {
         }
         let mut counts = [0usize; 6];
         for (_, _, body) in &self.screens { walk(body, &mut counts); }
-        if let Some((_, body)) = &self.widget { walk(body, &mut counts); }
+        for (_, _, body) in &self.widgets { walk(body, &mut counts); }
         counts
     }
     pub(crate) fn generic_fun(&self, name: &str) -> Option<(Vec<String>, bool, Vec<Param>, Option<TypeExpr>)> {

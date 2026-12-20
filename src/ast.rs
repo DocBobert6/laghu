@@ -81,7 +81,7 @@ pub(crate) enum Decl {
     Background { interval_minutes: i64, body: Vec<Stmt>, line: usize, col: usize },
     // `widget Weather { text(state.location) ... }` — home-screen widget
     // lines rendered from the persisted state value (spec §7.6).
-    Widget { name: String, body: Vec<UiNode>, line: usize, col: usize },
+    Widget { name: String, label: Option<String>, body: Vec<UiNode>, line: usize, col: usize },
     // `app "Laghu Lab"` — display label (default: "<FirstScreen> (Laghu)").
     App { label: String, package: Option<String>, version_name: Option<String>, version_code: Option<i64>, line: usize, col: usize },
     // `theme = "material"` — opt-in Material-like preset for the

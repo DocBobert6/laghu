@@ -900,7 +900,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                 }
                 check_when_stmts(body, &enums, &mut diags);
             }
-            Decl::Widget { name, body, line, col } => {
+            Decl::Widget { name, body, line, col, .. } => {
                 // Widget lines are draw code rendered from the state value:
                 // text only (RemoteViews), no io/block (pillar 2), and at
                 // least one line so TalkBack has something to announce.
@@ -923,7 +923,8 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             _ => {}
         }
     }
-    // At most one background declaration and one widget per app (prototype).
+    // At most one background declaration per app; multiple widgets are
+    // allowed (0.29.0), each with its own provider and picker label.
     {
         let bgs: Vec<&Decl> = decls.iter().filter(|d| matches!(d, Decl::Background { .. })).collect();
         if bgs.len() > 1 {
@@ -932,11 +933,14 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                     *line, *col, "keep a single background refresh declaration"));
             }
         }
-        let wgs: Vec<&Decl> = decls.iter().filter(|d| matches!(d, Decl::Widget { .. })).collect();
-        if wgs.len() > 1 {
-            if let Decl::Widget { line, col, .. } = wgs[1] {
-                diags.push(Diag::new("E2104", "only one widget declaration per app in this prototype",
-                    *line, *col, "keep a single widget declaration"));
+        let mut widget_names: BTreeSet<&str> = BTreeSet::new();
+        for d in &decls {
+            if let Decl::Widget { name, line, col, .. } = d {
+                if !widget_names.insert(name.as_str()) {
+                    diags.push(Diag::new("E2104",
+                        format!("widget '{}' is declared twice — each widget provider needs its own name", name),
+                        *line, *col, "rename one of the widget declarations"));
+                }
             }
         }
     }

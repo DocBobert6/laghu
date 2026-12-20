@@ -1271,7 +1271,7 @@ static void laghu_unescape_inplace(char* s) {
     } else { " library=none" };
     let _ = writeln!(out, "static const char* laghu_builtin_labDeclarations(void) {{ return \"screens={} background={} widget={} weatherFacade={} notification={} budget={} wakeLock={} shareTarget={} deepLink={} saf={} tasks={} channel={} pool={} externs={}{}{}\"; }}",
         gen.screens.len(), if gen.background.is_some() { "declared" } else { "none" },
-        if gen.widget.is_some() { "declared" } else { "none" },
+        if gen.widgets.is_empty() { "none" } else { "declared" },
         if gen.has_weather_facade() { "declared" } else { "none" },
         if gen.notification.is_some() { "declared" } else { "none" },
         if gen.budget.is_some() { "declared" } else { "none" },

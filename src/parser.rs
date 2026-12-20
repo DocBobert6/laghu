@@ -252,11 +252,16 @@ impl Parser {
             Ok(Decl::App { label, package, version_name, version_code, line: t.line, col: t.col })
         } else if self.eat_ident("widget") {
             let (name, line, col) = self.expect_ident()?;
+            // Optional picker label (0.29.0): widget Digital label "Laghu Clock" { }
+            let label = if self.eat_ident("label") {
+                match self.bump().tok { Tok::Str(s) => Some(s),
+                    _ => return Err(self.err("expected a quoted widget label", "write: widget Digital label \"Laghu Clock\" { ... }")) }
+            } else { None };
             self.expect_sym("{")?;
             let mut body = Vec::new();
             while !self.at_sym("}") { body.push(self.parse_ui()?); }
             self.expect_sym("}")?;
-            Ok(Decl::Widget { name, body, line, col })
+            Ok(Decl::Widget { name, label, body, line, col })
         } else if self.at_ident("budget") {
             let t = self.bump();
             let fields = self.parse_decl_fields()?;
