@@ -1030,10 +1030,14 @@ result, so draw reads the field. Declarable effects are `io`,
 `wakesRadio`, `gps`, `notifies`, `wakeLock`, `allocate` (E2301 for
 anything else); calls belong in foreground handlers (E2302); the
 `into` field must exist and match the return type (E2303). Ceilings,
-labelled: no synchronous return value, and the platform
-implementation lives in the generated host template library — an
-unknown facade name delivers a labelled stub result, never a fake
-pass.
+labelled: no synchronous return value. A facade the host template
+does not implement delegates to the app's own glue: an object named
+`LaghuAppFacade` in the app package, shipped as custom
+`android/*.kt`, with a matching `fun <name>(context, ...)` — the
+same reflective convention as `ExtFrameGlue`. The host persists
+state before draining facade requests, so glue reads the current
+persisted state value. No matching glue delivers a labelled stub
+result, never a fake pass.
 
 ```laghu
 app "Facade demo"

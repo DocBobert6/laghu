@@ -208,17 +208,55 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
             out.push_str("                \" permission=android.permission.VIBRATE hasVibrator=true\" +\n");
             out.push_str("                \" (declared in .laghu, host slot LaghuFacade.labVibrate; feel it to confirm)\"\n");
         } else {
+            // App facade (Clock Phase 2): a facade the host template
+            // does not implement delegates to the app's own glue — an
+            // object named LaghuAppFacade in the app package, shipped
+            // as custom android/*.kt, with a matching
+            // fun <name>(context: Context, ...): <ret>. Same
+            // reflective convention as ExtFrameGlue. No such glue (or
+            // no matching method) keeps the labelled stub, never a
+            // fake pass. The glue reads/writes the persisted state
+            // value; afterEvent persists before draining so it sees
+            // current state.
+            let arg_list = params.iter().map(|prm| prm.name.clone()).collect::<Vec<_>>().join(", ");
+            let types = params.iter().map(|prm| match cat_of_type(&prm.ty) {
+                Cat::Str => "String::class.java",
+                Cat::Bool => "java.lang.Boolean.TYPE",
+                Cat::Float => "java.lang.Double.TYPE",
+                _ => "java.lang.Long.TYPE",
+            }).collect::<Vec<_>>().join(", ");
+            let _ = writeln!(out, "            val appResult = appFacade(context, \"{}\", arrayOf({}), arrayOf({}))",
+                name, arg_list, types);
             match ret_cat {
                 Cat::Str => {
-                    let _ = writeln!(out, "            return \"PARTIAL facade {} stub-not-implemented (declared in .laghu; the generated LaghuFacade slot has no host implementation for this name yet)\"", name);
+                    let _ = writeln!(out, "            return (appResult as? String) ?: \"PARTIAL facade {} stub-not-implemented (no LaghuAppFacade.{} in app glue)\"", name, name);
                 }
-                Cat::Bool => out.push_str("            return false // stub-not-implemented facade slot\n"),
-                Cat::Unit => out.push_str("            // stub-not-implemented facade slot: no host implementation yet\n"),
-                _ => out.push_str("            return 0L // stub-not-implemented facade slot\n"),
+                Cat::Bool => out.push_str("            return (appResult as? Boolean) ?: false // stub-not-implemented facade slot\n"),
+                Cat::Unit => out.push_str("            // app facade ran for effect, or stub-not-implemented facade slot\n"),
+                Cat::Float => out.push_str("            return (appResult as? Number)?.toDouble() ?: 0.0 // stub-not-implemented facade slot\n"),
+                _ => out.push_str("            return (appResult as? Number)?.toLong() ?: 0L // stub-not-implemented facade slot\n"),
             }
         }
         out.push_str("        }\n");
     }
+    out.push_str(concat!(
+        "        // Reflective app-glue dispatch (LaghuAppFacade in the\n",
+        "        // app package). Returns null when the app ships no such\n",
+        "        // glue or method; callers label that as a stub.\n",
+        "        private fun appFacade(context: Context, name: String,\n",
+        "                              args: Array<Any>, types: Array<Class<*>>): Any? {\n",
+        "            return try {\n",
+        "                val cls = Class.forName(context.packageName + \".LaghuAppFacade\")\n",
+        "                val sig = arrayOf<Class<*>>(Context::class.java, *types)\n",
+        "                val method = cls.getMethod(name, *sig)\n",
+        "                val receiver = try { cls.getField(\"INSTANCE\").get(null) }\n",
+        "                    catch (e: Exception) { null }\n",
+        "                method.invoke(receiver, context, *args)\n",
+        "            } catch (e: Exception) {\n",
+        "                Log.w(\"LaghuFacade\", \"app facade \" + name + \" unavailable: \" + e.javaClass.simpleName)\n",
+        "                null\n",
+        "            }\n",
+        "        }\n"));
     out.push_str("    }\n");
     out
 }
@@ -3158,7 +3196,9 @@ __TICK_STOP__        stopCrtAnimation()
         LaghuStateStore.write(this, nativeSerialize()); saves++
     }
 
+    private var lastPersistMs = 0L
     private fun persist() {
+        lastPersistMs = android.os.SystemClock.uptimeMillis()
         val serialized = nativeSerialize()
         stateBytesCache = serialized.length
         LaghuStateStore.write(this, serialized); saves++
@@ -3214,9 +3254,22 @@ __RELOAD_HOST__
         }
     }
 
-    private fun afterEvent() {
+    private fun afterEvent() { afterEventInternal(false) }
+
+    // Tick path: a 100ms foreground tick must not write the state
+    // file ten times a second on the main thread (Clock stopwatch:
+    // tenths skipped 15.9 -> 16.1 under persist jank). Refresh every
+    // tick; persist at most once a second, and always on pause.
+    private fun afterTick() { afterEventInternal(true) }
+
+    private fun afterEventInternal(throttlePersist: Boolean) {
         val pending = timedCrossing { nativePendingRequest() }
         if (pending.isNotEmpty()) {
+            // Persist before draining facade requests: an app facade
+            // (LaghuAppFacade) reads the persisted state value, so it
+            // must see the state this event just produced, not the
+            // previous event's.
+            persist()
             timedCrossing { nativeClearPending() }
             // Pending queue (0.8.0): one tab-separated request per line;
             // a handler may queue several (notify + hostTest, three
@@ -3248,7 +3301,8 @@ __FACADE_DISPATCH__
                 }
             }
         }
-        persist()
+        if (!throttlePersist ||
+            android.os.SystemClock.uptimeMillis() - lastPersistMs >= 1000L) persist()
         refresh()
         startTaskPoller()
     }

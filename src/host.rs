@@ -146,7 +146,7 @@ impl<'a> KGen<'a> {
                         // Material preset: body type scale (16sp
                         // default), on-surface colour, 16dp inset.
                         let msize = if arg("size").is_some() { size } else { 16.0 };
-                        let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = {}.toString(); textSize = {}f; setTextColor(0xFF1C1B1F.toInt()); setPadding(dp(16), dp(8), dp(16), dp(8)) }}", indent, v, expr, msize);
+                        let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = {}.toString(); textSize = {}f; setTextColor(0xFF1C1B1F.toInt()); setBackgroundColor(0xFFFFFBFE.toInt()); setPadding(dp(16), dp(8), dp(16), dp(8)) }}", indent, v, expr, msize);
                     } else {
                         let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = {}.toString(); textSize = {}f; setPadding(16, 8, 16, 8) }}", indent, v, expr, size);
                     }
@@ -545,7 +545,12 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                       var color: String = "", var color2: String = "",
                       var gradient: Boolean = false, var stroke: Boolean = false,
                       var text: String = "")
-    private val cmdPool = ArrayList<Cmd>()
+    // No Cmd pool in the GL canvas: published command lists are read
+    // on the GL thread while setCommands runs on the UI thread, so a
+    // recycled Cmd would be mutated under an in-flight draw (torn
+    // frame: hand/dial from two epochs — the Clock stopwatch ghost).
+    // Display lists are a handful of commands; allocate fresh, publish
+    // immutable snapshots, let GC take the old list.
     @Volatile private var cmds: List<Cmd> = emptyList()
     private var cmdLines: List<String> = emptyList()
     @Volatile var poolReused = 0; @Volatile var poolAllocated = 0
@@ -576,20 +581,16 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         (if (shaderFallback) " shaderFallback=simple-labelled" else "") +
         " " + extStatsText()
     fun trimPool(): String {
-        val pooled = cmdPool.size
+        val pooled = 0
         queueEvent { deleteGlResources() }
-        cmdPool.clear()
         return "canvasPoolTrimmed=" + pooled + " gpuTexturesTrimmed=queued" +
             " poolReused=" + poolReused + " poolAllocated=" + poolAllocated
     }
-    private fun obtainCmd(): Cmd =
-        if (cmdPool.isNotEmpty()) { poolReused++; cmdPool.removeAt(cmdPool.size - 1) }
-        else { poolAllocated++; Cmd() }
+    private fun obtainCmd(): Cmd { poolAllocated++; return Cmd() }
     fun setCommands(encoded: String, initial: Boolean) {
         if (encoded == commandsString && !initial) return
         val lines = encoded.lines().filter { it.isNotEmpty() }
         val parsed = lines.mapNotNull { parse(it) }
-        for (c in cmds) if (cmdPool.size < 256) cmdPool.add(c)
         val old = cmds; val oldLines = cmdLines
         commandsString = encoded; cmds = parsed; cmdLines = lines
         crtFlags = parsed.firstOrNull { it.kind == "crt" }?.nums?.get(0)?.toInt() ?: 0
@@ -656,7 +657,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             "extframe" -> { c.kind = "extframe"
                 for (i in 0..12) c.nums[i] = d(i + 1)
                 c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false; c.text = "" }
-            else -> { cmdPool.add(c); return null }
+            else -> { return null }
         }
         return c
     }
@@ -2006,7 +2007,7 @@ import org.json.JSONObject
         let tick_host = format!(concat!(
             "    private val laghuTickHandler = android.os.Handler(android.os.Looper.getMainLooper())\n",
             "    private val laghuTickRunnable = object : Runnable {{\n",
-            "        override fun run() {{ nativeTick(); afterEvent(); laghuTickHandler.postDelayed(this, {}) }}\n",
+            "        override fun run() {{ nativeTick(); afterTick(); laghuTickHandler.postDelayed(this, {}) }}\n",
             "    }}\n",
             "    private fun startLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable); laghuTickHandler.postDelayed(laghuTickRunnable, {}) }}\n",
             "    private fun stopLaghuTick() {{ laghuTickHandler.removeCallbacks(laghuTickRunnable) }}\n"), delay_expr, delay_expr);

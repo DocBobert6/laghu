@@ -2249,6 +2249,36 @@ fn canvas_logical_height_uniform_scale_and_diag_off() {
 }
 
 #[test]
+fn ghost_repaint_and_app_facade_host() {
+    // Clock stopwatch ghost (0.1.2 device video): the GL canvas
+    // recycled published Cmd objects into a pool and mutated them
+    // on the UI thread while the GL thread could still be drawing
+    // a list containing them — torn frames. Published display
+    // lists are immutable snapshots now; the HWUI canvas (UI
+    // thread only) keeps its pool. The 100ms tick also persisted
+    // state ten times a second on the main thread (tenths skipped
+    // under jank); tick refreshes every time, persists at most 1/s.
+    // Material text carries the opaque surface colour so partial
+    // damage repaint clears old glyphs.
+    let src = "app \"Ghost\" package \"app.example.ghost\" version \"0.1.0\" code 1\ntheme = \"material\"\nfacade fun clockSync() -> String into rSync effects [io]\nstate S { run: Bool = false, n: Int = 0, rSync: String = \"\" }\nfun onTick(inout state: S) { state.n = state.n + 1 clockSync() }\ntick every 100ms when run { onTick(state) }\nscreen Main(state: S) { column { text(\"${state.n}\") canvas(label = \"Dial\", height = 300) { line(x1 = 180, y1 = 150, x2 = state.n, y2 = 40, color = \"red\", width = 4) } } }";
+    let prog = check_source(src).expect("ghost host checks");
+    let (_c, kt, _m) = generate(&prog).unwrap();
+    let gl = kt.split("class LaghuHwuiCanvasView").next().unwrap();
+    assert!(!gl.contains("cmdPool"), "GL canvas must not pool published commands");
+    assert!(gl.contains("immutable snapshots"), "GL snapshot rationale missing");
+    assert!(kt.contains("nativeTick(); afterTick()"), "tick must use persist-throttled path");
+    assert!(kt.contains("private fun afterTick()"), "afterTick missing");
+    assert!(kt.contains("setBackgroundColor(0xFFFFFBFE.toInt())"), "material text opaque surface missing");
+    // App facade delegation: unknown facade -> LaghuAppFacade glue,
+    // labelled stub when absent; state persisted before drain.
+    assert!(kt.contains("LaghuAppFacade"), "app facade delegation missing");
+    assert!(kt.contains("stub-not-implemented (no LaghuAppFacade.clockSync in app glue)"),
+        "labelled app-facade stub missing");
+    assert!(kt.contains("Persist before draining facade requests"),
+        "persist-before-drain missing");
+}
+
+#[test]
 fn record_ctor_named_args_bind_by_name() {
     // Regression: Alarm(id = 1, hour = 7) once generated the hour
     // value in the label (String) slot via positional fallback.
