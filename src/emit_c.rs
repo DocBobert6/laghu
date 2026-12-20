@@ -648,7 +648,13 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
     out.push_str("static void* laghu_xcalloc(size_t n, size_t sz) { void* p = calloc(n ? n : 1, sz ? sz : 1); if (!p) laghu_oom(); return p; }\n");
     out.push_str("static void* laghu_xrealloc(void* p, size_t n) { void* q = realloc(p, n ? n : 1); if (!q) laghu_oom(); return q; }\n");
     out.push_str("static void laghu_str_copy(char* dst, size_t cap, const char* src) { if (!dst || cap == 0) return; if (!src) src = \"\"; size_t len = strlen(src); if (len < cap) { memcpy(dst, src, len + 1); return; } const char* mark = \"...[truncated]\"; size_t ml = strlen(mark); if (cap > ml + 1) { memcpy(dst, src, cap - ml - 1); memcpy(dst + cap - ml - 1, mark, ml + 1); } else { memcpy(dst, mark, cap - 1); dst[cap - 1] = 0; } }\n");
-    out.push_str("static void laghu_trunc_mark(char* buf, size_t cap, int written) { const char* mark = \"...[truncated]\"; size_t ml = strlen(mark); if (buf && written >= (int)cap && cap > ml + 1) { memcpy(buf + cap - ml - 1, mark, ml + 1); } }\n\n");
+    out.push_str("static void laghu_trunc_mark(char* buf, size_t cap, int written) { const char* mark = \"...[truncated]\"; size_t ml = strlen(mark); if (buf && written >= (int)cap && cap > ml + 1) { memcpy(buf + cap - ml - 1, mark, ml + 1); } }\n");
+    // Template-string materialization for expression contexts that
+    // have no destination buffer of their own (record fields,
+    // constructor arguments, list elements, nested call arguments).
+    // Rotating thread-local buffers: up to 8 templates in one
+    // expression stay distinct; consumers copy before reuse.
+    out.push_str("static const char* laghu_tpl(const char* fmt, ...) { static _Thread_local char bufs[8][8192]; static _Thread_local int next = 0; char* buf = bufs[next]; next = (next + 1) & 7; va_list ap; va_start(ap, fmt); int written = vsnprintf(buf, sizeof(bufs[0]), fmt, ap); va_end(ap); laghu_trunc_mark(buf, sizeof(bufs[0]), written); return buf; }\n\n");
     // Native state confinement (0.18.0, the maintainer device SIGSEGV): the
     // generated host calls JNI from the UI thread (refresh/persist/
     // deliverLabResult) AND its executor thread (memory scenario

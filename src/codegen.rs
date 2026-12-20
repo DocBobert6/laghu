@@ -852,7 +852,26 @@ impl<'a> CCtx<'a> {
             Expr::Float(f) => format!("{}", f),
             Expr::Dp(v) => format!("{}", *v as i64),
             Expr::Bool(b) => if *b { "1".into() } else { "0".into() },
-            Expr::Str(s) => format!("\"{}\"", c_escape(&strip_templates(s))),
+            Expr::Str(s) => {
+                // Template strings materialize in EVERY expression
+                // context (Clock 0.1.0 defect: record-field assignment
+                // and constructor arguments once stripped ${...} to
+                // literal text only, because only val/return/state
+                // contexts routed through string_into). laghu_tpl
+                // formats into rotating thread-local buffers, so
+                // several templates in one expression stay distinct
+                // until the consumer copies the value.
+                if s.contains("${") {
+                    let (fmt, args) = self.template_fmt(s);
+                    if args.is_empty() {
+                        format!("\"{}\"", c_escape(&fmt))
+                    } else {
+                        format!("laghu_tpl(\"{}\", {})", c_escape(&fmt), args.join(", "))
+                    }
+                } else {
+                    format!("\"{}\"", c_escape(s))
+                }
+            }
             Expr::Ident(name, _, _) => name.clone(),
             Expr::Field(base, field) => {
                 if let Expr::Ident(v, _, _) = &**base {

@@ -2235,3 +2235,23 @@ fn wide_record_restore_and_plain_list_adapter() {
     assert!(c.contains("char* laghu_f[19]"), "restore field array not sized to record");
     assert!(kt.contains("onBind = { ns, recycled"), "plain adapter must name onBind");
 }
+
+#[test]
+fn template_strings_materialize_in_record_contexts() {
+    // Clock 0.1.0 device defect: timer rows showed only "running="
+    // because template strings assigned to a list-element record
+    // field (and passed as constructor arguments, laps) were
+    // stripped to their literal parts by expr(). Every expression
+    // context must materialize ${...} via laghu_tpl.
+    let src = "record Item { label: String = \"\", n: Int = 0, running: Bool = false, summary: String = \"\" }\nstate S { items: List<Item> = [], sel: Int = 0, status: String = \"\" }\nfun refresh(inout state: S) { var i = 0 while (i < state.items.count) { state.items[i].summary = \"${state.items[i].label}  n=${state.items[i].n}  running=${state.items[i].running}\" i = i + 1 } state.items.append(Item(label = \"Lap\", n = 3, summary = \"Lap ${state.items.count} total\")) }\nscreen Main(state: S) { column { text(state.status) list(state.items, select = state.sel) { row { text(item.summary) } } button(label = \"Go\") { refresh(state) } } }";
+    let prog = check_source(src).expect("template record checks");
+    let (c, _kt, _m) = generate(&prog).unwrap();
+    assert!(c.contains("laghu_tpl(\"%s  n=%lld  running=%lld\""),
+        "record-field template not materialized");
+    assert!(c.contains("laghu_tpl(\"Lap %lld total\""),
+        "constructor-arg template not materialized");
+    assert!(!c.contains("laghu_str_new(\"    running=\")"),
+        "stripped literal summary still generated");
+    assert!(c.contains("static const char* laghu_tpl(const char* fmt, ...)"),
+        "laghu_tpl runtime helper missing");
+}
