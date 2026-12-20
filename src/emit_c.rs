@@ -1557,7 +1557,7 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    if (out_len) *out_len = b.len;\n    return b.buf;\n}\n");
     out.push_str("static int laghu_serialize_into(char* buf, size_t cap) {\n    size_t n = 0; char* all = laghu_serialize_alloc(&n);\n    size_t c = cap > 0 ? (n < cap - 1 ? n : cap - 1) : 0;\n    if (c) memcpy(buf, all, c);\n    if (cap) buf[c] = 0;\n    free(all);\n    return (int)n;\n}\n");
     if gen.dev_reload {
-        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.28.0\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
+        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.28.1\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
     }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeSerialize(JNIEnv* env, jobject thiz) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    char* buf = laghu_serialize_alloc(NULL);\n    jstring r = (*env)->NewStringUTF(env, buf);\n    free(buf);\n    return r;\n}\n");
     out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return g_nav[g_nav_depth-1]; }\n");

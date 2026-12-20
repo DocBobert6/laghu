@@ -65,6 +65,9 @@ typedef struct LaghuTaskCompletion {
     char result_str[512];
     struct LaghuTaskCompletion* next;
 } LaghuTaskCompletion;
+static int laghu_current_screen(void) {
+    return (g_nav_depth >= 1 && g_nav_depth <= 32) ? g_nav[g_nav_depth - 1] : 0;
+}
 static pthread_mutex_t g_task_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_task_work_cond = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_task_done_cond = PTHREAD_COND_INITIALIZER;
@@ -167,6 +170,7 @@ static const char* laghu_builtin_channelReset(void) {
 static void laghu_task_queue_completion_locked(LaghuTaskJob* job, int status, const char* notice) {
     if (job->target_kind != 0 || job->notice_queued) return;
     LaghuTaskCompletion* c = (LaghuTaskCompletion*)calloc(1, sizeof(LaghuTaskCompletion));
+    if (!c) return;
     c->target_id = job->target_id;
     c->scope_screen = job->scope_screen;
     c->generation = job->generation;
@@ -262,6 +266,7 @@ static void laghu_task_pool_init(void) {
 }
 static LaghuTaskGroup* laghu_task_group_new(int size, long long timeout_ms, LaghuTaskJob* parent) {
     LaghuTaskGroup* g = (LaghuTaskGroup*)calloc(1, sizeof(LaghuTaskGroup));
+    if (!g) return NULL;
     pthread_mutex_lock(&g_task_mu);
     g->id = g_task_next_group++;
     pthread_mutex_unlock(&g_task_mu);
@@ -276,9 +281,18 @@ static void laghu_task_spawn(int task_idx, const char* name, int target_kind, in
                              long long* args, char (*sargs)[512], LaghuTaskGroup* group, int group_index) {
     pthread_once(&g_task_once, laghu_task_pool_init);
     LaghuTaskJob* job = (LaghuTaskJob*)calloc(1, sizeof(LaghuTaskJob));
+    if (!job) {
+        if (group) {
+            pthread_mutex_lock(&g_task_mu);
+            if (group->remaining > 0) group->remaining--;
+            laghu_task_group_maybe_done_locked(group);
+            pthread_mutex_unlock(&g_task_mu);
+        }
+        return;
+    }
     job->task_idx = task_idx;
     snprintf(job->name, sizeof(job->name), "%s", name);
-    job->scope_screen = g_nav[g_nav_depth - 1];
+    job->scope_screen = laghu_current_screen();
     job->generation = atomic_load(&g_task_generation);
     job->spawn_ms = laghu_task_now_ms();
     for (int i = 0; i < 4; i++) {
@@ -327,7 +341,7 @@ static void laghu_task_cancel_matching(int scope_screen, int all, const char* re
     pthread_mutex_unlock(&g_task_mu);
 }
 static const char* laghu_builtin_cancelTasks(void) {
-    laghu_task_cancel_matching(g_nav[g_nav_depth - 1], 0, "explicit");
+    laghu_task_cancel_matching(laghu_current_screen(), 0, "explicit");
     return "";
 }
 static void laghu_task_cancel_scope(int screen, const char* reason) {
@@ -390,7 +404,7 @@ static int laghu_task_poll_ui(void) {
         pthread_mutex_unlock(&g_task_mu);
         if (!c) break;
         if (c->generation != atomic_load(&g_task_generation) ||
-            (c->status == 0 && c->scope_screen != g_nav[g_nav_depth - 1])) {
+            (c->status == 0 && c->scope_screen != laghu_current_screen())) {
             atomic_fetch_add(&g_task_dropped, 1);
             pthread_mutex_lock(&g_task_mu);
             snprintf(g_task_last_drop, sizeof(g_task_last_drop), "staleScope");
@@ -408,6 +422,7 @@ static int laghu_task_poll_ui(void) {
 // parent cancellation or deadline, children are cancelled and the join
 // waits for them to observe it. Returns 0 ok, 1 cancelled, 2 timeout.
 static int laghu_task_join(LaghuTaskGroup* g, LaghuTaskResult* out) {
+    if (!g) return 1;
     int status = 0;
     pthread_mutex_lock(&g_task_mu);
     for (;;) {
