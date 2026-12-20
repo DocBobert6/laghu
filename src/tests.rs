@@ -2290,3 +2290,40 @@ fn template_strings_materialize_in_record_contexts() {
     assert!(c.contains("static const char* laghu_tpl(const char* fmt, ...)"),
         "laghu_tpl runtime helper missing");
 }
+
+#[test]
+fn extframe_slider_and_extstats_facade() {
+    // Seam 0.1: extFrame canvas command, slider element, extStats
+    // facade, F64 setter, per-app identity on the bench shape.
+    let src = "app \"ExtFrame Bench\" package \"app.laghu.extframe\" version \"0.1.0\" code 1\nfacade fun extStats() -> String into status effects []\nstate S { producer: Int = 1, crop: F64 = 0, scan: F64 = 0, curv: F64 = 0, vig: F64 = 0, continuous: Bool = false, status: String = \"\" }\nscreen Main(state: S) { column { canvas(label = \"Aperture\", height = 270) { extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous) } slider(label = \"Scanlines\", bind = state.scan, min = 0, max = 1) button(label = \"Read stats\") { extStats() } text(state.status) } }";
+    let prog = check_source(src).expect("extframe bench shape checks");
+    let (c, kt, manifest) = generate(&prog).unwrap();
+    assert!(manifest.contains("package=\"app.laghu.extframe\""));
+    assert!(manifest.contains("android:versionCode=\"1\""));
+    assert!(manifest.contains("android:versionName=\"0.1.0\""));
+    for needle in ["extframe\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%d\\n",
+                   "nativeSetScan", "jdouble v"] {
+        assert!(c.contains(needle), "generated C missing {}", needle);
+    }
+    for needle in ["interface LaghuExtFrameProducer", "object LaghuExtFrames",
+                   "samplerExternalOES", "GL_OES_EGL_image_external",
+                   "0x8D65", "SurfaceTexture", "setDefaultBufferSize",
+                   "setOnFrameAvailableListener", "updateTexImage",
+                   "getTransformMatrix", "RENDERMODE_CONTINUOUSLY",
+                   "extFrames=", "extTimestampNs=", "drawMsP95=",
+                   "aperturePx=", "minimalCrt=", "extGlue=",
+                   "android.widget.SeekBar", "nativeSetScan(",
+                   "return LaghuExtFrames.stats()",
+                   "surfaceDestroyed"] {
+        assert!(kt.contains(needle), "generated host missing {}", needle);
+    }
+    // Missing aperture geometry is E1304; unlabelled slider E1001.
+    let bad = "state S { producer: Int = 1 }\nscreen Main(state: S) { column { canvas(label = \"x\") { extFrame(producer = state.producer, x = 0, y = 0) } } }";
+    assert!(codes(bad).contains(&"E1304"), "{:?}", codes(bad));
+    let bad_slider = "state S { scan: F64 = 0 }\nscreen Main(state: S) { column { slider(bind = state.scan) } }";
+    assert!(codes(bad_slider).contains(&"E1001"), "{:?}", codes(bad_slider));
+    // Apps without canvas/extStats carry no ext surface.
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, kt2, _m2) = generate(&plain).unwrap();
+    assert!(!kt2.contains("LaghuExtFrames") && !kt2.contains("SeekBar"));
+}

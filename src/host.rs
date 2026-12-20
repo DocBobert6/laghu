@@ -196,6 +196,54 @@ impl<'a> KGen<'a> {
                     let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
                 }
+                "slider" => {
+                    // Slider (seam 0.1): SeekBar 0..1000 bound to an
+                    // F64 state field. Dragging writes through
+                    // nativeSet<Field> and refreshes (live picture
+                    // parameters); persist on stop-tracking. The
+                    // updater syncs from state only when not dragging.
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Slider".into(),
+                    };
+                    let bind_field = match arg("bind").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()),
+                        _ => None,
+                    };
+                    let num_arg = |n: &str, d: f64| match arg(n).map(|a| &a.expr) {
+                        Some(Expr::Float(f)) => *f,
+                        Some(Expr::Int(i)) => *i as f64,
+                        _ => d,
+                    };
+                    let (mn, mx) = (num_arg("min", 0.0), num_arg("max", 1.0));
+                    let (mn, mx) = if mx > mn { (mn, mx) } else { (mn, mn + 1.0) };
+                    let tv = self.fresh();
+                    let sv = self.fresh();
+                    let dv = self.fresh();
+                    let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL }}", indent, v);
+                    let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = \"{}\"; textSize = 14f; setPadding(dp(16), dp(8), dp(16), 0) }}",
+                        indent, tv, c_escape(&label));
+                    let _ = writeln!(out, "{}{}.addView({})", indent, v, tv);
+                    let _ = writeln!(out, "{}val {} = android.widget.SeekBar(this).apply {{ max = 1000; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true; setPadding(dp(16), dp(8), dp(16), dp(8)) }}",
+                        indent, sv, c_escape(&label));
+                    let _ = writeln!(out, "{}{}.addView({})", indent, v, sv);
+                    let _ = writeln!(out, "{}var {} = false", indent, dv);
+                    self.apply_a11y(node, &sv, out, indent);
+                    if let Some(field) = &bind_field {
+                        let cap = cap_first(field);
+                        let _ = writeln!(out, "{}{}.progress = (((nativeGet{}() - ({})) / ({})) * 1000.0).toInt().coerceIn(0, 1000)",
+                            indent, sv, cap, mn, mx - mn);
+                        let _ = writeln!(out, "{}{}.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {{", indent, sv);
+                        let _ = writeln!(out, "{}    override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {{ if (fromUser) {{ nativeSet{}(({} ) + ({}) * progress / 1000.0); refresh() }} }}",
+                            indent, cap, mn, mx - mn);
+                        let _ = writeln!(out, "{}    override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {{ {} = true }}", indent, dv);
+                        let _ = writeln!(out, "{}    override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {{ {} = false; persist() }}", indent, dv);
+                        let _ = writeln!(out, "{}}})", indent);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; if (!{}) {{ val np = (((nativeGet{}() - ({})) / ({})) * 1000.0).toInt().coerceIn(0, 1000); if ({}.progress != np) {{ {}.progress = np; viewUpdates++ }} }} }}",
+                            indent, dv, cap, mn, mx - mn, sv, sv);
+                    }
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
                 "textfield" => {
                     let hint = match arg("hint").map(|a| &a.expr) {
                         Some(Expr::Str(s)) => s.clone(),
@@ -410,7 +458,72 @@ impl<'a> KGen<'a> {
 // Damage: setCommands diffs old vs new commands and invalidate()s only
 // the union of changed bounds; the callback reports that area as a
 // percentage of the view.
-pub(crate) const CANVAS_VIEW: &str = r#"
+pub(crate) const EXT_FRAME_REGISTRY: &str = r##"
+// External-frame producer seam (seam 0.1): Laghu declares an
+// extFrame slot in the canvas display list; the host owns the OES
+// texture and SurfaceTexture and hands its Surface to app glue.
+// Glue convention: a no-arg class named ExtFrameGlue in the app
+// package (custom android/*.kt source) implementing this interface.
+// The producer kind is an opaque Int from Laghu state (bench:
+// 0=none, 1=pattern, 2=video); the generic host never interprets it.
+// Absent glue is labelled in stats (glue=absent) and the aperture
+// shows blank dark glass, never a stale frame.
+interface LaghuExtFrameProducer {
+    fun attach(context: Context, slot: Int, kind: Int, surface: android.view.Surface)
+    fun detach(slot: Int)
+}
+object LaghuExtFrames {
+    @Volatile var glueLabel: String = "absent"
+        private set
+    @Volatile var glueError: String = ""
+        private set
+    private var producer: LaghuExtFrameProducer? = null
+    private var triedGlue = false
+    // Canvas-published measurements, read by the extStats facade.
+    @Volatile var canvasStatsProvider: (() -> String)? = null
+    @Synchronized fun ensureGlue(context: Context): LaghuExtFrameProducer? {
+        if (triedGlue) return producer
+        triedGlue = true
+        try {
+            val cls = Class.forName(context.packageName + ".ExtFrameGlue")
+            val inst = cls.getDeclaredConstructor().newInstance()
+            producer = inst as LaghuExtFrameProducer
+            glueLabel = "present"
+        } catch (e: ClassNotFoundException) {
+            glueLabel = "absent"
+        } catch (e: Throwable) {
+            glueLabel = "error"
+            glueError = e.javaClass.simpleName + ":" + (e.message ?: "")
+        }
+        return producer
+    }
+    fun attach(context: Context, slot: Int, kind: Int, surface: android.view.Surface): Boolean {
+        val p = ensureGlue(context) ?: return false
+        return try {
+            p.attach(context, slot, kind, surface)
+            true
+        } catch (e: Throwable) {
+            glueLabel = "error"
+            glueError = e.javaClass.simpleName + ":" + (e.message ?: "")
+            false
+        }
+    }
+    fun detach(slot: Int) {
+        try { producer?.detach(slot) } catch (e: Throwable) {
+            glueError = e.javaClass.simpleName + ":" + (e.message ?: "")
+        }
+    }
+    fun stats(): String {
+        val canvas = try { canvasStatsProvider?.invoke() ?: "canvas=none" }
+            catch (e: Throwable) { "canvasStatsError=" + e.javaClass.simpleName }
+        return "extGlue=" + glueLabel +
+            (if (glueError.isEmpty()) "" else " extGlueError=" + glueError.replace(' ', '_')) +
+            " " + canvas
+    }
+}
+"##;
+
+pub(crate) const CANVAS_VIEW: &str = r##"
 // Own GPU pipeline (Phase 5, 0.25.0): GLES display-list renderer
 // behind the existing canvas element. Decision spike (recorded in
 // README): GLES3-capable context with an ES2-shader subset chosen
@@ -428,7 +541,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     android.opengl.GLSurfaceView(context), android.opengl.GLSurfaceView.Renderer {
     var commandsString: String = ""
         private set
-    private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(5),
+    private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(16),
                       var color: String = "", var color2: String = "",
                       var gradient: Boolean = false, var stroke: Boolean = false,
                       var text: String = "")
@@ -450,6 +563,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             renderMode = RENDERMODE_WHEN_DIRTY
             preserveEGLContextOnPause = true
         } catch (e: Throwable) { gpuError = e.javaClass.simpleName + ":" + (e.message ?: "") }
+        LaghuExtFrames.canvasStatsProvider = { stats() }
     }
     fun stats(): String = "renderer=" + (if (gpuOk) "LaghuGPU-GLES" else "LaghuGPU-unavailable") +
         " glRenderer=" + glRenderer.replace(' ', '_') + " glVersion=" + glVersion.replace(' ', '_') +
@@ -459,7 +573,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         " poolReused=" + poolReused + " poolAllocated=" + poolAllocated +
         " crtFlags=" + crtFlags + " curvatureCoeff=0.07" +
         " renderOnChange=WHEN_DIRTY damage=full-redraw(damage-stat-only)" +
-        (if (shaderFallback) " shaderFallback=simple-labelled" else "")
+        (if (shaderFallback) " shaderFallback=simple-labelled" else "") +
+        " " + extStatsText()
     fun trimPool(): String {
         val pooled = cmdPool.size
         queueEvent { deleteGlResources() }
@@ -478,6 +593,27 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         val old = cmds; val oldLines = cmdLines
         commandsString = encoded; cmds = parsed; cmdLines = lines
         crtFlags = parsed.firstOrNull { it.kind == "crt" }?.nums?.get(0)?.toInt() ?: 0
+        val extCmd = parsed.firstOrNull { it.kind == "extframe" }
+        if (extCmd != null) {
+            extSlot = extCmd.nums[0].toInt()
+            val newFrameW = maxOf(extCmd.nums[6].toInt(), 1)
+            val newFrameH = maxOf(extCmd.nums[7].toInt(), 1)
+            if (newFrameW != extFrameW || newFrameH != extFrameH) {
+                extFrameW = newFrameW; extFrameH = newFrameH
+                queueEvent { extSurfaceTexture?.setDefaultBufferSize(newFrameW, newFrameH) }
+            }
+            val newProducer = extCmd.nums[1].toInt()
+            if (newProducer != extProducerKind) {
+                extProducerKind = newProducer
+                extHasFrame = false
+                extSyncProducer()
+            }
+            val newContinuous = extCmd.nums[12] > 0.5
+            if (newContinuous != extContinuous) {
+                extContinuous = newContinuous
+                renderMode = if (newContinuous) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+            }
+        }
         if (initial || old.isEmpty() || width == 0 || height == 0) {
             damageRect = null; requestRender(); return
         }
@@ -486,7 +622,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         for (i in 0 until n) {
             if (oldLines.getOrNull(i) == lines.getOrNull(i)) continue
             for (c in listOfNotNull(old.getOrNull(i), parsed.getOrNull(i))) {
-                if (c.kind == "crt") { dirty = Rect(0, 0, width, height); continue }
+                if (c.kind == "crt" || c.kind == "extframe") { dirty = Rect(0, 0, width, height); continue }
                 val r = boundsPx(c)
                 dirty = if (dirty == null) r else Rect(minOf(dirty.left, r.left), minOf(dirty.top, r.top),
                                                        maxOf(dirty.right, r.right), maxOf(dirty.bottom, r.bottom))
@@ -517,6 +653,9 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                 c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
                 c.text = p.drop(5).joinToString("\t") }
             "crt" -> { c.kind = "crt"; c.nums[0] = d(1); c.color = ""; c.text = "" }
+            "extframe" -> { c.kind = "extframe"
+                for (i in 0..12) c.nums[i] = d(i + 1)
+                c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false; c.text = "" }
             else -> { cmdPool.add(c); return null }
         }
         return c
@@ -536,6 +675,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                              sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
             "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
                            maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
+            "extframe" -> Rect(sx(c.nums[2]).toInt(), sy(c.nums[3]).toInt(),
+                               sx(c.nums[2] + c.nums[4]).toInt(), sy(c.nums[3] + c.nums[5]).toInt())
             else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
                          sx(c.nums[0] + c.text.length * c.nums[2] * 0.7).toInt(), sy(c.nums[1]).toInt())
         }
@@ -648,6 +789,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         uCrt = android.opengl.GLES20.glGetUniformLocation(prog, "uCrt")
         uRes = android.opengl.GLES20.glGetUniformLocation(prog, "uRes")
         atlas.clear()
+        setupExtGl()
     }
     override fun onSurfaceChanged(gl: javax.microedition.khronos.opengles.GL10?, w: Int, h: Int) {
         surfW = maxOf(w, 1); surfH = maxOf(h, 1)
@@ -679,6 +821,274 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         val entry = intArrayOf(ids[0], w, h)
         atlas[key] = entry
         return entry
+    }
+    // ---- External frame (seam 0.1): OES texture + SurfaceTexture ----
+    // Producer-agnostic: glue draws into the Surface; this view
+    // samples it inside the GLES pipeline through a minimal CRT
+    // chain (curvature barrel + scanlines + vignette, labelled
+    // minimal — not a BedroomRenderer port). Render-on-change:
+    // frame-available drives requestRender; continuous=true is the
+    // declared exception and is named in stats.
+    private val extLock = Any()
+    @Volatile private var extSlot = 0
+    @Volatile private var extProducerKind = 0
+    @Volatile private var extContinuous = false
+    @Volatile private var extFrameW = 640
+    @Volatile private var extFrameH = 480
+    @Volatile private var extHasFrame = false
+    @Volatile private var extFramePending = false
+    @Volatile private var extFrames = 0L
+    @Volatile private var extTimestampNs = 0L
+    @Volatile private var extApertureW = 0
+    @Volatile private var extApertureH = 0
+    private var extAttachedKind = Int.MIN_VALUE
+    private var extAttachedSlot = 0
+    private var extTexId = 0
+    private var extProg = 0
+    private var extAPos = 0; private var extAUv = 0
+    private var extUTex = 0; private var extUTexMatrix = 0
+    private var extUCentre = 0; private var extUHalf = 0
+    private var extUCoeff = 0; private var extUScan = 0; private var extUVig = 0
+    private var extSurfaceTexture: android.graphics.SurfaceTexture? = null
+    private var extSurface: android.view.Surface? = null
+    private val extTransform = FloatArray(16)
+    private val extDrawRing = DoubleArray(120)
+    private var extDrawIdx = 0
+    private var extDrawCount = 0
+    private val extGridCols = 20
+    private val extGridRows = 15
+    private val extVertBuffer: java.nio.FloatBuffer =
+        java.nio.ByteBuffer.allocateDirect(extGridCols * extGridRows * 6 * 4 * 4)
+            .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+    private fun recordDrawMs(ms: Double) {
+        lastDrawMs = ms
+        synchronized(extDrawRing) {
+            extDrawRing[extDrawIdx % extDrawRing.size] = ms
+            extDrawIdx++
+            if (extDrawCount < extDrawRing.size) extDrawCount++
+        }
+    }
+    private fun extStatsText(): String {
+        val copy: DoubleArray
+        synchronized(extDrawRing) { copy = extDrawRing.copyOf(extDrawCount) }
+        var avg = 0.0; var max = 0.0; var p95 = 0.0
+        if (copy.isNotEmpty()) {
+            var sum = 0.0
+            for (v in copy) { sum += v; if (v > max) max = v }
+            avg = sum / copy.size
+            val sorted = copy.sortedArray()
+            p95 = sorted[minOf(sorted.size - 1, (sorted.size * 95) / 100)]
+        }
+        fun fmt(v: Double) = String.format(java.util.Locale.US, "%.3f", v)
+        return "extSlot=" + extSlot + " extProducer=" + extProducerKind +
+            " extFrames=" + extFrames + " extTimestampNs=" + extTimestampNs +
+            " extHasFrame=" + extHasFrame + " extContinuous=" + extContinuous +
+            " extRenderMode=" + (if (extContinuous) "CONTINUOUSLY(declared)" else "WHEN_DIRTY(frame-available)") +
+            " aperturePx=" + extApertureW + "x" + extApertureH +
+            " framePx=" + extFrameW + "x" + extFrameH +
+            " drawMsAvg=" + fmt(avg) + " drawMsMax=" + fmt(max) +
+            " drawMsP95=" + fmt(p95) + " drawSamples=" + copy.size +
+            " minimalCrt=curvature+scanlines+vignette(labelled-minimal)"
+    }
+    // Attach/detach glue to the current Surface. Kind or slot change
+    // and surface recreation all funnel here; hasFrame resets so a
+    // producer switch never shows the previous producer's frame.
+    private fun extSyncProducer() {
+        synchronized(extLock) {
+            val surface = extSurface ?: return
+            if (extAttachedKind == extProducerKind && extAttachedSlot == extSlot) return
+            if (extAttachedKind != Int.MIN_VALUE) LaghuExtFrames.detach(extAttachedSlot)
+            extHasFrame = false
+            extFramePending = false
+            extAttachedKind = extProducerKind
+            extAttachedSlot = extSlot
+            if (extProducerKind != 0) {
+                LaghuExtFrames.attach(context, extSlot, extProducerKind, surface)
+            }
+        }
+    }
+    private fun extReleaseSurface() {
+        synchronized(extLock) {
+            if (extAttachedKind != Int.MIN_VALUE) LaghuExtFrames.detach(extAttachedSlot)
+            extAttachedKind = Int.MIN_VALUE
+            extHasFrame = false
+            extFramePending = false
+            try { extSurface?.release() } catch (e: Throwable) { }
+            try { extSurfaceTexture?.release() } catch (e: Throwable) { }
+            extSurface = null
+            extSurfaceTexture = null
+        }
+    }
+    override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
+        // Detach the producer and release the SurfaceTexture before
+        // the GL thread stops; recreation re-registers a fresh one.
+        extReleaseSurface()
+        super.surfaceDestroyed(holder)
+    }
+    // GL thread, from onSurfaceCreated (also the context-loss path:
+    // a recreated context gets a new OES texture, a new
+    // SurfaceTexture, and the producer re-attaches to its Surface).
+    private fun setupExtGl() {
+        extReleaseSurface()
+        val ids = IntArray(1)
+        android.opengl.GLES20.glGenTextures(1, ids, 0)
+        extTexId = ids[0]
+        // GL_TEXTURE_EXTERNAL_OES = 0x8D65 (GLES11Ext).
+        android.opengl.GLES20.glBindTexture(0x8D65, extTexId)
+        android.opengl.GLES20.glTexParameteri(0x8D65,
+            android.opengl.GLES20.GL_TEXTURE_MIN_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLES20.glTexParameteri(0x8D65,
+            android.opengl.GLES20.GL_TEXTURE_MAG_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLES20.glTexParameteri(0x8D65,
+            android.opengl.GLES20.GL_TEXTURE_WRAP_S, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
+        android.opengl.GLES20.glTexParameteri(0x8D65,
+            android.opengl.GLES20.GL_TEXTURE_WRAP_T, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
+        val vs = compile(android.opengl.GLES20.GL_VERTEX_SHADER,
+            "attribute vec2 aLocal; attribute vec2 aUv;" +
+            "uniform mat4 uTexMatrix; uniform vec2 uCentre; uniform vec2 uHalf;" +
+            "uniform float uCoeff; varying mediump vec2 vUv; varying mediump vec2 vLocal;" +
+            "void main(){ vec2 local = aLocal * (1.0 - uCoeff * dot(aLocal, aLocal));" +
+            " gl_Position = vec4(uCentre + local * uHalf, 0.0, 1.0);" +
+            " vUv = (uTexMatrix * vec4(aUv, 0.0, 1.0)).xy; vLocal = aLocal; }")
+        val fs = compile(android.opengl.GLES20.GL_FRAGMENT_SHADER,
+            "#extension GL_OES_EGL_image_external : require\n" +
+            "precision mediump float; varying mediump vec2 vUv; varying mediump vec2 vLocal;" +
+            "uniform samplerExternalOES uTex; uniform float uScan; uniform float uVig;" +
+            "void main(){ vec4 c = texture2D(uTex, vUv);" +
+            " float scan = 0.72 + 0.28 * step(1.0, mod(gl_FragCoord.y, 3.0));" +
+            " c.rgb *= mix(1.0, scan, uScan);" +
+            " vec2 q = vLocal * 0.5;" +
+            " c.rgb *= 1.0 - uVig * 0.55 * dot(q, q) * 2.0;" +
+            " gl_FragColor = vec4(c.rgb, 1.0); }")
+        extProg = 0
+        if (vs != 0 && fs != 0) {
+            val p = android.opengl.GLES20.glCreateProgram()
+            android.opengl.GLES20.glAttachShader(p, vs)
+            android.opengl.GLES20.glAttachShader(p, fs)
+            android.opengl.GLES20.glLinkProgram(p)
+            val ok = IntArray(1)
+            android.opengl.GLES20.glGetProgramiv(p, android.opengl.GLES20.GL_LINK_STATUS, ok, 0)
+            if (ok[0] != 0) {
+                extProg = p
+                extAPos = android.opengl.GLES20.glGetAttribLocation(p, "aLocal")
+                extAUv = android.opengl.GLES20.glGetAttribLocation(p, "aUv")
+                extUTex = android.opengl.GLES20.glGetUniformLocation(p, "uTex")
+                extUTexMatrix = android.opengl.GLES20.glGetUniformLocation(p, "uTexMatrix")
+                extUCentre = android.opengl.GLES20.glGetUniformLocation(p, "uCentre")
+                extUHalf = android.opengl.GLES20.glGetUniformLocation(p, "uHalf")
+                extUCoeff = android.opengl.GLES20.glGetUniformLocation(p, "uCoeff")
+                extUScan = android.opengl.GLES20.glGetUniformLocation(p, "uScan")
+                extUVig = android.opengl.GLES20.glGetUniformLocation(p, "uVig")
+            } else {
+                gpuError = "extLink:" + android.opengl.GLES20.glGetProgramInfoLog(p).take(120).replace(' ', '_')
+            }
+        }
+        val st = android.graphics.SurfaceTexture(extTexId)
+        st.setDefaultBufferSize(maxOf(extFrameW, 1), maxOf(extFrameH, 1))
+        st.setOnFrameAvailableListener({
+            extFramePending = true
+            requestRender()
+        }, android.os.Handler(android.os.Looper.getMainLooper()))
+        synchronized(extLock) {
+            extSurfaceTexture = st
+            extSurface = android.view.Surface(st)
+            extAttachedKind = Int.MIN_VALUE
+            extHasFrame = false
+            extFramePending = false
+        }
+        extSyncProducer()
+    }
+    // Draw the latched external frame into the aperture quad.
+    // Returns false when there is nothing honest to show (no
+    // producer, no frame yet, shader failed): caller draws blank
+    // dark glass instead of a stale texture.
+    private fun drawExtOes(c: Cmd): Boolean {
+        val st = extSurfaceTexture ?: return false
+        if (extProg == 0 || c.nums[1].toInt() == 0) return false
+        if (extFramePending) {
+            try {
+                st.updateTexImage()
+                extTimestampNs = st.timestamp
+                extFrames++
+                extHasFrame = true
+            } catch (e: Throwable) {
+                gpuError = "updateTexImage:" + e.javaClass.simpleName
+            }
+            extFramePending = false
+        }
+        if (!extHasFrame) return false
+        st.getTransformMatrix(extTransform)
+        val x = c.nums[2]; val y = c.nums[3]; val w = c.nums[4]; val h = c.nums[5]
+        val frameW = maxOf(c.nums[6], 1.0); val frameH = maxOf(c.nums[7], 1.0)
+        val crop = c.nums[8].coerceIn(0.0, 0.9)
+        val scan = c.nums[9].coerceIn(0.0, 1.0)
+        val curv = c.nums[10].coerceIn(0.0, 1.0)
+        val vig = c.nums[11].coerceIn(0.0, 1.0)
+        extApertureW = (w * gScale()).toInt()
+        extApertureH = (h * gScale()).toInt()
+        // Cover-scale UV: aperture aspect vs frame aspect, crop
+        // zooms toward the centre; the picture is never stretched.
+        val apertureAspect = if (h > 0.0) w / h else 1.0
+        val frameAspect = frameW / frameH
+        var uScale = 1.0; var vScale = 1.0
+        if (frameAspect > apertureAspect) uScale = apertureAspect / frameAspect
+        else vScale = frameAspect / apertureAspect
+        uScale *= (1.0 - crop); vScale *= (1.0 - crop)
+        val u0 = 0.5 - uScale / 2.0; val u1 = 0.5 + uScale / 2.0
+        val vTop = 0.5 + vScale / 2.0; val vBot = 0.5 - vScale / 2.0
+        val buf = extVertBuffer
+        buf.clear()
+        fun vert(lx: Double, ly: Double, u: Double, v: Double) {
+            buf.put(lx.toFloat()); buf.put(ly.toFloat())
+            buf.put(u.toFloat()); buf.put(v.toFloat())
+        }
+        for (row in 0 until extGridRows) {
+            val fy0 = row.toDouble() / extGridRows
+            val fy1 = (row + 1).toDouble() / extGridRows
+            val ly0 = 1.0 - 2.0 * fy0; val ly1 = 1.0 - 2.0 * fy1
+            val vv0 = vTop + (vBot - vTop) * fy0
+            val vv1 = vTop + (vBot - vTop) * fy1
+            for (col in 0 until extGridCols) {
+                val fx0 = col.toDouble() / extGridCols
+                val fx1 = (col + 1).toDouble() / extGridCols
+                val lx0 = -1.0 + 2.0 * fx0; val lx1 = -1.0 + 2.0 * fx1
+                val uu0 = u0 + (u1 - u0) * fx0
+                val uu1 = u0 + (u1 - u0) * fx1
+                vert(lx0, ly0, uu0, vv0); vert(lx1, ly0, uu1, vv0); vert(lx0, ly1, uu0, vv1)
+                vert(lx1, ly0, uu1, vv0); vert(lx1, ly1, uu1, vv1); vert(lx0, ly1, uu0, vv1)
+            }
+        }
+        buf.flip()
+        android.opengl.GLES20.glUseProgram(extProg)
+        android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
+        android.opengl.GLES20.glBindTexture(0x8D65, extTexId)
+        android.opengl.GLES20.glUniform1i(extUTex, 0)
+        android.opengl.GLES20.glUniformMatrix4fv(extUTexMatrix, 1, false, extTransform, 0)
+        val cx = (ndcX(x) + ndcX(x + w)) / 2.0f
+        val cy = (ndcY(y) + ndcY(y + h)) / 2.0f
+        val hx = (ndcX(x + w) - ndcX(x)) / 2.0f
+        val hy = (ndcY(y) - ndcY(y + h)) / 2.0f
+        android.opengl.GLES20.glUniform2f(extUCentre, cx, cy)
+        android.opengl.GLES20.glUniform2f(extUHalf, hx, hy)
+        android.opengl.GLES20.glUniform1f(extUCoeff, (curv * 0.14).toFloat())
+        android.opengl.GLES20.glUniform1f(extUScan, scan.toFloat())
+        android.opengl.GLES20.glUniform1f(extUVig, vig.toFloat())
+        buf.position(0)
+        android.opengl.GLES20.glVertexAttribPointer(extAPos, 2, android.opengl.GLES20.GL_FLOAT, false, 16, buf)
+        android.opengl.GLES20.glEnableVertexAttribArray(extAPos)
+        buf.position(2)
+        android.opengl.GLES20.glVertexAttribPointer(extAUv, 2, android.opengl.GLES20.GL_FLOAT, false, 16, buf)
+        android.opengl.GLES20.glEnableVertexAttribArray(extAUv)
+        android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLES, 0,
+            extGridCols * extGridRows * 6)
+        android.opengl.GLES20.glDisableVertexAttribArray(extAPos)
+        android.opengl.GLES20.glDisableVertexAttribArray(extAUv)
+        // Restore the display-list program for following commands.
+        android.opengl.GLES20.glUseProgram(prog)
+        android.opengl.GLES20.glUniform1f(uCrt, crtFlags.toFloat())
+        android.opengl.GLES20.glUniform2f(uRes, surfW.toFloat(), surfH.toFloat())
+        android.opengl.GLES20.glUniform1i(uTex, 0)
+        return true
     }
     override fun onDrawFrame(gl: javax.microedition.khronos.opengles.GL10?) {
         val t0 = System.nanoTime()
@@ -789,12 +1199,25 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                     v(x, yTop + hLogical, col, 0f, 1f)
                     flush(true, tex[0])
                 }
+                "extframe" -> {
+                    flush(false)
+                    extApertureW = (c.nums[4] * gScale()).toInt()
+                    extApertureH = (c.nums[5] * gScale()).toInt()
+                    if (!drawExtOes(c)) {
+                        // Blank dark glass: no producer or no frame
+                        // yet — never a stale texture.
+                        val glass = floatArrayOf(16/255f, 20/255f, 24/255f, 1f)
+                        quad(c.nums[2], c.nums[3], c.nums[2] + c.nums[4],
+                             c.nums[3] + c.nums[5], glass, glass)
+                        flush(false)
+                    }
+                }
                 else -> {}
             }
         }
         flush(false)
         drawFrames++
-        lastDrawMs = (System.nanoTime() - t0) / 1_000_000.0
+        recordDrawMs((System.nanoTime() - t0) / 1_000_000.0)
     }
 }
 
@@ -806,7 +1229,7 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
     // Pooled display list (0.20.0): Cmd objects, dirty Rect and
     // gradient shaders are reused frame to frame; counters prove
     // reuse, trim() releases the pool deterministically.
-    private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(5),
+    private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(16),
                       var color: String = "", var color2: String = "",
                       var gradient: Boolean = false, var stroke: Boolean = false,
                       var text: String = "")
@@ -873,6 +1296,9 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
             "text" -> { c.kind = "text"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
                 c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
                 c.text = p.drop(5).joinToString("\t") }
+            "extframe" -> { c.kind = "extframe"
+                for (i in 0..12) c.nums[i] = d(i + 1)
+                c.color = ""; c.text = "" }
             else -> { cmdPool.add(c); return null }
         }
         return c
@@ -897,6 +1323,8 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
                              sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
             "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
                            maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
+            "extframe" -> Rect(sx(c.nums[2]).toInt(), sy(c.nums[3]).toInt(),
+                               sx(c.nums[2] + c.nums[4]).toInt(), sy(c.nums[3] + c.nums[5]).toInt())
             else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
                          sx(c.nums[0] + c.text.length * c.nums[2] * 0.7).toInt(), sy(c.nums[1]).toInt())
         }
@@ -946,13 +1374,25 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
                     paint.textSize = (c.nums[2] * sScale()).toFloat()
                     canvas.drawText(c.text, sx(c.nums[0]), sy(c.nums[1]), paint)
                 }
+                "extframe" -> {
+                    // HWUI fallback has no OES pipeline: blank dark
+                    // glass, labelled (gpu renderer composites).
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.rgb(16, 20, 24)
+                    canvas.drawRect(sx(c.nums[2]), sy(c.nums[3]),
+                        sx(c.nums[2] + c.nums[4]), sy(c.nums[3] + c.nums[5]), paint)
+                    paint.color = Color.WHITE
+                    paint.textSize = (12.0 * sScale()).toFloat()
+                    canvas.drawText("extFrame blank (hwui fallback)",
+                        sx(c.nums[2] + 8), sy(c.nums[3] + 20), paint)
+                }
             }
         }
         paint.shader = null
     }
 }
 
-"#;
+"##;
 
 // Generated only for apps declaring a list (0.7.0): framework ListView
 // recycling — only visible rows are bound, convertView is reused, and
@@ -1199,6 +1639,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 "#);
+    if gen.has_canvas() || gen.facades.iter().any(|f| f.0 == "extStats") {
+        out.push_str(EXT_FRAME_REGISTRY);
+    }
     if gen.has_canvas() { out.push_str(CANVAS_VIEW); }
     if gen.has_list_ui() { out.push_str(LIST_ADAPTER); }
     out.push_str("open class MainActivity : Activity() {\n");
@@ -1227,7 +1670,10 @@ import org.json.JSONObject
                     if elem == "String" { "String" } else { "Long" });
                 let _ = writeln!(out, "    external fun nativeGet{}Count(): Int", cap);
             }
-            Cat::Float => { let _ = writeln!(out, "    external fun nativeGet{}(): Double", cap); }
+            Cat::Float => {
+                let _ = writeln!(out, "    external fun nativeGet{}(): Double", cap);
+                let _ = writeln!(out, "    external fun nativeSet{}(v: Double)", cap);
+            }
             cat => {
                 let _ = writeln!(out, "    external fun nativeGet{}(): {}", cap, kotlin_type(cat));
                 let _ = writeln!(out, "    external fun nativeSet{}(v: {})", cap, kotlin_type(cat));

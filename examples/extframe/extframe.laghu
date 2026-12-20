@@ -1,0 +1,50 @@
+// ExtFrame Bench — Channel 3L Phase 0 seam 0.1 proof app.
+// A live external frame (test pattern or bundled generated video)
+// composited inside Laghu's GLES canvas through the minimal CRT
+// chain. Producer kinds: 0=none (blank glass), 1=pattern, 2=video.
+// Frame measurement: Read stats delivers extFrames, timestamp,
+// drawMs avg/max/p95 and aperture px into the status field.
+app "ExtFrame Bench" package "app.laghu.extframe" version "0.1.0" code 1
+budget {
+    wakeupsPerDay = 8,
+    backgroundIntervalMin = 15m,
+    memoryPssCapMb = 256,
+    memoryHeapCapMb = 128,
+    handlerAllocBudgetBytes = 1048576,
+    frameAllocBudgetBytes = 262144,
+    coldStartCapMs = 2000,
+    apkCapKb = 1024,
+    nativeLibCapKb = 256
+}
+facade fun extStats() -> String into status effects []
+state ExtFrameState {
+    producer: Int = 1,
+    crop: F64 = 0,
+    scan: F64 = 0,
+    curv: F64 = 0,
+    vig: F64 = 0,
+    continuous: Bool = false,
+    status: String = "stats not read yet"
+}
+screen Home(state: ExtFrameState) {
+    column {
+        text("ExtFrame Bench 0.1.0", size = 24)
+        text("Producer: ${state.producer} (0 none, 1 pattern, 2 video)")
+        canvas(label = "External frame aperture, exact 4:3", height = 270) {
+            extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous)
+        }
+        row {
+            button(label = "Producer: None") { state.producer = 0 }
+            button(label = "Producer: Pattern") { state.producer = 1 }
+            button(label = "Producer: Video") { state.producer = 2 }
+        }
+        slider(label = "Scanlines", bind = state.scan, min = 0, max = 1)
+        slider(label = "Curvature", bind = state.curv, min = 0, max = 1)
+        slider(label = "Vignette", bind = state.vig, min = 0, max = 1)
+        slider(label = "Crop", bind = state.crop, min = 0, max = 0.9)
+        switch(label = "Continuous rendering (declared)", bind = state.continuous) { state.continuous = state.continuous == false }
+        button(label = "Read stats") { extStats() }
+        text("Stats: ${state.status}", size = 12)
+        text("Minimal CRT chain (curvature, scanlines, vignette) labelled; video is generated testsrc2 640x480.", size = 12)
+    }
+}

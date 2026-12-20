@@ -399,6 +399,16 @@ if [ "$AAB" = "1" ]; then
 fi
 cp "$WORK/base.apk" "$WORK/unsigned.apk"
 (cd "$WORK" && zip -q unsigned.apk -j dex/classes*.dex && zip -q unsigned.apk lib/arm64-v8a/liblaghuapp.so)
+# App assets (seam 0.1): gen/assets flat files enter the APK under
+# assets/, stored uncompressed so AssetFileDescriptor can mmap
+# media in place. No recursion (labelled ceiling in laghu build).
+if [ -d "$GEN/assets" ]; then
+    asset_count="$(find "$GEN/assets" -maxdepth 1 -type f | wc -l)"
+    if [ "$asset_count" -gt 0 ]; then
+        (cd "$GEN" && zip -q -0 "$OLDPWD/$WORK/unsigned.apk" assets/*)
+        echo "assets: $asset_count flat file(s) packaged under assets/ (stored)"
+    fi
+fi
 if [ -f "$GEN/engine.txt" ]; then
     # Engine native libs + omni.ja asset, stored uncompressed for
     # direct mmap/load (labelled size cost of the engine).
@@ -450,6 +460,12 @@ for dex in sorted(glob.glob(os.path.join(work, "dex", "classes*.dex"))):
     out.write(dex, "base/dex/" + os.path.basename(dex))
 for so in sorted(glob.glob(os.path.join(work, "lib", "arm64-v8a", "*.so"))):
     out.write(so, "base/lib/arm64-v8a/" + os.path.basename(so), zipfile.ZIP_STORED)
+assets_dir = os.path.join(gen, "assets")
+if os.path.isdir(assets_dir):
+    for name in sorted(os.listdir(assets_dir)):
+        path = os.path.join(assets_dir, name)
+        if os.path.isfile(path):
+            out.write(path, "base/assets/" + name, zipfile.ZIP_STORED)
 if os.path.exists(os.path.join(gen, "engine.txt")):
     gecko = os.path.expanduser("~/workspace/tools/geckoview/x")
     for so in sorted(glob.glob(gecko + "/jni/arm64-v8a/*.so")):

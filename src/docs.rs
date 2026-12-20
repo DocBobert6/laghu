@@ -1140,6 +1140,90 @@ screen Main(state: S) {
 }
 ```
 
+An `extFrame(...)` canvas command composites a live external
+frame — video, camera, an emulator core — inside the GLES
+pipeline. Laghu state carries plain values only: `slot`,
+`producer` (an opaque Int kind the host passes to app glue;
+0 means none), the aperture `x`/`y`/`w`/`h` in logical canvas
+coordinates (all five required, E1304 otherwise), `frameW`/
+`frameH`, `crop` (0 to 0.9, zooms the cover-scale UV toward the
+centre; the picture is never stretched), the picture parameters
+`scanlines`/`curvature`/`vignette` as F64 values clamped 0 to 1
+host-side, and `continuous`. The host owns the OES external
+texture and its SurfaceTexture: frame-available drives
+render-on-change, while `continuous = true` declares continuous
+rendering and is named as such in stats. With no producer or no
+frame yet the aperture shows blank dark glass, never a stale
+texture; surface recreation and producer changes detach and
+re-attach the glue. The shader chain over the external frame is
+minimal and labelled as such: curvature barrel, scanlines,
+vignette.
+
+The producer itself is app glue: a no-arg class named
+`ExtFrameGlue` in the app package, shipped as a custom
+`android/*.kt` source beside the `.laghu` file, implementing the
+generated `LaghuExtFrameProducer` interface
+(`attach(context, slot, kind, surface)` / `detach(slot)`). The
+host instantiates it reflectively; absent glue is labelled
+`extGlue=absent` in stats and the aperture stays blank. A
+`facade fun extStats() -> String into status effects []`
+declaration delivers the measurements (glue label, frames,
+timestamp, drawMs avg/max/p95, aperture px) into a String field.
+
+A `slider(label = "...", bind = state.field, min = 0, max = 1)`
+binds a SeekBar to an F64 state field — the natural control for
+the picture parameters above; the label is required (E1001).
+Dragging writes the field and refreshes live; the value persists
+when the drag stops.
+
+App assets: flat files in a sibling `assets/` directory are
+copied by `laghu build` and packaged into the APK under
+`assets/` (AAB `base/assets/`), stored uncompressed. Flat only —
+subdirectories are a labelled ceiling, counted and skipped.
+
+```laghu
+app "ExtFrame" package "app.example.extframe" version "0.1.0" code 1
+
+facade fun extStats() -> String into status effects []
+
+state S {
+    producer: Int = 1,
+    scan: F64 = 0,
+    curv: F64 = 0,
+    vig: F64 = 0,
+    crop: F64 = 0,
+    continuous: Bool = false,
+    status: String = "stats not read yet"
+}
+
+screen Main(state: S) {
+    column {
+        canvas(label = "External frame aperture", height = 270) {
+            extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = state.crop, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = state.continuous)
+        }
+        slider(label = "Scanlines", bind = state.scan, min = 0, max = 1)
+        slider(label = "Curvature", bind = state.curv, min = 0, max = 1)
+        button(label = "Producer: none") { state.producer = 0 }
+        button(label = "Producer: pattern") { state.producer = 1 }
+        button(label = "Read stats") { extStats() }
+        text("Stats: ${state.status}", size = 12)
+    }
+}
+```
+
+An aperture without its geometry is refused:
+
+```laghu-fail E1304
+state S { producer: Int = 1 }
+screen Main(state: S) {
+    column {
+        canvas(label = "Bad external frame") {
+            extFrame(producer = state.producer, x = 0, y = 0)
+        }
+    }
+}
+```
+
 ## 19. Text input, IME, accessibility
 
 Accessibility is by construction: interactive nodes need a

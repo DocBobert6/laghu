@@ -183,7 +183,12 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
         let demo_device_info = name == "labDeviceInfo" && params.is_empty() && ret_cat == Cat::Str;
         let demo_vibrate = name == "labVibrate" && params.len() == 1
             && cat_of_type(&params[0].ty) == Cat::Int && ret_cat == Cat::Str;
-        if name.starts_with("browser") && ret_cat == Cat::Str {
+        if name == "extStats" && params.is_empty() && ret_cat == Cat::Str {
+            // External-frame stats (seam 0.1): glue label plus the
+            // canvas measurements (frames, timestamp, drawMs ring,
+            // aperture). No canvas in the app reads canvas=none.
+            out.push_str("            return LaghuExtFrames.stats()\n");
+        } else if name.starts_with("browser") && ret_cat == Cat::Str {
             out.push_str(&browser_facade_impl(name, params));
         } else if demo_device_info {
             out.push_str("            return \"PASS facade labDeviceInfo manufacturer=\" + Build.MANUFACTURER +\n");

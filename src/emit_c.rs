@@ -495,6 +495,20 @@ pub(crate) fn canvas_c(gen: &Gen) -> String {
                     let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"crt\\t%d\\n\", ({} ? 1 : 0) + ({} ? 2 : 0) + ({} ? 4 : 0) + ({} ? 8 : 0));",
                         raw("scanlines"), raw("aperture"), raw("vignette"), raw("curvature"));
                 }
+                "extFrame" => {
+                    // External-frame slot (seam 0.1): plain values
+                    // only; the host owns the OES texture, the
+                    // SurfaceTexture and the producer glue. Params
+                    // are clamped host-side (crop 0..0.9, picture
+                    // parameters 0..1).
+                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"extframe\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%d\\n\", {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {});",
+                        num("slot", "0"), num("producer", "0"),
+                        num("x", "0"), num("y", "0"), num("w", "0"), num("h", "0"),
+                        num("frameW", "640"), num("frameH", "480"),
+                        num("crop", "0"), num("scanlines", "0"),
+                        num("curvature", "0"), num("vignette", "0"),
+                        flag("continuous"));
+                }
                 _ => {}
             }
         }
@@ -1343,6 +1357,9 @@ static void laghu_unescape_inplace(char* s) {
             }
             Cat::Float => {
                 let _ = writeln!(out, "JNIEXPORT jdouble JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)env; (void)thiz; LAGHU_JNI_GUARD; return (jdouble)g_state.{}; }}", jni(&format!("nativeGet{}", cap)), f.name);
+                // F64 setter (seam 0.1 slider): the host slider
+                // writes the bound field through nativeSet<Field>.
+                let _ = writeln!(out, "JNIEXPORT void JNICALL {}(JNIEnv* env, jobject thiz, jdouble v) {{ (void)env; (void)thiz; LAGHU_JNI_GUARD; g_state.{} = (double)v; }}", jni(&format!("nativeSet{}", cap)), f.name);
             }
             Cat::ListStr | Cat::ListRec => {
                 // Array getter is capped at 50 rows (legacy/diagnostics);

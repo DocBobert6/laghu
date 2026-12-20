@@ -1682,6 +1682,25 @@ impl<'a> TyCtx<'a> {
                         self.expect(&got, &Ty::Bool, "E3201",
                             "the Bool field this switch shows (bind = state.<Bool> or item.<Bool>)", span, diags);
                     }
+                    ("slider", Some("bind")) => {
+                        self.expect(&got, &Ty::Float, "E3201",
+                            "the F64 field this slider adjusts (bind = state.<F64>)", span, diags);
+                    }
+                    ("slider", Some("min")) | ("slider", Some("max"))
+                    | ("extFrame", Some("slot")) | ("extFrame", Some("producer"))
+                    | ("extFrame", Some("frameW")) | ("extFrame", Some("frameH"))
+                    | ("extFrame", Some("crop")) | ("extFrame", Some("scanlines"))
+                    | ("extFrame", Some("curvature")) | ("extFrame", Some("vignette")) => {
+                        if !matches!(got, Ty::Int | Ty::Float | Ty::Unknown) {
+                            self.expect(&got, &Ty::Float, "E3201",
+                                &format!("the {} argument (a number)", a.name.as_deref().unwrap_or("")),
+                                span, diags);
+                        }
+                    }
+                    ("extFrame", Some("continuous")) => {
+                        self.expect(&got, &Ty::Bool, "E3204",
+                            "the continuous argument", span, diags);
+                    }
                     ("list", None) if i == 0 => {
                         if let Ty::List(elem) = &got {
                             let mut e = env.clone();

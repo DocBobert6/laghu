@@ -1,0 +1,12 @@
+// Must fail E1304: extFrame needs slot, x, y, w and h.
+state BadState {
+    producer: Int = 1
+}
+
+screen Main(state: BadState) {
+    column {
+        canvas(label = "Bad external frame") {
+            extFrame(producer = state.producer, x = 0, y = 0)
+        }
+    }
+}

@@ -30,6 +30,8 @@ expect_ok examples/lab.laghu
 expect_ok examples/library.laghu
 expect_ok examples/matched.laghu
 expect_ok examples/material.laghu
+expect_ok examples/extframe/extframe.laghu
+expect_code examples/bad-extframe.laghu E1304
 expect_code examples/bad-theme.laghu E3903
 expect_code examples/bad-draw-io.laghu E2001
 expect_code examples/bad-canvas-io.laghu E2001

@@ -187,6 +187,55 @@ pub(crate) fn run(args: &[String]) -> u8 {
                     }
                 }
             }
+            // App assets (seam 0.1): sibling assets/ flat files are
+            // copied to <outdir>/assets/ and packaged by build.sh
+            // into the APK assets/ (AAB base/assets/). Flat only:
+            // subdirectories are a labelled ceiling, counted and
+            // skipped, never silently recursed.
+            {
+                let dir = std::path::Path::new(file).parent()
+                    .map(|d| d.to_path_buf()).unwrap_or_default();
+                let adir = dir.join("assets");
+                if adir.is_dir() {
+                    let mut names: Vec<String> = Vec::new();
+                    let mut skipped_dirs = 0usize;
+                    if let Ok(rd) = std::fs::read_dir(&adir) {
+                        for e in rd.filter_map(|e| e.ok()) {
+                            match e.file_type() {
+                                Ok(t) if t.is_file() => names.push(
+                                    e.file_name().to_string_lossy().to_string()),
+                                Ok(t) if t.is_dir() => skipped_dirs += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                    names.sort();
+                    let mut total_bytes = 0u64;
+                    for n in &names {
+                        match std::fs::read(adir.join(n)) {
+                            Ok(bytes) => {
+                                total_bytes += bytes.len() as u64;
+                                let dest = format!("{}/assets/{}", outdir, n);
+                                if let Some(parent) = std::path::Path::new(&dest).parent() {
+                                    if let Err(e) = std::fs::create_dir_all(parent) {
+                                        eprintln!("error[E0000] cannot create {}: {}", parent.display(), e); return 2;
+                                    }
+                                }
+                                if let Err(e) = std::fs::write(&dest, &bytes) {
+                                    eprintln!("error[E0000] cannot write {}: {}", dest, e); return 2;
+                                }
+                                println!("generated {}", dest);
+                            }
+                            Err(e) => { eprintln!("error[E0000] cannot read assets/{}: {}", n, e); return 2; }
+                        }
+                    }
+                    println!("assets: {} flat file(s), {} bytes copied to {}/assets (flat only; {} subdirector{} skipped, labelled ceiling)",
+                        names.len(), total_bytes, outdir, skipped_dirs,
+                        if skipped_dirs == 1 { "y" } else { "ies" });
+                } else {
+                    println!("assets: none (no sibling assets/ directory; flat files only when present)");
+                }
+            }
             for (name, content) in files {
                 let path = format!("{}/{}", outdir, name);
                 if let Some(parent) = std::path::Path::new(&path).parent() {

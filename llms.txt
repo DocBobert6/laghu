@@ -130,7 +130,32 @@ Nodes: `column { }`, `row { }`, `text("..."|expr, size = 24, liveRegion = "polit
 (canvas renderer = "hwui" is the labelled fallback; default is the
 own GLES pipeline), `engineView(label = "...", height = 520)`
 (facade-hosted engine slot), `cover(uri, label = "...")`,
-`imagePlaceholder(label = "...")`. Labels/hints required E1001,
+`imagePlaceholder(label = "...")`,
+`slider(label = "...", bind = state.<F64>, min = 0, max = 1)`
+(SeekBar bound to an F64 field; drag writes + refreshes live,
+persist on stop; label required E1001). Canvas draw commands
+also include `extFrame(slot = 0, producer = state.producer,
+x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480,
+crop = state.crop, scanlines = state.scan, curvature =
+state.curv, vignette = state.vig, continuous = state.continuous)`:
+a live external frame composited in the GLES pipeline via an OES
+texture + SurfaceTexture the host owns; slot/x/y/w/h required
+(E1304), producer is an opaque Int kind (0 = none, blank dark
+glass, never stale), crop 0..0.9 cover-scale UV zoom (never
+stretched), scanlines/curvature/vignette F64 clamped 0..1 into a
+minimal labelled CRT chain (barrel coeff curvature*0.14);
+frame-available render-on-change, continuous=true declares
+RENDERMODE_CONTINUOUSLY in stats. Producer glue convention: a
+no-arg `ExtFrameGlue` class in the app package (custom
+`android/*.kt`) implementing generated `LaghuExtFrameProducer`
+attach(context, slot, kind, surface)/detach(slot), reflectively
+instantiated; absent = `extGlue=absent` in stats.
+`facade fun extStats() -> String into status effects []` delivers
+glue label + extFrames/extTimestampNs/extProducer/extContinuous/
+drawMsAvg/Max/P95/aperturePx into the field. App assets: sibling
+`assets/` flat files copied by laghu build, packaged stored
+under APK `assets/` (AAB `base/assets/`); no recursion, labelled
+ceiling. Labels/hints required E1001,
 touch target >= 48.dp E1002. inputType: text email password number
 phone url multiline; autofill: email username password name phone
 address none; imeAction: done search next send go (else E3901).
