@@ -1,6 +1,6 @@
 [package]
 name = "laghu"
-version = "0.28.4"
+version = "0.29.0"
 edition = "2021"
 # examples/*.laghu are Laghu sources; examples/rust_ffi.rs is a bundled
 # FFI staticlib source, not a Cargo example target.

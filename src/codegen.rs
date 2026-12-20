@@ -101,10 +101,10 @@ impl<'a> Gen<'a> {
         let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
             Decl::App { package, version_name, version_code, .. } => Some((
                 package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
-                version_name.clone().unwrap_or_else(|| "0.28.4".into()),
-                version_code.unwrap_or(50),
+                version_name.clone().unwrap_or_else(|| "0.29.0".into()),
+                version_code.unwrap_or(51),
             )), _ => None,
-        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.28.4".into(), 50));
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.29.0".into(), 51));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
