@@ -306,8 +306,30 @@ impl<'a> Gen<'a> {
     pub(crate) fn buttons(&self) -> Vec<&UiNode> {
         fn walk<'b>(nodes: &'b [UiNode], out: &mut Vec<&'b UiNode>) {
             for n in nodes {
-                if n.kind == "button" { out.push(n); }
-                walk(&n.children, out);
+                if n.kind == "button" || n.kind == "switch" { out.push(n); }
+                // Row-template switch/button are row actions, not
+                // screen events; do not descend into list templates.
+                if n.kind != "list" { walk(&n.children, out); }
+            }
+        }
+        let mut out = Vec::new();
+        for (_, _, body) in &self.screens { walk(body, &mut out); }
+        out
+    }
+    /// Inline row actions (0.29.0) in screen/traversal order: every
+    /// switch/button part of every list row template. Index matches
+    /// the generated nativeRowEvent<i>(position) JNI handlers and
+    /// the host list callback mapping.
+    pub(crate) fn row_actions(&self) -> Vec<&UiNode> {
+        fn walk<'b>(nodes: &'b [UiNode], out: &mut Vec<&'b UiNode>) {
+            for n in nodes {
+                if n.kind == "list" {
+                    for part in row_template_nodes(n) {
+                        if part.kind == "switch" || part.kind == "button" { out.push(part); }
+                    }
+                } else {
+                    walk(&n.children, out);
+                }
             }
         }
         let mut out = Vec::new();

@@ -2146,3 +2146,25 @@ fn wall_clock_intrinsics_host_bridge_and_fallback() {
     let (_c2, kt2, _m2) = generate(&plain).unwrap();
     assert!(!kt2.contains("LaghuTime") && !kt2.contains("nativeInitTimeBridge"));
 }
+
+#[test]
+fn switch_node_and_inline_row_actions() {
+    let src = "record Alarm { label: String = \"\", enabled: Bool = true }\nstate S { alarms: List<Alarm> = [], sel: Int = 0, vibrate: Bool = true, status: String = \"\" }\nfun toggle(inout state: S, idx: Int) { state.alarms[idx].enabled = state.alarms[idx].enabled == false }\nfun addMin(inout state: S, idx: Int) { state.status = \"plus ${idx}\" }\nscreen Main(state: S) { column { switch(label = \"Vibrate\", bind = state.vibrate) { state.vibrate = state.vibrate == false } list(state.alarms, height = 300, select = state.sel) { row { text(item.label) switch(label = \"Enabled\", bind = item.enabled) { toggle(state, itemIndex) } button(label = \"+1 min\") { addMin(state, itemIndex) } } } } }";
+    let prog = check_source(src).expect("switch/row actions check");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    for needle in ["nativeRowEvent0", "nativeRowEvent1", "itemIndex"] {
+        assert!(c.contains(needle), "generated C missing {}", needle);
+    }
+    assert!(c.contains("switch:0:%d:Enabled") && c.contains("button:1:+1 min"));
+    for needle in ["android.widget.Switch", "nativeRowEvent0(position)",
+                   "nativeRowEvent1(position)", "onRowAction"] {
+        assert!(kt.contains(needle), "generated host missing {}", needle);
+    }
+    // Malformed row switch / unlabelled switch are designed errors.
+    for bad in [
+        "record A { n: Int = 0 }\nstate S { items: List<A> = [], sel: Int = 0 }\nscreen Main(state: S) { column { list(state.items, select = state.sel) { row { switch(label = \"On\", bind = item.n) { state.sel = itemIndex } } } } }",
+        "state S { on: Bool = true }\nscreen Main(state: S) { column { switch(bind = state.on) { state.on = false } } }",
+    ] {
+        assert!(check_source(bad).is_err(), "bad switch accepted: {}", bad);
+    }
+}

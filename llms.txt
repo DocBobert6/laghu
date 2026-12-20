@@ -125,7 +125,7 @@ source change.
 Nodes: `column { }`, `row { }`, `text("..."|expr, size = 24, liveRegion = "polite")`,
 `button(label = "...", size = 48.dp, customAction = "...", focusOrder = 1) { handler }`,
 `textfield(hint = "...", bind = state.field, inputType = "email", autofill = "email", imeAction = "done", focusOrder = 1)`,
-`list(state.items, height = 420, grid = true, select = state.selectedIndex) { row { text(item.title) cover(item.coverUri, label = "Cover art") } }`,
+`switch(label = "Vibrate", bind = state.vibrate) { handler }`, `list(state.items, height = 420, grid = true, select = state.selectedIndex) { row { text(item.title) switch(label = "Enabled", bind = item.enabled) { toggle(state, itemIndex) } button(label = "+1 min") { addMin(state, itemIndex) } } }` (inline row switch/button; handler sees itemIndex),
 `canvas(label = "...", height = 300) { crt(scanlines = state.b, aperture = state.b, vignette = state.b, curvature = state.b) rect(x=,y=,w=,h=,color=,color2=,gradient=true) circle(cx=,cy=,r=,color=,stroke=true) line(x1=,y1=,x2=,y2=,color=,width=) drawText(text=,x=,y=,size=,color=) }`
 (canvas renderer = "hwui" is the labelled fallback; default is the
 own GLES pipeline), `engineView(label = "...", height = 520)`
@@ -135,7 +135,7 @@ touch target >= 48.dp E1002. inputType: text email password number
 phone url multiline; autofill: email username password name phone
 address none; imeAction: done search next send go (else E3901).
 customAction on button only, focusOrder distinct (E3902). `theme = "material"` opts the generated host into a Material-like preset (filled rounded primary buttons, outlined text fields, 16sp body type, surface colours; platform views only, no Material library, no dynamic colour or dark variant yet); unknown or repeated preset E3903. Example: examples/material.laghu. Row
-templates: text(item.field) + labelled image slots only (E3107).
+templates: text(item.field), labelled image slots, switch(label, bind = item.<Bool>), button(label) with itemIndex handler (E3107 otherwise).
 List selection sets the Int field natively then calls
 `onListSelect(inout state: S)` if declared. Screens share one state
 type (E1504), names unique (E1503); `navigate(Screen)` / `back()`

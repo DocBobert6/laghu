@@ -529,6 +529,7 @@ pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
         }
     }
     let mut out = String::new();
+    let mut action_idx = 0usize;
     for (pi, part) in parts.iter().enumerate() {
         if pi > 0 {
             out.push_str("    laghu_off += snprintf(laghu_row + laghu_off, sizeof(laghu_row) - laghu_off, \"%s\", \"\\x1f\");\n");
@@ -545,6 +546,28 @@ pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
                 if let Expr::Field(_, f) = &a.expr { Some(f.clone()) } else { None }
             }).unwrap_or_default();
             let _ = writeln!(out, "    laghu_off += snprintf(laghu_row + laghu_off, sizeof(laghu_row) - laghu_off, \"\\x02\" \"cover:%s\", laghu_str_cstr(laghu_it->{}));", fname);
+            continue;
+        }
+        if part.kind == "switch" || part.kind == "button" {
+            // Inline row action (0.29.0): encoded for the adapter as
+            // \x02switch:<relIdx>:<0|1>:<label> or
+            // \x02button:<relIdx>:<label>; relIdx is the action's
+            // index within this template, mapped by the host list
+            // callback to nativeRowEvent<global>(position).
+            let label = part.args.iter().find(|a| a.name.as_deref() == Some("label"))
+                .and_then(|a| if let Expr::Str(s) = &a.expr { Some(s.clone()) } else { None })
+                .unwrap_or_default();
+            if part.kind == "switch" {
+                let fname = part.args.iter().find(|a| a.name.as_deref() == Some("bind")).and_then(|a| {
+                    if let Expr::Field(_, f) = &a.expr { Some(f.clone()) } else { None }
+                }).unwrap_or_default();
+                let _ = writeln!(out, "    laghu_off += snprintf(laghu_row + laghu_off, sizeof(laghu_row) - laghu_off, \"\\x02\" \"switch:{}:%d:{}\", laghu_it->{} ? 1 : 0);",
+                    action_idx, c_escape(&label), fname);
+            } else {
+                let _ = writeln!(out, "    laghu_off += snprintf(laghu_row + laghu_off, sizeof(laghu_row) - laghu_off, \"\\x02\" \"button:{}:{}\");",
+                    action_idx, c_escape(&label));
+            }
+            action_idx += 1;
             continue;
         }
         if part.kind == "imagePlaceholder" {
@@ -1433,6 +1456,17 @@ static void laghu_unescape_inplace(char* s) {
         let caps: BTreeSet<String> = gen.screens.iter().flat_map(|(_, ps, _)| ps.iter()).filter(|p| p.kind == ParamKind::Cap).map(|p| p.name.clone()).collect();
         let mut ctx = CCtx { gen, state_var: None, locals: HashMap::new(), caps, in_task: false, spawn_seq: 0, record_locals: HashMap::new(), ret_record: None, phase4: Default::default() };
         ctx.stmts(&btn.handler, &mut out, "    ");
+        out.push_str("}\n");
+    }
+    // Inline row action events (0.29.0): position binds itemIndex.
+    for (i, act) in gen.row_actions().iter().enumerate() {
+        let _ = writeln!(out, "JNIEXPORT void JNICALL {}(JNIEnv* env, jobject thiz, jint position) {{ (void)env; (void)thiz; LAGHU_JNI_GUARD;", jni(&format!("nativeRowEvent{}", i)));
+        out.push_str("    long long itemIndex = (long long)position;\n");
+        let caps: BTreeSet<String> = gen.screens.iter().flat_map(|(_, ps, _)| ps.iter()).filter(|p| p.kind == ParamKind::Cap).map(|p| p.name.clone()).collect();
+        let mut locals: HashMap<String, Cat> = HashMap::new();
+        locals.insert("itemIndex".into(), Cat::Int);
+        let mut ctx = CCtx { gen, state_var: None, locals, caps, in_task: false, spawn_seq: 0, record_locals: HashMap::new(), ret_record: None, phase4: Default::default() };
+        ctx.stmts(&act.handler, &mut out, "    ");
         out.push_str("}\n");
     }
     // Background refresh handler (declared in .laghu; run by the generated

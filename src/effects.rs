@@ -207,6 +207,17 @@ pub(crate) fn check_ui(
                         node.line, node.col, "add label = \"...\" describing the cover art"));
                 }
             }
+            "switch" => {
+                match arg("label") {
+                    None => diags.push(Diag::new("E1001",
+                        "this switch has no label — TalkBack users will hear only \"switch\"",
+                        node.line, node.col, "add label = \"...\" describing what the switch toggles")),
+                    Some(a) => if let Expr::Str(s) = &a.expr { if s.trim().is_empty() {
+                        diags.push(Diag::new("E1001", "this switch's label is empty",
+                            node.line, node.col, "give the switch a descriptive label"));
+                    } },
+                }
+            }
             "column" | "row" | "text" | "list" => {}
             // Draw commands are only meaningful inside canvas (checked
             // above); their argument expressions are draw code, so the
@@ -214,7 +225,7 @@ pub(crate) fn check_ui(
             "rect" | "circle" | "line" | "drawText" | "crt" => {}
             other => {
                 diags.push(Diag::new("E1304", format!("'{}' is not a known UI element", other),
-                    node.line, node.col, "use column, row, text, button, textfield, list, imagePlaceholder, cover, canvas, or engineView"));
+                    node.line, node.col, "use column, row, text, button, switch, textfield, list, imagePlaceholder, cover, canvas, or engineView"));
             }
         }
         // UI argument expressions are draw code (pillar 2).

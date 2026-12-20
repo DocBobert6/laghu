@@ -569,9 +569,31 @@ pub(crate) fn coll_row_diags(nodes: &[UiNode], info: &CollInfo, seen: &mut BTree
                                         Some(e) => coll_row_expr(e, &elem, info, part, diags),
                                     }
                                 }
+                                "switch" => {
+                                    // Inline row switch (0.29.0):
+                                    // switch(label = "...", bind = item.<Bool>) { handler(itemIndex) }
+                                    let bind = part.args.iter().find(|a| a.name.as_deref() == Some("bind"));
+                                    match bind.map(|a| &a.expr) {
+                                        Some(Expr::Field(base, fname)) if matches!(&**base, Expr::Ident(nm, _, _) if nm == "item") => {
+                                            let is_bool = info.records.get(&elem)
+                                                .and_then(|rfs| rfs.iter().find(|rf| &rf.name == fname))
+                                                .map(|rf| rf.ty.name == "Bool").unwrap_or(false);
+                                            if !is_bool { diags.push(Diag::new("E3107",
+                                                format!("switch bind = item.{} needs a Bool record field", fname),
+                                                part.line, part.col, "bind the row switch to a Bool field, e.g. bind = item.enabled")); }
+                                        }
+                                        _ => diags.push(Diag::new("E3107",
+                                            "row switch binds item.<BoolField>, e.g. switch(label = \"Enabled\", bind = item.enabled) { toggle(state, itemIndex) }".to_string(),
+                                            part.line, part.col, "write bind = item.<BoolField>")),
+                                    }
+                                }
+                                "button" => {
+                                    // Inline row button (0.29.0): label
+                                    // checked E1001; handler sees itemIndex.
+                                }
                                 other => diags.push(Diag::new("E3107",
-                                    format!("'{}' cannot be a list row part in this slice — rows are text(item.field) lines plus an optional imagePlaceholder(label = \"...\") or cover(item.coverUri, label = \"...\") slot", other),
-                                    part.line, part.col, "use text(...), imagePlaceholder(...), or cover(...) inside list(...) { }")),
+                                    format!("'{}' cannot be a list row part — rows are text(item.field) lines, an optional imagePlaceholder/cover slot, a switch(label, bind = item.<Bool>), or a button(label) with an itemIndex handler", other),
+                                    part.line, part.col, "use text(...), imagePlaceholder(...), cover(...), switch(...), or button(...) inside list(...) { }")),
                             }
                         }
                     } else {

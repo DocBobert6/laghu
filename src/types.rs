@@ -1678,10 +1678,15 @@ impl<'a> TyCtx<'a> {
                                 "the field bound to this text field", span, diags);
                         }
                     }
+                    ("switch", Some("bind")) => {
+                        self.expect(&got, &Ty::Bool, "E3201",
+                            "the Bool field this switch shows (bind = state.<Bool> or item.<Bool>)", span, diags);
+                    }
                     ("list", None) if i == 0 => {
                         if let Ty::List(elem) = &got {
                             let mut e = env.clone();
                             e.insert("item".to_string(), ((**elem).clone(), 0));
+                            e.insert("itemIndex".to_string(), (Ty::Int, 0));
                             row_env = Some(e);
                         }
                         // Non-list binding is E3107 (row checker).

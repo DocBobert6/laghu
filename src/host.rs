@@ -98,7 +98,7 @@ pub(crate) fn kotlin_expr(gen: &Gen, e: &Expr) -> String {
     }
 }
 
-pub(crate) struct KGen<'a> { pub(crate) gen: &'a Gen<'a>, pub(crate) counter: usize, pub(crate) event_idx: usize, pub(crate) canvas_idx: usize }
+pub(crate) struct KGen<'a> { pub(crate) gen: &'a Gen<'a>, pub(crate) counter: usize, pub(crate) event_idx: usize, pub(crate) canvas_idx: usize, pub(crate) row_action_idx: usize }
 impl<'a> KGen<'a> {
     pub(crate) fn fresh(&mut self) -> String { self.counter += 1; format!("v{}", self.counter) }
     pub(crate) fn arg_str(&self, node: &UiNode, name: &str) -> Option<String> {
@@ -169,6 +169,28 @@ impl<'a> KGen<'a> {
                         // Material preset: filled button, primary
                         // container, fully rounded shape, label type.
                         let _ = writeln!(out, "{}{}.apply {{ background = android.graphics.drawable.GradientDrawable().apply {{ setColor(0xFF6750A4.toInt()); cornerRadius = dp(20).toFloat() }}; setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; letterSpacing = 0.01f; isAllCaps = false; stateListAnimator = null; elevation = dp(1).toFloat(); setPadding(dp(24), dp(10), dp(24), dp(10)) }}", indent, v);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "switch" => {
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Switch".into(),
+                    };
+                    let bind_field = match arg("bind").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()),
+                        _ => None,
+                    };
+                    let idx = self.event_idx; self.event_idx += 1;
+                    let _ = writeln!(out, "{}val {} = android.widget.Switch(this).apply {{ text = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true; setPadding(dp(16), dp(8), dp(16), dp(8)) }}",
+                        indent, v, c_escape(&label), c_escape(&label));
+                    if let Some(field) = &bind_field {
+                        let cap = cap_first(field);
+                        let _ = writeln!(out, "{}{}.isChecked = nativeGet{}()", indent, v, cap);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = nativeGet{}(); if ({}.isChecked != nv) {{ {}.isChecked = nv; viewUpdates++ }} }}",
+                            indent, cap, v, v);
                     }
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
@@ -290,8 +312,24 @@ impl<'a> KGen<'a> {
                         Some(Expr::Field(_, f)) => Some(f.clone()),
                         _ => None,
                     };
-                    let _ = writeln!(out, "{}val {} = LaghuListAdapter({{ nativeGet{}Count() }}, {{ i -> nativeGet{}Row(i) }}) {{ ns, recycled -> listBinds++; listBindNs += ns; if (recycled) listRecycledBinds++ }}",
-                        indent, av, cap, cap);
+                    // Inline row actions in this template map their
+                    // relative index to this list's global
+                    // nativeRowEvent<i>(position) handlers.
+                    let action_count = row_template_nodes(node).iter()
+                        .filter(|p| p.kind == "switch" || p.kind == "button").count();
+                    let action_base = self.row_action_idx;
+                    self.row_action_idx += action_count;
+                    if action_count > 0 {
+                        let mut arms = String::new();
+                        for rel in 0..action_count {
+                            arms.push_str(&format!("{} -> nativeRowEvent{}(position); ", rel, action_base + rel));
+                        }
+                        let _ = writeln!(out, "{}val {} = LaghuListAdapter({{ nativeGet{}Count() }}, {{ i -> nativeGet{}Row(i) }}, {{ ns, recycled -> listBinds++; listBindNs += ns; if (recycled) listRecycledBinds++ }}) {{ rel, position -> when (rel) {{ {} }}; afterEvent() }}",
+                            indent, av, cap, cap, arms);
+                    } else {
+                        let _ = writeln!(out, "{}val {} = LaghuListAdapter({{ nativeGet{}Count() }}, {{ i -> nativeGet{}Row(i) }}) {{ ns, recycled -> listBinds++; listBindNs += ns; if (recycled) listRecycledBinds++ }}",
+                            indent, av, cap, cap);
+                    }
                     if grid {
                         // Form factors (Phase 3.4): grid=true renders a
                         // GridView whose column count follows width
@@ -914,7 +952,8 @@ pub(crate) const LIST_ADAPTER: &str = r#"
 class LaghuListAdapter(
     private val countFn: () -> Int,
     private val rowFn: (Int) -> String,
-    private val onBind: (Long, Boolean) -> Unit
+    private val onBind: (Long, Boolean) -> Unit,
+    private val onRowAction: (Int, Int) -> Unit = { _, _ -> }
 ) : BaseAdapter() {
     override fun getCount(): Int = countFn()
     override fun getItem(position: Int): Any = rowFn(position)
@@ -1017,6 +1056,29 @@ class LaghuListAdapter(
                     tv.contentDescription = "Cover art placeholder"
                     rowLayout.addView(tv)
                 }
+            } else if (part.startsWith("\u0002switch:") || part.startsWith("\u0002button:")) {
+                // Inline row action (0.29.0): switch:<rel>:<0|1>:<label>
+                // or button:<rel>:<label>; tap forwards (rel, position)
+                // to the generated nativeRowEvent handler.
+                val fields = part.substring(1).split(":", limit = 4)
+                val rel = fields.getOrNull(1)?.toIntOrNull() ?: -1
+                if (fields[0] == "switch") {
+                    val sw = android.widget.Switch(parent.context)
+                    sw.text = fields.getOrNull(3) ?: ""
+                    sw.contentDescription = sw.text
+                    sw.isChecked = fields.getOrNull(2) == "1"
+                    sw.minHeight = (48 * parent.resources.displayMetrics.density).toInt()
+                    sw.setOnClickListener { if (rel >= 0) onRowAction(rel, position) }
+                    rowLayout.addView(sw)
+                } else {
+                    val btn = Button(parent.context)
+                    btn.text = fields.getOrNull(2) ?: ""
+                    btn.contentDescription = btn.text
+                    btn.minHeight = (48 * parent.resources.displayMetrics.density).toInt()
+                    btn.isAllCaps = false
+                    btn.setOnClickListener { if (rel >= 0) onRowAction(rel, position) }
+                    rowLayout.addView(btn)
+                }
             } else {
                 val tv = TextView(parent.context)
                 tv.text = part
@@ -1025,7 +1087,7 @@ class LaghuListAdapter(
                 rowLayout.addView(tv)
             }
         }
-        rowLayout.contentDescription = parts.filter { !it.startsWith("\u0002cover:") }.joinToString(" ")
+        rowLayout.contentDescription = parts.filter { !it.startsWith("\u0002") }.joinToString(" ")
         onBind(System.nanoTime() - t0, recycled)
         return rowLayout
     }
@@ -1169,6 +1231,9 @@ import org.json.JSONObject
     for i in 0..gen.buttons().len() {
         let _ = writeln!(out, "    external fun nativeEvent{}()", i);
     }
+    for i in 0..gen.row_actions().len() {
+        let _ = writeln!(out, "    external fun nativeRowEvent{}(position: Int)", i);
+    }
     out.push_str("    external fun nativeSerialize(): String\n");
     if gen.uses_time_intrinsics() {
         out.push_str("    external fun nativeInitTimeBridge()\n");
@@ -1290,7 +1355,7 @@ import org.json.JSONObject
         || gen.uses_intrinsic("saveToDownloads"));
     // UI tree bodies, generated per screen; host renders the screen on
     // top of the native navigation stack (0.5.0 multi-screen).
-    let mut kgen = KGen { gen, counter: 0, event_idx: 0, canvas_idx: 0 };
+    let mut kgen = KGen { gen, counter: 0, event_idx: 0, canvas_idx: 0, row_action_idx: 0 };
     let mut body = String::new();
     body.push_str("        when (nativeCurrentScreen()) {\n");
     for (i, (_, _, sbody)) in gen.screens.iter().enumerate() {
