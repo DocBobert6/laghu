@@ -333,7 +333,7 @@ fun surf(inout state: ShellState, delta: Int) {
     if (ch < 3) { ch = 99 }
     tune(state, ch)
 }
-fun advance(inout state: ShellState, delta: Int, auto: Bool) {
+fun advance(inout state: ShellState, delta: Int, autoAdvance: Bool) {
     var p = playlistAt(state, state.currentChannel)
     if (p < 0) {
         state.status = "CH ${state.currentChannel}: no playlist here (Prev/Next need a playlist channel)"
@@ -353,7 +353,7 @@ fun advance(inout state: ShellState, delta: Int, auto: Bool) {
         state.playlists[p].itemIndex = r - (r / count) * count
     } else {
         var next = state.playlists[p].itemIndex + delta
-        if (auto) {
+        if (autoAdvance) {
             if (next >= count) {
                 if (state.playlists[p].repeat) { next = 0 }
                 else {
