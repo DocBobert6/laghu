@@ -2483,6 +2483,36 @@ fn channel3l_surf_away_captures_live_position() {
 }
 
 #[test]
+fn channel3l_restore_derives_item_from_playlist() {
+    // Bundle 1.2a device FAIL (Robert, 2026-12-20): after
+    // shuffle NEXT + swipe-away restart, restore opened the
+    // OTHER playlist video at the expected resume time.
+    // Cause: restoreProducer trusted the persisted currentUri
+    // snapshot, which can diverge from playlists[p].itemIndex
+    // (the readout/bag truth) — e.g. shuffle toggle resetLap
+    // moves itemIndex without loading, and the pending-resume
+    // capture was transient, so pause-then-process-death lost
+    // the commit entirely. Restore must derive the item from
+    // the playlist (channel + itemIndex), reconcile
+    // currentUri/title, and the pending capture must persist
+    // so togglePower can commit it after death.
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(check_source(app).is_ok(), "channel3l checks");
+    let restore = app.split("fun restoreProducer(inout state: ShellState) {")
+        .nth(1).unwrap().split("fun togglePower").next().unwrap();
+    assert!(restore.contains("commitPendingResume(state)"),
+        "restore must commit a persisted pending capture first");
+    assert!(restore.contains("itemAt(state, state.currentChannel, state.playlists[p].itemIndex)"),
+        "restore must derive the item from playlist itemIndex, not the currentUri snapshot");
+    for field in ["capturedMs: Int", "pendingChannel: Int",
+                  "pendingUri: String", "pendingItemIndex: Int"] {
+        assert!(app.contains(field), "pending capture field {} present", field);
+        assert!(!app.contains(&format!("transient {}", field)),
+            "pending capture field {} must persist across process death", field);
+    }
+}
+
+#[test]
 fn pinned_app_deps_txt_validation() {
     // Seam 0.2 (B): android/deps.txt pins app dependencies, one
     // per line, geckoview-deps.txt format. Valid file validates

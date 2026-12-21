@@ -33,7 +33,7 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.3.1" code 5
+app "Channel 3L" package "app.channel3l" version "0.3.2" code 6
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -115,10 +115,10 @@ state ShellState {
     currentUri: String = "",
     currentKind: String = "home",
     resumeMs: Int = 0,
-    transient capturedMs: Int = 0,
-    transient pendingChannel: Int = -1,
-    transient pendingUri: String = "",
-    transient pendingItemIndex: Int = -1,
+    capturedMs: Int = 0,
+    pendingChannel: Int = -1,
+    pendingUri: String = "",
+    pendingItemIndex: Int = -1,
     transient playIntent: Bool = false,
     mediaStatus: String = "media not loaded yet",
     errorLap: Int = 0,
@@ -1378,6 +1378,10 @@ fun go(inout state: ShellState, name: String) {
 // the glue re-attaches; no ghost/frozen frame is policy:
 // item error is blank glass, unassigned is snow.
 fun restoreProducer(inout state: ShellState) {
+    // A pending capture persists across process death (0.3.2):
+    // pause-then-swipe-away commits here, before any resume
+    // is read, instead of losing the captured position.
+    commitPendingResume(state)
     if (state.gameLoaded) {
         state.producer = 1
         state.playIntent = false
@@ -1385,6 +1389,28 @@ fun restoreProducer(inout state: ShellState) {
         return
     }
     if (state.currentKind == "video") {
+        // Playlist channel: the playlist (channel + itemIndex,
+        // the readout/bag truth) names the item, never the
+        // persisted currentUri snapshot alone — the two can
+        // diverge (shuffle resetLap moves itemIndex without
+        // loading), which restored the OTHER video at the
+        // expected resume on device (0.3.1 FAIL). Reconcile
+        // the snapshot to the playlist item; resume is the
+        // later of the two committed positions for that item.
+        var p = playlistAt(state, state.currentChannel)
+        if (p >= 0) {
+            if (state.playlists[p].itemIndex >= state.playlists[p].itemCount) { state.playlists[p].itemIndex = 0 }
+            if (state.playlists[p].itemIndex < 0) { state.playlists[p].itemIndex = 0 }
+            var idx = itemAt(state, state.currentChannel, state.playlists[p].itemIndex)
+            if (idx >= 0) {
+                if (state.playlistItems[idx].kind == "video") {
+                    state.currentUri = state.playlistItems[idx].uri
+                    state.currentTitle = state.playlistItems[idx].title
+                    if (state.playlists[p].resumeMs > state.resumeMs) { state.resumeMs = state.playlists[p].resumeMs }
+                    state.playlists[p].resumeMs = state.resumeMs
+                }
+            }
+        }
         if (state.currentUri != "") {
             state.producer = 3
             state.playIntent = false
