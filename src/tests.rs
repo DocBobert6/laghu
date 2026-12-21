@@ -2574,6 +2574,8 @@ fn saf_catalogue_import_surface() {
     for needle in ["catalogueImported=", "preservedByUri=true"] {
         assert!(c.contains(needle), "C missing {}", needle);
     }
+    assert!(c.contains("strchr(p, '\\n')") && c.contains("*q == '\\x1f'"),
+        "catalogue import C escapes must be literal, not raw bytes");
     assert!(c.contains("Java_app_example_cat_MainActivity_nativeImportCatalogue("),
         "C missing catalogue import JNI");
     // Bench shape (safCmd, no catalogue): no import surface.
