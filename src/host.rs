@@ -1744,7 +1744,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             val col2 = if (c.gradient) colorOf(c.color2) else col
             when (c.kind) {
                 "layer" -> {
-                    flush(false)
+                    flush(0)
                     layerDy = -c.nums[1] * c.nums[0]
                     val scX = ((surfW - 360.0 * gScale()) / 2.0).toInt().coerceAtLeast(0)
                     val scY = ((surfH - logicalHeight * gScale()) / 2.0).toInt().coerceAtLeast(0)
@@ -1754,7 +1754,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                         (logicalHeight * gScale()).toInt().coerceAtMost(surfH))
                 }
                 "endlayer" -> {
-                    flush(false)
+                    flush(0)
                     layerDy = 0.0
                     android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_SCISSOR_TEST)
                 }
@@ -1824,7 +1824,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                     }
                 }
                 "mtext" -> {
-                    flush(false)
+                    flush(0)
                     val fontScale = if (c.nums[7] > 0.5)
                         resources.configuration.fontScale.toDouble() else 1.0
                     val sizePx = (c.nums[2] * gScale() * fontScale).toFloat().coerceAtLeast(8f)
@@ -1844,13 +1844,13 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                         val bgCol = colorOf(c.bg)
                         quad(c.nums[0], yTop, c.nums[0] + maxOf(c.nums[3], wLogical),
                              yTop + hLogical, bgCol, bgCol)
-                        flush(false)
+                        flush(0)
                     }
                     v(x, yTop, col, 0f, 0f); v(x + wLogical, yTop, col, 1f, 0f)
                     v(x, yTop + hLogical, col, 0f, 1f)
                     v(x + wLogical, yTop, col, 1f, 0f); v(x + wLogical, yTop + hLogical, col, 1f, 1f)
                     v(x, yTop + hLogical, col, 0f, 1f)
-                    flush(true, tex[0])
+                    flush(1, tex[0])
                 }
                 "extframe" -> {
                     flush(0)
