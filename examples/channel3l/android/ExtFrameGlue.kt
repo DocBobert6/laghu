@@ -242,8 +242,10 @@ class ExtFrameGlue : LaghuExtFrameProducer {
 // declared Int. No matching method keeps the host's labelled
 // PARTIAL stub.
 object LaghuAppFacade {
-    fun mediaCmd(context: Context, cmd: String): String =
-        Media3Controller.command(context, cmd)
+    fun mediaCmd(context: Context, cmd: String): String {
+        if (cmd.startsWith("ui|")) { HybridUi.update(cmd); return "ui snapshot received" }
+        return Media3Controller.command(context, cmd)
+    }
 
     fun mediaPosition(context: Context): Long =
         Media3Controller.positionMs(context)

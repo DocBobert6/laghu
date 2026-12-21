@@ -1683,7 +1683,7 @@ impl<'a> TyCtx<'a> {
                         self.expect(&got, &Ty::Bool, "E3201",
                             "the Bool field this switch shows (bind = state.<Bool> or item.<Bool>)", span, diags);
                     }
-                    ("pad", Some("bind")) => {
+                    ("pad", Some("bind")) | ("hostui", Some("bind")) => {
                         self.expect(&got, &Ty::Str, "E3201",
                             "the String field this pad writes its pointer batch into (bind = state.<String>)", span, diags);
                     }

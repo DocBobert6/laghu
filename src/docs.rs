@@ -1670,6 +1670,20 @@ policy beyond the header); pressure/size are device-reported and
 may read 0/1000 constants on some hardware; facade requests
 queued mid-gesture drain at gesture end, not per motion batch.
 
+### Host UI overlay: glue Canvas panels, Laghu brain (hybrid)
+
+`hostui(label = "...", bind = state.batch) { handler }` overlays
+a glue-provided custom Canvas view (`<package>.HostUiView`,
+constructor `(Context, String, (String) -> Unit)`) over the
+preceding canvas, exactly like an overlay pad. The view sends
+command batches (e.g. `uicmd=14 arg=3 ended=1`) into the bound
+String field; the handler runs and the field is cleared before
+persist. Laghu pushes state snapshots to glue through a facade
+command; glue never recomputes Laghu policy. Absent glue is a
+labelled plain view, never a crash. Label required (E1001).
+Channel 3L uses this for the original Channel 3 UI ported into
+host glue while Laghu keeps catalogue/channels/settings policy.
+
 ## 21. Errors and repairs
 
 Every diagnostic has a stable E-code and a fix suggestion; codes

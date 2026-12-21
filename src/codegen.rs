@@ -315,7 +315,7 @@ impl<'a> Gen<'a> {
     pub(crate) fn buttons(&self) -> Vec<&UiNode> {
         fn walk<'b>(nodes: &'b [UiNode], out: &mut Vec<&'b UiNode>) {
             for n in nodes {
-                if n.kind == "button" || n.kind == "switch" || n.kind == "pad" { out.push(n); }
+                if n.kind == "button" || n.kind == "switch" || n.kind == "pad" || n.kind == "hostui" { out.push(n); }
                 // Row-template switch/button are row actions, not
                 // screen events; do not descend into list templates.
                 if n.kind != "list" { walk(&n.children, out); }

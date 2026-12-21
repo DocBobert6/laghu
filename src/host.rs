@@ -297,6 +297,34 @@ impl<'a> KGen<'a> {
                         let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
                     }
                 }
+                "hostui" => {
+                    // Host UI overlay (Channel 3L hybrid, Robert
+                    // 2026-12-21): app glue provides a custom
+                    // Canvas view (package.HostUiView) drawn over
+                    // the preceding canvas; it sends command
+                    // batches into the bound String field exactly
+                    // like pad, Laghu owns all policy/state.
+                    // Absent glue = labelled plain view, no crash.
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Host UI".into(),
+                    };
+                    let bind_field = match arg("bind").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()),
+                        _ => None,
+                    };
+                    let idx = self.event_idx; self.event_idx += 1;
+                    let cap = bind_field.as_deref().map(cap_first).unwrap_or_default();
+                    let _ = writeln!(out, "{}val {}: View = try {{ Class.forName(packageName + \".HostUiView\").getConstructor(Context::class.java, String::class.java, Function1::class.java).newInstance(this, \"{}\", {{ batch: String -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); afterEvent() }}) as View }} catch (e: Throwable) {{ android.util.Log.w(\"LaghuHostUi\", \"HostUiView absent: \" + e); View(this).apply {{ contentDescription = \"{}\" }} }}",
+                        indent, v, c_escape(&label), cap, idx, cap, c_escape(&label));
+                    self.apply_a11y(node, &v, out, indent);
+                    if self.canvas_idx > 0 {
+                        let ci = self.canvas_idx - 1;
+                        let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp(canvasHdp{})); {}Lp.topMargin = -dp(canvasHdp{}); {}.elevation = dp(8).toFloat(); {}.addView({}, {}Lp)", indent, v, ci, v, ci, v, parent, v, v);
+                    } else {
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(203)))", indent, parent, v);
+                    }
+                }
                 "textfield" => {
                     let hint = match arg("hint").map(|a| &a.expr) {
                         Some(Expr::Str(s)) => s.clone(),

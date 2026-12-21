@@ -152,7 +152,7 @@ facade pointerStats() -> String exact shape reports batches/
 samples/draws/activePointers — draws move only on touch, idle
 proof; ceilings: scaled-int encoding not typed samples,
 pressure/size device-reported, pad facade requests drain at
-gesture end). Canvas draw commands
+gesture end). `hostui(label = "...", bind = state.batch) { handler }` overlays glue `<package>.HostUiView` Canvas panels over preceding canvas; view sends command batches into bound field, Laghu pushes snapshots via facade; absent glue labelled plain view. Canvas draw commands
 also include `image(asset = "plate.webp", x = 0, y = 0, w = 360,
 h = 203)` (flat app asset textured quad, asset string may come
 from state, texture RGB sampled; decode failure draws nothing) and

@@ -256,7 +256,7 @@ pub(crate) fn check_ui(
                     } },
                 }
             }
-            "pad" => {
+            "pad" | "hostui" => {
                 // Pointer pad (seam 0.4): the label is the
                 // accessibility contract (E1001); every gesture-only
                 // action also needs a non-gesture alternative in the
