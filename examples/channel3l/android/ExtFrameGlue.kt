@@ -482,7 +482,12 @@ object Media3Controller {
         val play = parts[3] == "1"
         wantPlay = play
         val p = player ?: return
-        if (uri == currentUri && p.currentMediaItem != null && lastError.isEmpty()) {
+        if (uri == currentUri && startMs == 0L && p.currentMediaItem != null && lastError.isEmpty()) {
+            // startMs>0 (restore/resume load) falls through to
+            // setMediaItem(uri, startMs) below: a same-item
+            // seekTo can be lost if the player was idle/ended/
+            // not yet prepared (0.3.2 device FAIL: restored
+            // same video at the beginning).
             // Same item re-selected (producer switch back, Media3
             // re-tap): Laghu's resumeMs wins when it names a
             // position; startMs=0 keeps the player's position so

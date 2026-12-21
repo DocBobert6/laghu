@@ -2513,6 +2513,30 @@ fn channel3l_restore_derives_item_from_playlist() {
 }
 
 #[test]
+fn channel3l_resume_never_zeroed_by_stale_capture() {
+    // 1.2a device FAIL (Robert, 2026-12-20, 0.3.2 repeat):
+    // same video restored but started at the beginning.
+    // A zero/stale pending capture must never overwrite a
+    // committed resume, restore must take the later of
+    // state/playlist/catalogue positions, play must reconcile
+    // playlist resume before play|<resumeMs>, and glue load
+    // with startMs>0 must force setMediaItem(uri, startMs)
+    // rather than same-item keep-position.
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    let commit = app.split("fun commitPendingResume(inout state: ShellState) {")
+        .nth(1).unwrap().split("fun loadVideo").next().unwrap();
+    assert!(commit.contains("state.capturedMs > 0"),
+        "zero/stale capture must not zero a committed resume");
+    let restore = app.split("fun restoreProducer(inout state: ShellState) {")
+        .nth(1).unwrap().split("fun togglePower").next().unwrap();
+    assert!(restore.contains("state.catalogue[i].resumeMs > state.resumeMs"),
+        "restore resume is later of state/playlist/catalogue");
+    let glue = include_str!("../examples/channel3l/android/ExtFrameGlue.kt");
+    assert!(glue.contains("startMs > 0"),
+        "glue load with startMs>0 forces setMediaItem at startMs");
+}
+
+#[test]
 fn pinned_app_deps_txt_validation() {
     // Seam 0.2 (B): android/deps.txt pins app dependencies, one
     // per line, geckoview-deps.txt format. Valid file validates

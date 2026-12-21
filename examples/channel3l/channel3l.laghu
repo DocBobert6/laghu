@@ -33,7 +33,7 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.3.2" code 6
+app "Channel 3L" package "app.channel3l" version "0.3.3" code 7
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -474,6 +474,11 @@ fun captureResume(inout state: ShellState) {
 }
 fun commitPendingResume(inout state: ShellState) {
     if (state.pendingUri == "") { return }
+    // 0.3.3: a zero/stale capture (position read before the
+    // player prepared/seeked, or a capture persisted before
+    // its facade result landed) must never zero a committed
+    // resume — device FAIL: same video restored at beginning.
+    if (state.capturedMs > 0) {
     var p = playlistAt(state, state.pendingChannel)
     if (p >= 0) {
         if (state.playlists[p].itemIndex == state.pendingItemIndex) {
@@ -491,6 +496,7 @@ fun commitPendingResume(inout state: ShellState) {
         if (state.pendingChannel == state.currentChannel) {
             state.resumeMs = state.capturedMs
         }
+    }
     }
     state.pendingUri = ""
     state.pendingChannel = -1
@@ -772,6 +778,10 @@ fun playPause(inout state: ShellState) {
         state.status = "Paused CH ${state.currentChannel} ${state.currentTitle} (tap tube or Play/Pause to resume)"
     } else {
         if (state.currentKind == "video") {
+            var p = playlistAt(state, state.currentChannel)
+            if (p >= 0) {
+                if (state.playlists[p].resumeMs > state.resumeMs) { state.resumeMs = state.playlists[p].resumeMs }
+            }
             state.playIntent = true
             state.producer = 3
             mediaCmd("play|${state.resumeMs}")
@@ -1407,6 +1417,13 @@ fun restoreProducer(inout state: ShellState) {
                     state.currentUri = state.playlistItems[idx].uri
                     state.currentTitle = state.playlistItems[idx].title
                     if (state.playlists[p].resumeMs > state.resumeMs) { state.resumeMs = state.playlists[p].resumeMs }
+                    var i = 0
+                    while (i < state.catalogue.count) {
+                        if (state.catalogue[i].uri == state.currentUri) {
+                            if (state.catalogue[i].resumeMs > state.resumeMs) { state.resumeMs = state.catalogue[i].resumeMs }
+                        }
+                        i = i + 1
+                    }
                     state.playlists[p].resumeMs = state.resumeMs
                 }
             }
@@ -1480,7 +1497,7 @@ fun onBack(inout state: ShellState) {
 }
 screen Shell(state: ShellState) {
     column {
-        text("Channel 3L 0.3.0", size = 24)
+        text("Channel 3L 0.3.3", size = 24)
         canvas(label = "Channel 3L tube aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = 0, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
         }
