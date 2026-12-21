@@ -1162,8 +1162,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     private val extDrawRing = DoubleArray(120)
     private var extDrawIdx = 0
     private var extDrawCount = 0
-    private val extGridCols = 20
-    private val extGridRows = 15
+    private val extGridCols = 40
+    private val extGridRows = 30
     private val extVertBuffer: java.nio.FloatBuffer =
         java.nio.ByteBuffer.allocateDirect(extGridCols * extGridRows * 6 * 4 * 4)
             .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
@@ -1312,9 +1312,17 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             "attribute vec2 aLocal; attribute vec2 aUv;" +
             "uniform mat4 uTexMatrix; uniform vec2 uCentre; uniform vec2 uHalf;" +
             "uniform float uCoeff; varying mediump vec2 vUv; varying mediump vec2 vLocal;" +
-            "void main(){ vec2 local = aLocal * (1.0 - uCoeff * dot(aLocal, aLocal));" +
-            " gl_Position = vec4(uCentre + local * uHalf, 0.0, 1.0);" +
-            " vUv = (uTexMatrix * vec4(aUv, 0.0, 1.0)).xy; vLocal = aLocal; }")
+            // Cylindrical Trinitron warp (original BedroomRenderer
+            // 0.2.36): inverse warp in UV, edges/corners exact,
+            // centre magnified; ax=curv*0.26, ay=curv*0.20,
+            // cross terms 0.35/0.28. Position stays the aperture
+            // rect (no spherical barrel shrink/black corners).
+            "void main(){ float ax = uCoeff * 0.26; float ay = uCoeff * 0.20;" +
+            " vec2 warped = vec2(aLocal.x * (1.0 - ax * (1.0 - aLocal.x * aLocal.x) * (1.0 - 0.35 * aLocal.y * aLocal.y))," +
+            " aLocal.y * (1.0 - ay * (1.0 - aLocal.y * aLocal.y) * (1.0 - 0.28 * aLocal.x * aLocal.x)));" +
+            " gl_Position = vec4(uCentre + aLocal * uHalf, 0.0, 1.0);" +
+            " vec2 uvC = aUv - 0.5; vec2 ratio = vec2(abs(aLocal.x) > 0.001 ? warped.x / aLocal.x : 1.0 - ax, abs(aLocal.y) > 0.001 ? warped.y / aLocal.y : 1.0 - ay); vec2 uvW = uvC * ratio;" +
+            " vUv = (uTexMatrix * vec4(uvW + 0.5, 0.0, 1.0)).xy; vLocal = aLocal; }")
         val fs = compile(android.opengl.GLES20.GL_FRAGMENT_SHADER,
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float; varying mediump vec2 vUv; varying mediump vec2 vLocal;" +
@@ -1445,7 +1453,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         val hy = (ndcY(y) - ndcY(y + h)) / 2.0f
         android.opengl.GLES20.glUniform2f(extUCentre, cx, cy)
         android.opengl.GLES20.glUniform2f(extUHalf, hx, hy)
-        android.opengl.GLES20.glUniform1f(extUCoeff, (curv * 0.14).toFloat())
+        android.opengl.GLES20.glUniform1f(extUCoeff, curv.toFloat())
         android.opengl.GLES20.glUniform1f(extUScan, scan.toFloat())
         android.opengl.GLES20.glUniform1f(extUVig, vig.toFloat())
         buf.position(0)

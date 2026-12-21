@@ -2673,6 +2673,7 @@ pub(crate) const HOST_BODY: &str = r#"
     private var diagToggleButton: Button? = null
     private var diagPanelContainer: LinearLayout? = null
     private var builtScreen = -1
+    private var screenRebuildPending = false
     private var screenBuilds = 0
     private val updaters = mutableListOf<() -> Unit>()
     private var viewUpdates = 0L
@@ -4535,7 +4536,17 @@ __BG_SCENARIO_STEP__
         val screenContainer = screenContainer ?: return
         val current = nativeCurrentScreen()
         val updatesBefore = viewUpdates
+        if (current != builtScreen && builtScreen != -1 && !screenRebuildPending) {
+            // 0.4.2 crash: screen-change teardown during touch
+            // dispatch/traversal left a null child for
+            // ViewGroup.hasChildWithZ (bugreport 23:43:47).
+            // Defer rebuild one frame; detach list adapters first.
+            screenRebuildPending = true
+            screenContainer.post { screenRebuildPending = false; builtScreen = -1; refresh() }
+            return
+        }
         if (current != builtScreen) {
+            for (lv in virtualLists) lv.adapter = null
             screenContainer.removeAllViews()
             updaters.clear()
             canvasViews.clear()

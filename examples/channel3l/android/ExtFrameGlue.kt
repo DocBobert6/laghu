@@ -162,33 +162,41 @@ class ExtFrameGlue : LaghuExtFrameProducer {
             // immediately (the old per-cell drawRect loop was
             // ~8.5k rects/frame and could leave the previous
             // producer's frame up while it ground through).
-            val nw = 160
-            val nh = 120
+            // Era snow matching original BedroomRenderer uMode=2:
+            // 320x240 cells, fine+coarse hash mix 0.35, faint
+            // colour speckle, gain 0.62, slow rolling bar. The
+            // ~380ms burst is the same snow (original timing),
+            // not binary noise; CH OSD is Laghu drawText.
+            val nw = 320
+            val nh = 240
             val bmp = android.graphics.Bitmap.createBitmap(nw, nh, android.graphics.Bitmap.Config.ARGB_8888)
             val pixels = IntArray(nw * nh)
+            val coarse = FloatArray((nw / 2) * (nh / 2))
             val startMs = System.currentTimeMillis()
             while (patternRunning) {
                 val t0 = System.nanoTime()
                 var canvas: Canvas? = null
                 try {
-                    val burst = System.currentTimeMillis() - startMs < 380L
-                    for (i in pixels.indices) {
-                        val v = if (burst) {
-                            if (rnd.nextBoolean()) 235 else 15
-                        } else {
-                            40 + rnd.nextInt(140)
+                    val tSec = (System.currentTimeMillis() - startMs) / 1000.0
+                    for (i in coarse.indices) coarse[i] = rnd.nextFloat()
+                    for (y in 0 until nh) {
+                        val rollPhase = (y.toDouble() / nh - tSec * 0.07) % 1.0
+                        val rollDist = kotlin.math.abs((if (rollPhase < 0) rollPhase + 1.0 else rollPhase) - 0.5)
+                        val roll = 0.82 + 0.30 * maxOf(0.0, minOf(1.0, (0.25 - rollDist) / 0.25))
+                        for (x in 0 until nw) {
+                            val n = rnd.nextFloat()
+                            val n2 = coarse[(y / 2) * (nw / 2) + (x / 2)]
+                            val snow = (n * 0.65 + n2 * 0.35) * 0.62 * roll
+                            val r = (snow * (0.92 + 0.16 * rnd.nextFloat()) * 255).toInt().coerceIn(0, 255)
+                            val g = (snow * 255).toInt().coerceIn(0, 255)
+                            val b = (snow * (0.92 + 0.16 * rnd.nextFloat()) * 255).toInt().coerceIn(0, 255)
+                            pixels[y * nw + x] = Color.rgb(r, g, b)
                         }
-                        pixels[i] = Color.rgb(v, v, v)
                     }
                     bmp.setPixels(pixels, 0, nw, 0, 0, nw, nh)
                     canvas = surface.lockCanvas(null)
                     if (canvas != null) {
                         canvas.drawBitmap(bmp, null, android.graphics.Rect(0, 0, canvas.width, canvas.height), paint)
-                        if (burst) {
-                            paint.color = Color.rgb(40, 230, 90)
-                            paint.textSize = canvas.height * 0.09f
-                            canvas.drawText("CH", canvas.width * 0.06f, canvas.height * 0.16f, paint)
-                        }
                     }
                 } catch (e: Throwable) {
                     if (patternRunning) {
@@ -206,7 +214,7 @@ class ExtFrameGlue : LaghuExtFrameProducer {
                     }
                 }
                 val elapsedMs = (System.nanoTime() - t0) / 1000000L
-                val sleepMs = 33L - elapsedMs
+                val sleepMs = 16L - elapsedMs
                 if (sleepMs > 0) {
                     try {
                         Thread.sleep(sleepMs)

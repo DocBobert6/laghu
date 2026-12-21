@@ -33,7 +33,7 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.4.2" code 12
+app "Channel 3L" package "app.channel3l" version "0.4.3" code 13
 // Landscape only, like original Channel 3 (Robert ruling
 // 2026-12-20): portrait is not a supported layout.
 orientation "sensorLandscape"
@@ -165,7 +165,7 @@ state ShellState {
     transient plateW: Int = 360,
     transient plateH: Int = 203,
     transient plateAsset: String = "bedroom-plate.webp",
-    transient osdShort: String = "CH 3",
+    transient osdShort: String = "",
     frameXMilli: Int = 0,
     frameYMilli: Int = 0,
     transient gestureNote: String = "gesture: none yet (diagnostic readout)",
@@ -194,6 +194,8 @@ fun clamp01(v: F64) -> F64 {
 // is carried in osdColour for snow/static; the readout
 // colour itself is visual parity, bundle 1.2b, labelled.
 fun updateReadout(inout state: ShellState) {
+    if (state.power == false) { state.osdShort = "" }
+    if (state.power == false) { state.osdText = "OFF"; state.osdColour = "quiet"; return }
     var p = playlistAt(state, state.currentChannel)
     if (state.gameLoaded) {
         state.osdColour = "quiet"
@@ -597,6 +599,7 @@ fun tuneItem(inout state: ShellState, p: Int) {
 fun tune(inout state: ShellState, channel: Int) {
     if (state.power == false) {
         state.status = "OFF: blank glass, tap Power"
+        updateReadout(state)
         return
     }
     if (state.gameLoaded) {
@@ -811,6 +814,7 @@ fun playPause(inout state: ShellState) {
 fun playSelected(inout state: ShellState) {
     if (state.power == false) {
         state.status = "OFF: blank glass, tap Power"
+        updateReadout(state)
         return
     }
     if (state.gameLoaded) {
@@ -1486,6 +1490,7 @@ fun go(inout state: ShellState, name: String) {
     if (state.power == false) {
         if (name != "home") {
         state.status = "OFF: blank glass, tap Power"
+        updateReadout(state)
         return
         }
     }
@@ -1590,6 +1595,7 @@ fun togglePower(inout state: ShellState) {
         state.playIntent = false
         mediaCmd("pause")
         state.status = "OFF: blank glass, tap Power"
+        updateReadout(state)
         return
     }
     state.power = true
@@ -1808,7 +1814,7 @@ screen Settings(state: ShellState) {
         slider(label = "Vignette", bind = state.vig, min = 0, max = 1)
         slider(label = "Crop overscan", bind = state.overscan, min = 0, max = 1)
                 text("Diagnostics / Developer", size = 18)
-        text("Channel 3L 0.4.2", size = 14)
+        text("Channel 3L 0.4.3", size = 14)
         text(state.gestureNote, size = 13)
         text("Power: ${state.power} Screen: ${state.screen} OSD: ${state.osdColour} Room: ${state.roomName} Zoom prominent: ${state.zoomProminent}", size = 12)
         text("Picture state: mask=${state.mask} bloom=${state.bloom} chroma=${state.chroma} sharpness=${state.sharpness} gamma=${state.gamma} saturation=${state.saturation} black=${state.blackLevel} glow=${state.glow} glass=${state.glass} (Phase 2 renderer floats, labelled)", size = 12)

@@ -2610,12 +2610,12 @@ fn orientation_decl_locks_landscape_and_canvas_fits() {
     // Unknown orientation value is refused, never silently ignored.
     let bad = "orientation \"sideways\"\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }";
     assert!(!codes(bad).is_empty(), "bad orientation must be diagnosed");
-    // App declares the lock and ships 0.4.2/code12.
+    // App declares the lock and ships 0.4.3/code13.
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("orientation \"sensorLandscape\""),
         "channel3l must declare sensorLandscape");
-    assert!(app.contains("version \"0.4.2\" code 12"),
-        "channel3l must be 0.4.2/code12");
+    assert!(app.contains("version \"0.4.3\" code 13"),
+        "channel3l must be 0.4.3/code13");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 
@@ -2644,7 +2644,7 @@ fn canvas_image_and_pad_overlay_surface() {
     // so restored pre-1.2b aperture (300x225) cannot cover plate.
     assert!(app.contains("cover = true"), "fullscreen cover crop");
     assert!(app.contains("transient apertureX: Int = 113"), "aperture derived/transient");
-    assert!(app.contains("version \"0.4.2\" code 12"), "channel3l 0.4.2/code12");
+    assert!(app.contains("version \"0.4.3\" code 13"), "channel3l 0.4.3/code13");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 
@@ -2664,10 +2664,33 @@ fn fullscreen_decl_and_room_hotspots() {
     assert!(!kt2.contains("laghuFullscreen = true"), "plain app not fullscreen");
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("fullscreen true"), "channel3l fullscreen");
-    assert!(app.contains("version \"0.4.2\" code 12"), "channel3l 0.4.2/code12");
+    assert!(app.contains("version \"0.4.3\" code 13"), "channel3l 0.4.3/code13");
     assert!(app.contains("screen Home("), "homepage screen");
     assert!(app.contains("hotspotTap(state"), "room hotspot policy");
     assert!(check_source(app).is_ok(), "channel3l checks");
+}
+
+#[test]
+fn channel3l_043_osd_off_snow_warp_and_library_crash() {
+    // 0.4.2 device: green CH shows before power; snow is binary
+    // 160x120 noise, curvature spherical barrel; tapping cases
+    // crashed in ViewGroup.hasChildWithZ (null child) during
+    // traversal after screen-change teardown (bugreport
+    // 2026-12-20 23:43:47, app.channel3l).
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(app.contains("version \"0.4.3\" code 13"), "channel3l 0.4.3/code13");
+    assert!(app.contains("if (state.power == false) { state.osdShort = \"\" }"), "CH OSD hidden when OFF");
+    let glue = include_str!("../examples/channel3l/android/ExtFrameGlue.kt");
+    assert!(glue.contains("val nw = 320"), "era snow 320 wide");
+    assert!(glue.contains("val nh = 240"), "era snow 240 high");
+    assert!(glue.contains("0.62"), "original snow gain 0.62");
+    assert!(glue.contains("roll"), "original rolling bar");
+    let prog = check_source(app).expect("channel3l checks");
+    let (_c, kt, _m) = generate(&prog).unwrap();
+    assert!(kt.contains("0.26"), "cylindrical ax coefficient");
+    assert!(kt.contains("0.20"), "cylindrical ay coefficient");
+    assert!(kt.contains("adapter = null"), "detach list adapters before teardown");
+    assert!(kt.contains("screenRebuildPending"), "screen rebuild deferred one frame");
 }
 
 #[test]
