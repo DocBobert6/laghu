@@ -1115,16 +1115,14 @@ fun toggleShuffle(inout state: ShellState) {
         }
         // Mid-lap toggle on: bag is every unplayed item except
         // the current pointer, shuffled; played stay excluded.
-        bagLoad(state, p, 1)
-        var playedList = state.scratch
         state.scratch = []
         var i = 0
         while (i < state.playlists[p].itemCount) {
             if (i != state.playlists[p].itemIndex) {
                 var wasPlayed = false
                 var j = 0
-                while (j < playedList.count) {
-                    if (playedList[j] == i) { wasPlayed = true }
+                while (j < state.playlists[p].playedCount) {
+                    if (fieldInt(state.playlists[p].played, "i${j}") == i) { wasPlayed = true }
                     j = j + 1
                 }
                 if (wasPlayed == false) { state.scratch.append(i) }
