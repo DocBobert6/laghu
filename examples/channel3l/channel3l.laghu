@@ -33,7 +33,7 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.3.0" code 4
+app "Channel 3L" package "app.channel3l" version "0.3.1" code 5
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -156,6 +156,7 @@ state ShellState {
     apertureH: Int = 225,
     frameXMilli: Int = 0,
     frameYMilli: Int = 0,
+    transient gestureNote: String = "gesture: none yet (diagnostic readout)",
     restoreNote: String = "Restore declared: power re-attaches video paused at resumeMs, game stub pattern, snow, or CH 3 home pattern; nothing auto-plays"
 }
 fun classSpec() -> String {
@@ -1323,6 +1324,7 @@ fun onPad(inout state: ShellState) {
     var dy = fieldInt(state.batch, "dragDyMilli")
     var travel = fieldInt(state.batch, "travelMilli")
     var ms = fieldInt(state.batch, "gestureMs")
+    state.gestureNote = "gesture: dy=${dy} dx=${dx} travel=${travel} ms=${ms} ended=1 (diagnostic)"
     if (absInt(dy) >= 160) {
         if (absInt(dy) * 10 > absInt(dx) * 18) {
             if (state.power == false) {
@@ -1458,6 +1460,7 @@ screen Shell(state: ShellState) {
         }
         pad(label = "Tube gesture pad: swipe up or down to surf, tap to pause, pinch bedroom or prominent", height = 180, bind = state.batch) { onPad(state) }
         text(state.osdText, size = 16)
+        text(state.gestureNote, size = 13)
         text("Power: ${state.power} Screen: ${state.screen} OSD: ${state.osdColour} Room: ${state.roomName} Zoom prominent: ${state.zoomProminent}", size = 12)
         text(state.status, size = 14)
         row {

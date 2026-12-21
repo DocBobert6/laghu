@@ -1583,7 +1583,11 @@ down). Sample: `s id= phase=down|move|up|cancel x= y= p= sz= t=
 hist=` with x/y normalised 0..1000, pressure/size milli where the
 device reports them, t = event time (uptime ms). The host
 computes only raw geometry summary — no tap/pinch thresholds
-host-side. Derived gestures are pure Laghu over the header via
+host-side. Ended-batch drag is measured to the lifting
+pointer's final event position (the pointer has left the
+active set by then), so `ended=1` carries the full swipe
+displacement; dragDy is normalised to pad height, dragDx
+and travel to pad width. Derived gestures are pure Laghu over the header via
 the `fieldInt(text, key) -> Int` intrinsic (first `key=<int>`
 token, 0 when absent; pure, no effects):
 

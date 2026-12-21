@@ -156,41 +156,38 @@ class ExtFrameGlue : LaghuExtFrameProducer {
         status = "glue snow running (static burst 380ms)"
         val thread = Thread {
             val paint = Paint()
+            paint.isFilterBitmap = false
             val rnd = java.util.Random()
+            // Small noise bitmap scaled up: first frame posts
+            // immediately (the old per-cell drawRect loop was
+            // ~8.5k rects/frame and could leave the previous
+            // producer's frame up while it ground through).
+            val nw = 160
+            val nh = 120
+            val bmp = android.graphics.Bitmap.createBitmap(nw, nh, android.graphics.Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(nw * nh)
             val startMs = System.currentTimeMillis()
-            var frame = 0L
             while (patternRunning) {
                 val t0 = System.nanoTime()
                 var canvas: Canvas? = null
                 try {
+                    val burst = System.currentTimeMillis() - startMs < 380L
+                    for (i in pixels.indices) {
+                        val v = if (burst) {
+                            if (rnd.nextBoolean()) 235 else 15
+                        } else {
+                            40 + rnd.nextInt(140)
+                        }
+                        pixels[i] = Color.rgb(v, v, v)
+                    }
+                    bmp.setPixels(pixels, 0, nw, 0, 0, nw, nh)
                     canvas = surface.lockCanvas(null)
                     if (canvas != null) {
-                        val w = canvas.width
-                        val h = canvas.height
-                        val burst = System.currentTimeMillis() - startMs < 380L
-                        val cell = if (burst) 4 else 6
-                        var y = 0
-                        while (y < h) {
-                            var x = 0
-                            while (x < w) {
-                                val v = if (burst) {
-                                    if (rnd.nextBoolean()) 235 else 15
-                                } else {
-                                    40 + rnd.nextInt(140)
-                                }
-                                paint.color = Color.rgb(v, v, v)
-                                canvas.drawRect(
-                                    x.toFloat(), y.toFloat(),
-                                    (x + cell).toFloat(), (y + cell).toFloat(), paint
-                                )
-                                x += cell
-                            }
-                            y += cell
-                        }
+                        canvas.drawBitmap(bmp, null, android.graphics.Rect(0, 0, canvas.width, canvas.height), paint)
                         if (burst) {
                             paint.color = Color.rgb(40, 230, 90)
-                            paint.textSize = h * 0.09f
-                            canvas.drawText("CH", w * 0.06f, h * 0.16f, paint)
+                            paint.textSize = canvas.height * 0.09f
+                            canvas.drawText("CH", canvas.width * 0.06f, canvas.height * 0.16f, paint)
                         }
                     }
                 } catch (e: Throwable) {
@@ -208,7 +205,6 @@ class ExtFrameGlue : LaghuExtFrameProducer {
                         }
                     }
                 }
-                frame++
                 val elapsedMs = (System.nanoTime() - t0) / 1000000L
                 val sleepMs = 33L - elapsedMs
                 if (sleepMs > 0) {

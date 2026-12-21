@@ -703,8 +703,20 @@ class LaghuPadView(context: Context, private val padLabel: String,
         var cx = 0f; var cy = 0f
         for ((_, pos) in pointers) { cx += pos[0]; cy += pos[1] }
         if (active > 0) { cx /= active; cy /= active }
-        val dragDx = if (active > 0) cx - startCx else 0f
-        val dragDy = if (active > 0) cy - startCy else 0f
+        // Ended geometry from the EVENT centroid: on ACTION_UP
+        // the lifting pointer has already left the active map,
+        // so drag from active pointers is always 0 and an ended
+        // swipe could never fire (Channel 3L 0.3.0 device defect:
+        // swipe up/down changed no channels). The event still
+        // carries the lifting pointer's final position.
+        var evDragCx = cx; var evDragCy = cy
+        if (active == 0 && ev.pointerCount > 0) {
+            var ex = 0f; var ey = 0f
+            for (i in 0 until ev.pointerCount) { ex += ev.getX(i); ey += ev.getY(i) }
+            evDragCx = ex / ev.pointerCount; evDragCy = ey / ev.pointerCount
+        }
+        val dragDx = evDragCx - startCx
+        val dragDy = evDragCy - startCy
         val travel = kotlin.math.hypot(dragDx, dragDy)
         if (maxPointers == 1 && travel > travelPx) travelPx = travel
         var span = 0f
@@ -1302,6 +1314,10 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     private fun drawExtOes(c: Cmd): Boolean {
         val st = extSurfaceTexture ?: return false
         if (extProg == 0 || c.nums[1].toInt() == 0) return false
+        // Never ghost: while a producer switch is stale or the
+        // attached kind is not the commanded kind, blank glass.
+        if (extProducerSurfaceStale) return false
+        if (extAttachedKind != c.nums[1].toInt()) return false
         if (extFramePending) {
             try {
                 st.updateTexImage()

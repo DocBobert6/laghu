@@ -144,7 +144,8 @@ maxPointers=/samples=/hist=/pinchMilli=/spanMilli=/dragDxMilli=/
 dragDyMilli=/travelMilli=/gestureMs=/ended=/cancelled=/t= in
 milli-units, sample lines s id=/phase=down|move|up|cancel/x=/y=/
 p=/sz=/t=/hist= normalised 0..1000; host geometry summary only,
-no thresholds — derived gestures pure Laghu via fieldInt(text,
+no thresholds; ended drag measured to lifting pointer final
+position, dragDy normalised to pad height; derived gestures pure Laghu via fieldInt(text,
 key) -> Int first key=<int> token; cancel clears all pointers;
 label E1001, gesture actions need button alternatives;
 facade pointerStats() -> String exact shape reports batches/

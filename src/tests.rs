@@ -2654,6 +2654,13 @@ fn pad_pointer_stream_surface() {
         "pad gesture end must drain facade requests");
     assert!(kt.contains("batch.contains(\"cancelled=1\")"),
         "pad cancel must drain facade requests");
+    // Ended-batch geometry (Channel 3L 0.3.0 swipe defect):
+    // on ACTION_UP the pointer leaves the active map before
+    // geometry, so drag from active pointers is always 0 and
+    // an ended swipe can never fire. Ended drag must come
+    // from the event centroid (evDragCx/evDragCy).
+    assert!(kt.contains("evDragCx"),
+        "ended pad batch must carry event-centroid drag");
     assert!(c.contains("laghu_builtin_fieldInt"),
         "generated C missing fieldInt builtin");
     // Unlabelled pad is E1001 (accessibility contract).
