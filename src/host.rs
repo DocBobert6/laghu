@@ -1030,7 +1030,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             "precision mediump float; varying mediump vec4 vCol; varying mediump vec2 vUv;" +
             "uniform sampler2D uTex; uniform float uUseTex; uniform mediump float uCrt; uniform vec2 uRes;" +
             "void main(){ vec4 c = vCol;" +
-            " if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
+            " if (uUseTex > 1.5) { vec4 t = texture2D(uTex, vUv); c = vec4(t.rgb * vCol.rgb, vCol.a * t.a); }" +
+            " else if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
             " float f = floor(uCrt + 0.5);" +
             " if (f > 0.5) { vec2 px = gl_FragCoord.xy;" +
             "   if (mod(f, 2.0) > 0.5) c.rgb *= 0.72 + 0.28 * step(1.0, mod(px.y, 3.0));" + // scanlines
@@ -1067,7 +1068,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                 "precision mediump float; varying mediump vec4 vCol; varying mediump vec2 vUv;" +
                 "uniform sampler2D uTex; uniform float uUseTex;" +
                 "void main(){ vec4 c = vCol;" +
-                " if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
+                " if (uUseTex > 1.5) { vec4 t = texture2D(uTex, vUv); c = vec4(t.rgb * vCol.rgb, vCol.a * t.a); }" +
+            " else if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
                 " gl_FragColor = c; }")
             shaderFallback = linkProgram(svs, sfs)
             gpuOk = shaderFallback
@@ -1488,14 +1490,14 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             v(x0, y0, cTop); v(x1, y0, cTop); v(x0, y1, cBot)
             v(x1, y0, cTop); v(x1, y1, cBot); v(x0, y1, cBot)
         }
-        fun flush(useTex: Boolean, texId: Int = 0) {
+        fun flush(texMode: Int, texId: Int = 0) {
             if (verts.isEmpty()) return
             val arr = FloatArray(verts.size) { verts[it] }
             val buf = java.nio.ByteBuffer.allocateDirect(arr.size * 4)
                 .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
             buf.put(arr); buf.position(0)
-            android.opengl.GLES20.glUniform1f(uUseTex, if (useTex) 1f else 0f)
-            if (useTex) {
+            android.opengl.GLES20.glUniform1f(uUseTex, texMode.toFloat())
+            if (texMode != 0) {
                 android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
                 android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, texId)
             }
@@ -1554,7 +1556,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                     v(x1 + px, y1 + py, col); v(x1 - px, y1 - py, col); v(x0 - px, y0 - py, col)
                 }
                 "text" -> {
-                    flush(false)
+                    flush(0)
                     val sizePx = (c.nums[2] * gScale()).toFloat().coerceAtLeast(8f)
                     val tex = textTexture(c.text, sizePx)
                     val wLogical = tex[1].toDouble() / gScale()
@@ -1564,10 +1566,10 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                     v(x, yTop + hLogical, col, 0f, 1f)
                     v(x + wLogical, yTop, col, 1f, 0f); v(x + wLogical, yTop + hLogical, col, 1f, 1f)
                     v(x, yTop + hLogical, col, 0f, 1f)
-                    flush(true, tex[0])
+                    flush(1, tex[0])
                 }
                 "image" -> {
-                    flush(false)
+                    flush(0)
                     val texId = assetTexture(c.text)
                     if (texId != 0) {
                         val white = floatArrayOf(1f, 1f, 1f, 1f)
@@ -1577,11 +1579,11 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                         v(x0, y1, white, 0f, 1f)
                         v(x1, y0, white, 1f, 0f); v(x1, y1, white, 1f, 1f)
                         v(x0, y1, white, 0f, 1f)
-                        flush(true, texId)
+                        flush(2, texId)
                     }
                 }
                 "extframe" -> {
-                    flush(false)
+                    flush(0)
                     extApertureW = (c.nums[4] * gScale()).toInt()
                     extApertureH = (c.nums[5] * gScale()).toInt()
                     if (!drawExtOes(c)) {
@@ -1590,13 +1592,13 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                         val glass = floatArrayOf(16/255f, 20/255f, 24/255f, 1f)
                         quad(c.nums[2], c.nums[3], c.nums[2] + c.nums[4],
                              c.nums[3] + c.nums[5], glass, glass)
-                        flush(false)
+                        flush(0)
                     }
                 }
                 else -> {}
             }
         }
-        flush(false)
+        flush(0)
         drawFrames++
         recordDrawMs((System.nanoTime() - t0) / 1_000_000.0)
     }

@@ -2610,12 +2610,12 @@ fn orientation_decl_locks_landscape_and_canvas_fits() {
     // Unknown orientation value is refused, never silently ignored.
     let bad = "orientation \"sideways\"\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }";
     assert!(!codes(bad).is_empty(), "bad orientation must be diagnosed");
-    // App declares the lock and ships 0.3.5/code9.
+    // App declares the lock and ships 0.4.1/code11.
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("orientation \"sensorLandscape\""),
         "channel3l must declare sensorLandscape");
-    assert!(app.contains("version \"0.4.0\" code 10"),
-        "channel3l must be 0.4.0/code10");
+    assert!(app.contains("version \"0.4.1\" code 11"),
+        "channel3l must be 0.4.1/code11");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 
@@ -2628,9 +2628,22 @@ fn canvas_image_and_pad_overlay_surface() {
     assert!(c.contains("image\\t"), "canvas commands must encode image: {}", c);
     assert!(kt.contains("LaghuPadView") && kt.contains("topMargin"), "overlay pad must overlap canvas");
     assert!(kt.contains("bedroom-plate") || kt.contains("image"), "host must draw asset image");
+    // 0.4.0 device FAIL: textured quad used the text-atlas alpha
+    // path (vCol.rgb, alpha from texture), so the plate's RGB
+    // never reached the screen. Image mode (uUseTex=2) must
+    // sample texture RGB; text mode (1) keeps the alpha mask.
+    assert!(kt.contains("uUseTex > 1.5") && kt.contains("t.rgb"),
+        "image quad must sample texture RGB, not text alpha mask");
+    assert!(kt.contains("flush(2, texId)"), "image draw must use RGB texture mode");
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("bedroom-plate.webp") && app.contains("basement-den-plate.webp"), "both plates");
     assert!(app.contains("overlay = true"), "pad overlaid on tube");
+    // Whole room visible: letterbox (no cover crop), derived
+    // plate/aperture geometry transient with whole-room defaults
+    // so restored pre-1.2b aperture (300x225) cannot cover plate.
+    assert!(!app.contains("cover = true"), "room whole: no cover crop");
+    assert!(app.contains("transient apertureX: Int = 113"), "aperture derived/transient");
+    assert!(app.contains("version \"0.4.1\" code 11"), "channel3l 0.4.1/code11");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 

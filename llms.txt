@@ -155,7 +155,7 @@ pressure/size device-reported, pad facade requests drain at
 gesture end). Canvas draw commands
 also include `image(asset = "plate.webp", x = 0, y = 0, w = 360,
 h = 203)` (flat app asset textured quad, asset string may come
-from state; decode failure draws nothing) and
+from state, texture RGB sampled; decode failure draws nothing) and
 `canvas(..., cover = true)` cover-scales the logical box
 (edges crop, never stretched). Also `extFrame(slot = 0, producer = state.producer,
 x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480,

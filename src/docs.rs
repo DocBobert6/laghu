@@ -1242,10 +1242,11 @@ An `image(asset = "plate.webp", x = 0, y = 0, w = 360, h = 203)`
 canvas command draws a flat app asset as a textured quad in
 logical canvas coordinates (all five arguments required, E1304;
 the asset name is a plain string value, so state can select
-between plates). Decode failure draws nothing, never crashes.
+between plates). The quad samples the texture RGB (not the
+text-atlas alpha path). Decode failure draws nothing, never crashes.
 `canvas(..., cover = true)` cover-scales the logical box
 (uniform scale, edges crop, never stretched) instead of
-letterboxing it — the room-plate fit.
+letterboxing it (letterbox keeps a whole room plate visible).
 
 App assets: flat files in a sibling `assets/` directory are
 copied by `laghu build` and packaged into the APK under
