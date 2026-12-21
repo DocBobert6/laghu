@@ -401,6 +401,22 @@ impl<'a> Gen<'a> {
     pub(crate) fn has_saf_facade(&self) -> bool {
         self.has_saf_cmd_facade() || self.has_saf_progress_facade()
     }
+    /// SAF catalogue import (Channel 3L bundle 1.1): declared by a
+    /// `catalogue: List<Entry>` state field with the exact Entry
+    /// shape (checker E3908) alongside safCmd. Scan then imports
+    /// classified metadata into that value; apps without the field
+    /// (the bench) carry no import surface.
+    pub(crate) fn catalogue_elem(&self) -> Option<String> {
+        if !self.has_saf_cmd_facade() { return None; }
+        let elem = self.field_elem("catalogue")?;
+        let want: [(&str, &str); 7] = [("title","String"),("kind","String"),("uri","String"),("sizeKb","Int"),("favourite","Bool"),("playCount","Int"),("resumeMs","Int")];
+        let rfs = self.record_fields(&elem)?;
+        if rfs.len() == want.len()
+            && want.iter().zip(rfs.iter()).all(|((n, t), rf)| rf.name == *n && rf.ty.name == *t) {
+            Some(elem)
+        } else { None }
+    }
+    pub(crate) fn has_catalogue(&self) -> bool { self.catalogue_elem().is_some() }
     /// Memory/interop surface (0.11.0): arena block, handle pool, extern
     /// declaration, or a memory/lab intrinsic. Apps without any of it
     /// (hello, weather) carry no arena/handle/extern native code.

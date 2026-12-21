@@ -442,7 +442,7 @@ fn collections_ops_filter_map_sort_rows_and_lab_verdicts() {
     for code in ["E3104", "E3105", "E3106", "E3107"] {
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 87);
+    assert_eq!(ERROR_CODE_FIXES.len(), 89);
     // Misuse shapes: sort() on records, sortBy on scalars, impure
     // filter function, mutation in draw.
     let sort_rec = "record Item { id: Int = 0, title: String = \"\", value: Int = 0 } state S { items: List<Item> = [] } screen M(state: S) { column { button(label = \"G\") { state.items.sort() } } }";
@@ -1383,7 +1383,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     assert!(load_program_file("examples/lab.laghu").is_ok());
     // Gallery: every E-code literal in this file has a fix entry,
     // and every entry has non-empty fix text.
-    assert_eq!(ERROR_CODE_FIXES.len(), 87);
+    assert_eq!(ERROR_CODE_FIXES.len(), 89);
     for (code, fix) in ERROR_CODE_FIXES { assert!(!fix.is_empty(), "{}", code); }
     let own = include_str!("main.rs");
     let mut i = 0;
@@ -1409,7 +1409,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     let (c, kt, manifest) = generate(&lab).unwrap();
     assert!(kt.contains("toolchainInfo"));
     assert!(kt.contains("hostShrink=r8"), "Phase 1.4 host diet constant");
-    assert!(kt.contains("galleryCodes=87"));
+    assert!(kt.contains("galleryCodes=89"));
     assert!(kt.contains("toolchainVerdict()"));
     assert!(kt.contains("galleryVerdict()"));
     assert!(kt.contains("hotReloadVerdict()"));
@@ -1440,7 +1440,7 @@ fn checker_depth_phase13_expression_typing() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 87);
+    assert_eq!(ERROR_CODE_FIXES.len(), 89);
     // Previously-C-failing ill-typed snippets now get E-codes.
     let base = "state S { count: Int = 0, name: String = \"x\", flag: Bool = true, ratio: F64 = 1, items: List<Int> = [] } ";
     let screen = |body: &str| format!(
@@ -1580,7 +1580,7 @@ fn facade_extension_points_phase15() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 87);
+    assert_eq!(ERROR_CODE_FIXES.len(), 89);
     let base = "state S { r: String = \"\", n: Int = 0 } ";
     for (src, code) in [
         // widget context
@@ -1622,7 +1622,7 @@ fn memory_startup_size_budgets_phase16_17() {
         "nativeSetRMemoryBudget", "nativeSetRStartupBudget"] {
         assert!(kt.contains(needle), "missing {}", needle);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 87);
+    assert_eq!(ERROR_CODE_FIXES.len(), 89);
     // Weather/hello declare no memory/size caps: constants -1.
     for src in [include_str!("../examples/weather.laghu"), include_str!("../examples/hello.laghu")] {
         let prog = check_source(src).expect("checks");
@@ -1725,7 +1725,7 @@ fn phase4_generics_result_modules_ime_security() {
             "{} expected {} got {:?}", file, code, diags.iter().map(|d| d.code).collect::<Vec<_>>());
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 87);
+    assert_eq!(ERROR_CODE_FIXES.len(), 89);
 }
 
 
@@ -2553,6 +2553,38 @@ fn saf_facade_surface() {
         "wrong-shape safCmd must not generate the SAF host surface");
     assert!(!c3.contains("nativeSafHashFd"),
         "wrong-shape safCmd must not generate SAF native code");
+}
+
+
+#[test]
+fn saf_catalogue_import_surface() {
+    // Channel 3L bundle 1.1: when an app declares the catalogue
+    // shape alongside safCmd, scan imports classified entries
+    // (title/kind/uri/sizeKb metadata only) into Laghu state,
+    // preserving favourite/playCount/resumeMs by URI across
+    // rescans, and calls onCatalogue if declared. Apps without
+    // the catalogue field (bench) carry no import surface; a
+    // malformed catalogue shape is E3908, never silent.
+    let src = "app \"Cat\" package \"app.example.cat\" version \"0.2.0\" code 2\nfacade fun safCmd(cmd: String) -> String into safStatus effects [io]\nrecord Entry { title: String = \"\", kind: String = \"\", uri: String = \"\", sizeKb: Int = 0, favourite: Bool = false, playCount: Int = 0, resumeMs: Int = 0 }\nstate S { catalogue: List<Entry> = [], safStatus: String = \"\", seen: Int = 0 }\nfun onCatalogue(inout state: S) { state.seen = state.catalogue.count }\nscreen Main(state: S) { column { button(label = \"Scan\") { safCmd(\"scan|video=mp4,mkv;disc=chd,cue\") } text(state.safStatus) } }";
+    let prog = check_source(src).expect("catalogue shape checks");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    for needle in ["nativeImportCatalogue", "catalogueNote"] {
+        assert!(kt.contains(needle), "host missing {}", needle);
+    }
+    for needle in ["catalogueImported=", "preservedByUri=true"] {
+        assert!(c.contains(needle), "C missing {}", needle);
+    }
+    assert!(c.contains("Java_app_example_cat_MainActivity_nativeImportCatalogue("),
+        "C missing catalogue import JNI");
+    // Bench shape (safCmd, no catalogue): no import surface.
+    let bench = "app \"B\" package \"app.example.b\" version \"0.4.0\" code 7\nfacade fun safCmd(cmd: String) -> String into safStatus effects [io]\nstate S { safStatus: String = \"\" }\nscreen Main(state: S) { column { button(label = \"Scan\") { safCmd(\"scan|video=mp4\") } } }";
+    let prog2 = check_source(bench).expect("bench shape checks");
+    let (c2, kt2, _m2) = generate(&prog2).unwrap();
+    assert!(!kt2.contains("nativeImportCatalogue") && !c2.contains("nativeImportCatalogue"),
+        "no-catalogue app must carry no catalogue import surface");
+    // Malformed catalogue record: E3908.
+    let bad = "app \"Bad\" package \"app.example.bad\" version \"0.2.0\" code 2\nfacade fun safCmd(cmd: String) -> String into safStatus effects [io]\nrecord Entry { title: String = \"\" }\nstate S { catalogue: List<Entry> = [], safStatus: String = \"\" }\nscreen Main(state: S) { column { button(label = \"Scan\") { safCmd(\"scan|video=mp4\") } } }";
+    assert!(codes(bad).contains(&"E3908"), "{:?}", codes(bad));
 }
 
 #[test]

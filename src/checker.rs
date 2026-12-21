@@ -711,6 +711,26 @@ pub(crate) fn library_diags(decls: &[Decl]) -> Vec<Diag> {
             }
         }
     }
+    // SAF catalogue import (Channel 3L bundle 1.1): a state field
+    // named `catalogue` opts into scan import and must carry the
+    // exact Entry shape; anything else is E3908, never a silent
+    // host-side-only catalogue. Renaming the field opts out.
+    if info.field_ty.contains_key("catalogue") {
+        let want: [(&str, &str); 7] = [("title","String"),("kind","String"),("uri","String"),("sizeKb","Int"),("favourite","Bool"),("playCount","Int"),("resumeMs","Int")];
+        let elem = info.field_elem.get("catalogue").cloned().flatten();
+        let shape_ok = match &elem {
+            Some(e) => match info.records.get(e) {
+                Some(rfs) => rfs.len() == want.len() && want.iter().zip(rfs.iter()).all(|((n, t), rf)| rf.name == *n && rf.ty.name == *t),
+                None => false,
+            },
+            None => false,
+        };
+        if !shape_ok {
+            diags.push(Diag::new("E3908",
+                "state.catalogue opts into SAF scan import and must be List<Entry> where Entry is exactly { title: String, kind: String, uri: String, sizeKb: Int, favourite: Bool, playCount: Int, resumeMs: Int } in that order — scan imports classified metadata into that value and preserves favourite/playCount/resumeMs by URI across rescans".to_string(),
+                1, 1, "declare record Entry with those fields and catalogue: List<Entry> = [], or rename the field to opt out"));
+        }
+    }
     fn walk_ui(nodes: &[UiNode], info: &CollInfo, diags: &mut Vec<Diag>) {
         for n in nodes {
             if n.kind == "list" {

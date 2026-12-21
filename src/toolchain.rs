@@ -97,6 +97,8 @@ pub(crate) const ERROR_CODE_FIXES: &[(&str, &str)] = &[
     ("E3904", "app identity: one app declaration; package is dotted lowercase segments; version non-empty; code a positive integer"),
     ("E3905", "tick: one foreground tick per app; sub-second (min 100ms) only with when <boolField>"),
     ("E3906", "pin each android/deps.txt line as group:artifact:version aar|jar <bytes> sha256=<64 hex> (exact size+hash of the fetched artifact; no floating versions)"),
+    ("E3907", "transient on state fields only; fun onBack(inout state: S) exactly, or rename"),
+    ("E3908", "catalogue: List<Entry> with Entry exactly { title/kind/uri: String, sizeKb: Int, favourite: Bool, playCount/resumeMs: Int } plus the safCmd facade, or rename the field"),
 ];
 
 pub(crate) fn expr_summary(e: &Expr) -> String {

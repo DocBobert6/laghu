@@ -1,24 +1,33 @@
-// Channel 3L — Phase 1 slice 1.0 identity + shell skeleton,
-// authorised by Robert 2026-12-20. Separate phone-only app,
-// coexisting with original Channel 3 (app.ps1bedroom.dev) and
-// the ExtFrame Bench (app.laghu.extframe); fresh data, no import.
+// Channel 3L — Phase 1 bundle 1.1 catalogue + channels,
+// authorised by Robert 2026-12-20 (bundled plan: catalogue +
+// channels/playlists in one build/gate). Separate phone-only
+// app coexisting with original Channel 3 and the ExtFrame
+// Bench; fresh data, no import (Phase 3).
 //
-// Skeleton only: screens as Laghu state (library / channels /
-// settings / stub-play placeholders, honestly labelled), pure
-// navigation functions, shell persistence, launch to OFF blank
-// glass with tap-power, Back never exits. No catalogue (1.1),
-// no channels/playlists logic (1.2), no settings/OSD depth
-// (1.3), no core/renderer port/Optimize. Layout keeps the tube
-// aperture first with controls below, so the bedroom plate can
-// inhabit this shell in 1.1/1.3 (visual parity amendment).
+// Catalogue: SAF grant + metadata-only scan (seam 0.3 facade,
+// contentBytesRead=0, extension-only classification decided
+// 2026-12-20, scale = Robert's folders as-is) imports classified
+// entries into Laghu state (generic catalogue import, E3908
+// shape); favourite/playCount/resumeMs preserved by URI across
+// rescans; revoked grant labelled with re-grant, entries
+// unchanged. Target (largest/selected) is explicit Laghu state,
+// never host retargeting. Shelf/grid presentation with search,
+// kind/favourite filter, sort, favourites. Visual plate/shelf
+// art is bundle 1.2 — this shelf is functional, labelled.
 //
-// power is transient: every launch/restore starts OFF (locked
-// Channel 3 behaviour) while screen/visits persist. Back policy
-// is Laghu-owned via onBack: stub/settings/channels return to
-// library, library Back is consumed (pause menu is a later
-// slice), OFF Back is consumed. Producer kinds: 0 = none
-// (blank glass), 1 = generated pattern (stub-play only).
-app "Channel 3L" package "app.channel3l" version "0.1.0" code 1
+// Channels: CH 3 home (generated pattern, labelled), named
+// playlists on unique editable CH 4-99, CH +/- surfing through
+// every number (unassigned = snow: blank glass, labelled),
+// per-channel item+position resume, auto-next, Prev/Next,
+// per-playlist shuffle/repeat, error-skip with full-lap stop
+// back to CH 3, blank glass on item error (decided). Video
+// plays through the proven Media3 slot (seam 0.2 glue; Laghu
+// owns tuner policy, glue owns the player, PLAY carries
+// resumeMs per the 0.2.1 fix); disc items route to labelled
+// stub (pattern, no engine — Phase 2). Player/SAF events are
+// poll-only (labelled ceiling): auto-next/error-skip act on
+// Poll, position resume syncs on Poll/Pause.
+app "Channel 3L" package "app.channel3l" version "0.2.0" code 2
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -27,10 +36,39 @@ budget {
     handlerAllocBudgetBytes = 1048576,
     frameAllocBudgetBytes = 262144,
     coldStartCapMs = 2000,
-    apkCapKb = 1024,
+    apkCapKb = 2048,
     nativeLibCapKb = 256
 }
 facade fun extStats() -> String into stats effects []
+facade fun safCmd(cmd: String) -> String into safStatus effects [io]
+facade fun safProgress() -> Int into safProgressPct effects []
+facade fun mediaCmd(cmd: String) -> String into mediaStatus effects [io]
+facade fun mediaPosition() -> Int into resumeMs effects []
+record Entry {
+    title: String = "",
+    kind: String = "",
+    uri: String = "",
+    sizeKb: Int = 0,
+    favourite: Bool = false,
+    playCount: Int = 0,
+    resumeMs: Int = 0
+}
+record Playlist {
+    name: String = "",
+    channel: Int = 0,
+    shuffle: Bool = false,
+    repeat: Bool = false,
+    itemIndex: Int = 0,
+    resumeMs: Int = 0,
+    itemCount: Int = 0
+}
+record PlaylistItem {
+    channel: Int = 0,
+    position: Int = 0,
+    uri: String = "",
+    title: String = "",
+    kind: String = ""
+}
 state ShellState {
     transient power: Bool = false,
     screen: String = "library",
@@ -38,13 +76,487 @@ state ShellState {
     status: String = "OFF: blank glass, tap Power",
     stats: String = "stats not read yet",
     visits: Int = 0,
-    backCount: Int = 0
+    backCount: Int = 0,
+    catalogue: List<Entry> = [],
+    visible: List<Entry> = [],
+    query: String = "",
+    kindFilter: String = "all",
+    favOnly: Bool = false,
+    sortMode: Int = 0,
+    selectedIndex: Int = 0,
+    selectedTitle: String = "none selected",
+    selectedMeta: String = "Grant a folder, scan, then tap a shelf row",
+    targetTitle: String = "none",
+    targetUri: String = "",
+    targetSizeKb: Int = 0,
+    safStatus: String = "saf not started (tap Grant folder)",
+    safProgressPct: Int = -1,
+    playlists: List<Playlist> = [],
+    playlistItems: List<PlaylistItem> = [],
+    playlistIndex: Int = 0,
+    playlistName: String = "My playlist",
+    currentChannel: Int = 3,
+    currentTitle: String = "CH 3 home",
+    currentUri: String = "",
+    currentKind: String = "home",
+    resumeMs: Int = 0,
+    playIntent: Bool = false,
+    mediaStatus: String = "media not loaded yet",
+    errorLap: Int = 0,
+    handledKey: String = "",
+    shuffleSeed: Int = 12345
 }
-fun screenStatus(name: String) -> String {
-    if (name == "channels") { return "Channels placeholder: playlist channels arrive in slice 1.2" }
-    if (name == "settings") { return "Settings placeholder: settings/OSD arrive in slice 1.3" }
-    if (name == "stub") { return "Stub play: generated pattern in the tube, no engine yet (core is Phase 3)" }
-    return "Library placeholder: catalogue arrives in slice 1.1"
+fun classSpec() -> String {
+    return "video=mp4,mkv;disc=chd,cue,bin,iso,pbp,m3u;bios=bios,rom;save=srm,mcr,mcd,state,sav"
+}
+fun syncSelected(inout state: ShellState) {
+    if (state.visible.count == 0) {
+        state.selectedTitle = "none selected"
+        state.selectedMeta = "Grant a folder, scan, then tap a shelf row"
+    } else {
+        if (state.selectedIndex >= state.visible.count) { state.selectedIndex = 0 }
+        state.selectedTitle = state.visible[state.selectedIndex].title
+        state.selectedMeta = "${state.visible[state.selectedIndex].kind} - ${state.visible[state.selectedIndex].sizeKb} KB - favourite ${state.visible[state.selectedIndex].favourite} - plays ${state.visible[state.selectedIndex].playCount} - resumeMs ${state.visible[state.selectedIndex].resumeMs}"
+        state.targetTitle = state.visible[state.selectedIndex].title
+        state.targetUri = state.visible[state.selectedIndex].uri
+        state.targetSizeKb = state.visible[state.selectedIndex].sizeKb
+    }
+}
+fun rebuildVisible(inout state: ShellState) {
+    state.visible = []
+    var i = 0
+    while (i < state.catalogue.count) {
+        var keep = true
+        if (state.kindFilter != "all") {
+            if (state.catalogue[i].kind != state.kindFilter) { keep = false }
+        }
+        if (state.favOnly) {
+            if (state.catalogue[i].favourite == false) { keep = false }
+        }
+        if (containsText(state.catalogue[i].title, state.query) == false) { keep = false }
+        if (keep) {
+            state.visible.append(Entry(title = state.catalogue[i].title, kind = state.catalogue[i].kind, uri = state.catalogue[i].uri, sizeKb = state.catalogue[i].sizeKb, favourite = state.catalogue[i].favourite, playCount = state.catalogue[i].playCount, resumeMs = state.catalogue[i].resumeMs))
+        }
+        i = i + 1
+    }
+    if (state.sortMode == 0) { state.visible.sortBy(title) }
+    if (state.sortMode == 1) { state.visible.sortBy(sizeKb) }
+    if (state.sortMode == 2) { state.visible.sortBy(kind) }
+    syncSelected(state)
+}
+fun pickLargest(inout state: ShellState) {
+    var best = -1
+    var i = 0
+    while (i < state.catalogue.count) {
+        if (best < 0) { best = i }
+        if (best >= 0) {
+            if (state.catalogue[i].sizeKb > state.catalogue[best].sizeKb) { best = i }
+        }
+        i = i + 1
+    }
+    if (best >= 0) {
+        state.targetTitle = state.catalogue[best].title
+        state.targetUri = state.catalogue[best].uri
+        state.targetSizeKb = state.catalogue[best].sizeKb
+    }
+}
+fun onCatalogue(inout state: ShellState) {
+    rebuildVisible(state)
+    pickLargest(state)
+    state.status = "Catalogue: ${state.catalogue.count} entries in Laghu state, ${state.visible.count} shown; target=largest ${state.targetTitle} ${state.targetSizeKb} KB (explicit state)"
+}
+fun onListSelect(inout state: ShellState) {
+    syncSelected(state)
+}
+fun grantFolder(inout state: ShellState) { safCmd("grant") }
+fun scanFolder(inout state: ShellState) { safCmd("scan|${classSpec()}") }
+fun pollSaf(inout state: ShellState) {
+    safProgress()
+    safCmd("status")
+    rebuildVisible(state)
+}
+fun cycleKind(inout state: ShellState) {
+    if (state.kindFilter == "all") { state.kindFilter = "video" }
+    else {
+        if (state.kindFilter == "video") { state.kindFilter = "disc" }
+        else {
+            if (state.kindFilter == "disc") { state.kindFilter = "bios" }
+            else {
+                if (state.kindFilter == "bios") { state.kindFilter = "save" }
+                else { state.kindFilter = "all" }
+            }
+        }
+    }
+    rebuildVisible(state)
+}
+fun cycleSort(inout state: ShellState) {
+    state.sortMode = state.sortMode + 1
+    if (state.sortMode > 2) { state.sortMode = 0 }
+    rebuildVisible(state)
+}
+fun toggleFavOnly(inout state: ShellState) {
+    state.favOnly = state.favOnly == false
+    rebuildVisible(state)
+}
+fun toggleFavourite(inout state: ShellState) {
+    if (state.visible.count == 0) {
+        state.status = "Nothing selected to favourite"
+    } else {
+        var uri = state.visible[state.selectedIndex].uri
+        var i = 0
+        while (i < state.catalogue.count) {
+            if (state.catalogue[i].uri == uri) {
+                state.catalogue[i].favourite = state.catalogue[i].favourite == false
+            }
+            i = i + 1
+        }
+        rebuildVisible(state)
+    }
+}
+fun playlistAt(inout state: ShellState, channel: Int) -> Int {
+    var found = -1
+    var i = 0
+    while (i < state.playlists.count) {
+        if (state.playlists[i].channel == channel) { found = i }
+        i = i + 1
+    }
+    return found
+}
+fun itemAt(inout state: ShellState, channel: Int, position: Int) -> Int {
+    var found = -1
+    var i = 0
+    while (i < state.playlistItems.count) {
+        if (state.playlistItems[i].channel == channel) {
+            if (state.playlistItems[i].position == position) { found = i }
+        }
+        i = i + 1
+    }
+    return found
+}
+fun syncResume(inout state: ShellState) {
+    var p = playlistAt(state, state.currentChannel)
+    if (p >= 0) { state.playlists[p].resumeMs = state.resumeMs }
+    var i = 0
+    while (i < state.catalogue.count) {
+        if (state.catalogue[i].uri == state.currentUri) {
+            state.catalogue[i].resumeMs = state.resumeMs
+        }
+        i = i + 1
+    }
+}
+fun loadVideo(inout state: ShellState, uri: String, title: String, startMs: Int) {
+    state.currentUri = uri
+    state.currentTitle = title
+    state.currentKind = "video"
+    state.resumeMs = startMs
+    state.playIntent = true
+    state.producer = 3
+    state.screen = "channels"
+    mediaCmd("load|${uri}|${startMs}|1")
+    state.status = "CH ${state.currentChannel}: playing ${title} from resumeMs=${startMs} (Media3 slot, poll for status)"
+}
+fun tuneItem(inout state: ShellState, p: Int) {
+    var channel = state.playlists[p].channel
+    var count = state.playlists[p].itemCount
+    if (count == 0) {
+        state.currentChannel = channel
+        state.currentTitle = "CH ${channel} ${state.playlists[p].name} (empty)"
+        state.currentUri = ""
+        state.currentKind = "snow"
+        state.producer = 0
+        state.playIntent = false
+        state.status = "CH ${channel} ${state.playlists[p].name}: playlist empty, snow (blank glass, labelled; add items from Library)"
+        return
+    }
+    if (state.playlists[p].itemIndex >= count) { state.playlists[p].itemIndex = 0 }
+    if (state.playlists[p].itemIndex < 0) { state.playlists[p].itemIndex = count - 1 }
+    var idx = itemAt(state, channel, state.playlists[p].itemIndex)
+    if (idx < 0) {
+        state.currentChannel = channel
+        state.producer = 0
+        state.status = "CH ${channel}: item ${state.playlists[p].itemIndex} missing from playlist state, snow (blank glass, labelled)"
+        return
+    }
+    state.currentChannel = channel
+    state.playlistIndex = p
+    var kind = state.playlistItems[idx].kind
+    if (kind == "video") {
+        loadVideo(state, state.playlistItems[idx].uri, state.playlistItems[idx].title, state.playlists[p].resumeMs)
+    } else {
+        state.currentUri = state.playlistItems[idx].uri
+        state.currentTitle = state.playlistItems[idx].title
+        state.currentKind = kind
+        state.producer = 1
+        state.playIntent = false
+        state.screen = "channels"
+        state.status = "CH ${channel}: ${state.playlistItems[idx].title} (${kind}) stub - generated pattern, no engine yet (Phase 2)"
+    }
+}
+fun tune(inout state: ShellState, channel: Int) {
+    if (state.power == false) {
+        state.status = "OFF: blank glass, tap Power"
+        return
+    }
+    syncResume(state)
+    state.errorLap = 0
+    state.handledKey = ""
+    if (channel == 3) {
+        state.currentChannel = 3
+        state.currentTitle = "CH 3 home"
+        state.currentUri = ""
+        state.currentKind = "home"
+        state.producer = 1
+        state.playIntent = false
+        state.screen = "channels"
+        mediaCmd("pause")
+        state.status = "CH 3 home: generated pattern (static/home art is bundle 1.2, labelled)"
+        return
+    }
+    var p = playlistAt(state, channel)
+    if (p < 0) {
+        state.currentChannel = channel
+        state.currentTitle = "CH ${channel} unassigned"
+        state.currentUri = ""
+        state.currentKind = "snow"
+        state.producer = 0
+        state.playIntent = false
+        state.screen = "channels"
+        mediaCmd("pause")
+        state.status = "CH ${channel}: unassigned, snow (blank glass, labelled)"
+        return
+    }
+    tuneItem(state, p)
+}
+fun surf(inout state: ShellState, delta: Int) {
+    var ch = state.currentChannel + delta
+    if (ch > 99) { ch = 3 }
+    if (ch < 3) { ch = 99 }
+    tune(state, ch)
+}
+fun advance(inout state: ShellState, delta: Int, auto: Bool) {
+    var p = playlistAt(state, state.currentChannel)
+    if (p < 0) {
+        state.status = "CH ${state.currentChannel}: no playlist here (Prev/Next need a playlist channel)"
+        return
+    }
+    var count = state.playlists[p].itemCount
+    if (count == 0) {
+        state.status = "CH ${state.currentChannel}: playlist empty, nothing to advance"
+        return
+    }
+    syncResume(state)
+    state.playlists[p].resumeMs = 0
+    if (state.playlists[p].shuffle) {
+        state.shuffleSeed = state.shuffleSeed * 1103515245 + 12345
+        var r = state.shuffleSeed
+        if (r < 0) { r = 0 - r }
+        state.playlists[p].itemIndex = r - (r / count) * count
+    } else {
+        var next = state.playlists[p].itemIndex + delta
+        if (auto) {
+            if (next >= count) {
+                if (state.playlists[p].repeat) { next = 0 }
+                else {
+                    state.status = "CH ${state.currentChannel}: playlist ended, repeat off, back to CH 3"
+                    tune(state, 3)
+                    return
+                }
+            }
+        }
+        if (next >= count) { next = 0 }
+        if (next < 0) { next = count - 1 }
+        state.playlists[p].itemIndex = next
+    }
+    tuneItem(state, p)
+}
+fun tunerCheck(inout state: ShellState) {
+    var key = "${state.currentUri}|${state.mediaStatus}"
+    if (key == state.handledKey) { return }
+    if (containsText(state.mediaStatus, "state=ENDED")) {
+        state.handledKey = key
+        state.errorLap = 0
+        advance(state, 1, true)
+        return
+    }
+    if (containsText(state.mediaStatus, "ERROR")) {
+        state.handledKey = key
+        state.producer = 0
+        var p = playlistAt(state, state.currentChannel)
+        if (p < 0) {
+            state.status = "Item error on CH ${state.currentChannel}: blank glass (decided), no playlist to skip within - ${state.mediaStatus}"
+            return
+        }
+        state.errorLap = state.errorLap + 1
+        if (state.errorLap >= state.playlists[p].itemCount) {
+            state.status = "Item errors full lap on CH ${state.currentChannel} (${state.errorLap} errors): blank glass, stop to CH 3"
+            tune(state, 3)
+            return
+        }
+        state.status = "Item error ${state.errorLap}: blank glass, error-skip to next - ${state.mediaStatus}"
+        advance(state, 1, false)
+    }
+}
+fun pollMedia(inout state: ShellState) {
+    tunerCheck(state)
+    syncResume(state)
+    mediaPosition()
+    mediaCmd("status")
+}
+fun playPause(inout state: ShellState) {
+    if (state.playIntent) {
+        state.playIntent = false
+        mediaPosition()
+        mediaCmd("pause")
+        state.status = "Paused CH ${state.currentChannel} ${state.currentTitle} (position polls into resumeMs)"
+    } else {
+        if (state.currentKind == "video") {
+            state.playIntent = true
+            state.producer = 3
+            mediaCmd("play|${state.resumeMs}")
+            state.status = "Playing CH ${state.currentChannel} ${state.currentTitle} from resumeMs=${state.resumeMs}"
+        } else {
+            state.status = "Nothing playable on CH ${state.currentChannel} (${state.currentKind}, labelled)"
+        }
+    }
+}
+fun playSelected(inout state: ShellState) {
+    if (state.power == false) {
+        state.status = "OFF: blank glass, tap Power"
+        return
+    }
+    if (state.visible.count == 0) {
+        state.status = "Nothing selected to play (grant + scan first)"
+        return
+    }
+    var e = state.visible[state.selectedIndex]
+    var i = 0
+    while (i < state.catalogue.count) {
+        if (state.catalogue[i].uri == e.uri) {
+            state.catalogue[i].playCount = state.catalogue[i].playCount + 1
+        }
+        i = i + 1
+    }
+    if (e.kind == "video") {
+        state.currentChannel = 3
+        loadVideo(state, e.uri, e.title, e.resumeMs)
+        state.status = "Library: playing ${e.title} from resumeMs=${e.resumeMs} (Media3 slot)"
+    } else {
+        state.currentUri = e.uri
+        state.currentTitle = e.title
+        state.currentKind = e.kind
+        state.producer = 1
+        state.playIntent = false
+        state.screen = "channels"
+        state.status = "Library: ${e.title} (${e.kind}) stub - generated pattern, no engine yet (Phase 2)"
+    }
+}
+fun createPlaylist(inout state: ShellState) {
+    var ch = 4
+    var taken = true
+    while (taken) {
+        if (ch > 99) { taken = false }
+        else {
+            if (playlistAt(state, ch) < 0) { taken = false }
+            else { ch = ch + 1 }
+        }
+    }
+    if (ch > 99) {
+        state.status = "All channels 4-99 assigned (labelled; delete a playlist first)"
+        return
+    }
+    var name = state.playlistName
+    if (name == "") { name = "Playlist CH ${ch}" }
+    state.playlists.append(Playlist(name = name, channel = ch, shuffle = false, repeat = false, itemIndex = 0, resumeMs = 0, itemCount = 0))
+    state.playlistIndex = state.playlists.count - 1
+    state.status = "Created playlist ${name} on CH ${ch} (unique; move with CH- / CH+ below)"
+}
+fun deletePlaylist(inout state: ShellState) {
+    if (state.playlists.count == 0) {
+        state.status = "No playlist to delete"
+        return
+    }
+    if (state.playlistIndex >= state.playlists.count) { state.playlistIndex = 0 }
+    var ch = state.playlists[state.playlistIndex].channel
+    var name = state.playlists[state.playlistIndex].name
+    var i = state.playlistItems.count - 1
+    while (i >= 0) {
+        if (state.playlistItems[i].channel == ch) {
+            state.playlistItems.remove(i)
+        }
+        i = i - 1
+    }
+    state.playlists.remove(state.playlistIndex)
+    if (state.playlistIndex >= state.playlists.count) { state.playlistIndex = 0 }
+    state.status = "Deleted playlist ${name} CH ${ch} and its items"
+}
+fun movePlaylistChannel(inout state: ShellState, delta: Int) {
+    if (state.playlists.count == 0) {
+        state.status = "No playlist selected to move"
+        return
+    }
+    if (state.playlistIndex >= state.playlists.count) { state.playlistIndex = 0 }
+    var old = state.playlists[state.playlistIndex].channel
+    var ch = old + delta
+    if (ch < 4) { ch = 99 }
+    if (ch > 99) { ch = 4 }
+    if (playlistAt(state, ch) >= 0) {
+        state.status = "CH ${ch} already assigned (unique channels; move refused, labelled)"
+        return
+    }
+    state.playlists[state.playlistIndex].channel = ch
+    var i = 0
+    while (i < state.playlistItems.count) {
+        if (state.playlistItems[i].channel == old) {
+            state.playlistItems[i].channel = ch
+        }
+        i = i + 1
+    }
+    state.status = "Playlist ${state.playlists[state.playlistIndex].name} moved CH ${old} to CH ${ch}"
+}
+fun renamePlaylist(inout state: ShellState) {
+    if (state.playlists.count == 0) {
+        state.status = "No playlist selected to rename"
+        return
+    }
+    if (state.playlistName == "") {
+        state.status = "Type a name first (rename refused, labelled)"
+        return
+    }
+    if (state.playlistIndex >= state.playlists.count) { state.playlistIndex = 0 }
+    state.playlists[state.playlistIndex].name = state.playlistName
+    state.status = "Renamed CH ${state.playlists[state.playlistIndex].channel} to ${state.playlistName}"
+}
+fun addSelectedToPlaylist(inout state: ShellState) {
+    if (state.playlists.count == 0) {
+        state.status = "Create a playlist first (Channels section below)"
+        return
+    }
+    if (state.visible.count == 0) {
+        state.status = "Nothing selected to add (grant + scan first)"
+        return
+    }
+    if (state.playlistIndex >= state.playlists.count) { state.playlistIndex = 0 }
+    var p = state.playlistIndex
+    var e = state.visible[state.selectedIndex]
+    state.playlistItems.append(PlaylistItem(channel = state.playlists[p].channel, position = state.playlists[p].itemCount, uri = e.uri, title = e.title, kind = e.kind))
+    state.playlists[p].itemCount = state.playlists[p].itemCount + 1
+    state.status = "Added ${e.title} to ${state.playlists[p].name} CH ${state.playlists[p].channel} (${state.playlists[p].itemCount} items)"
+}
+fun toggleShuffle(inout state: ShellState) {
+    if (state.playlists.count == 0) { state.status = "No playlist selected" }
+    else {
+        if (state.playlistIndex >= state.playlists.count) { state.playlistIndex = 0 }
+        state.playlists[state.playlistIndex].shuffle = state.playlists[state.playlistIndex].shuffle == false
+        state.status = "CH ${state.playlists[state.playlistIndex].channel} shuffle=${state.playlists[state.playlistIndex].shuffle}"
+    }
+}
+fun toggleRepeat(inout state: ShellState) {
+    if (state.playlists.count == 0) { state.status = "No playlist selected" }
+    else {
+        if (state.playlistIndex >= state.playlists.count) { state.playlistIndex = 0 }
+        state.playlists[state.playlistIndex].repeat = state.playlists[state.playlistIndex].repeat == false
+        state.status = "CH ${state.playlists[state.playlistIndex].channel} repeat=${state.playlists[state.playlistIndex].repeat}"
+    }
 }
 fun go(inout state: ShellState, name: String) {
     if (state.power == false) {
@@ -53,27 +565,34 @@ fun go(inout state: ShellState, name: String) {
     }
     state.screen = name
     state.visits = state.visits + 1
-    if (name == "stub") { state.producer = 1 }
-    if (name == "stub") { state.status = screenStatus(name) }
-    if (name != "stub") { state.producer = 0 }
-    if (name != "stub") { state.status = screenStatus(name) }
+    if (name == "settings") {
+        state.status = "Settings placeholder: settings/OSD + visual plate arrive in bundle 1.2"
+    }
+    if (name == "library") {
+        rebuildVisible(state)
+        state.status = "Library: ${state.catalogue.count} catalogue entries, ${state.visible.count} shown (shelf art is bundle 1.2, labelled)"
+    }
+    if (name == "channels") {
+        state.status = "Channels: CH ${state.currentChannel} ${state.currentTitle}; surf CH- / CH+, CH 3 home"
+    }
 }
 fun togglePower(inout state: ShellState) {
     state.power = state.power == false
     if (state.power) {
         state.screen = "library"
         state.producer = 0
-        state.status = screenStatus("library")
+        rebuildVisible(state)
+        state.status = "Library: ${state.catalogue.count} catalogue entries (grant + scan if empty)"
     }
     if (state.power == false) {
+        syncResume(state)
         state.producer = 0
+        state.playIntent = false
+        mediaCmd("pause")
         state.status = "OFF: blank glass, tap Power"
     }
 }
 fun onBack(inout state: ShellState) {
-    // Back never exits (locked behaviour). Policy is Laghu state:
-    // anywhere else returns to library; library/OFF Back is
-    // consumed and labelled (pause menu is a later slice).
     state.backCount = state.backCount + 1
     if (state.power == false) {
         state.status = "OFF: Back consumed, never exits; tap Power"
@@ -81,32 +600,90 @@ fun onBack(inout state: ShellState) {
     }
     if (state.screen != "library") {
         state.screen = "library"
-        state.producer = 0
-        state.status = screenStatus("library")
+        state.status = "Library: ${state.catalogue.count} catalogue entries, ${state.visible.count} shown"
         return
     }
-    state.status = "Back at library consumed: never exits (pause menu is a later slice)"
+    state.status = "Back at library consumed: never exits (pause menu is bundle 1.2)"
 }
 screen Shell(state: ShellState) {
     column {
-        text("Channel 3L 0.1.0", size = 24)
+        text("Channel 3L 0.2.0", size = 24)
         canvas(label = "Channel 3L tube aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = 0, scanlines = 0, curvature = 0, vignette = 0, continuous = false)
         }
-        text("Power: ${state.power} Screen: ${state.screen} Producer: ${state.producer}", size = 16)
+        text("Power: ${state.power} Screen: ${state.screen} CH ${state.currentChannel} ${state.currentTitle}", size = 16)
         text(state.status, size = 14)
         row {
             button(label = "Power") { togglePower(state) }
             button(label = "Library") { go(state, "library") }
             button(label = "Channels") { go(state, "channels") }
+            button(label = "Settings") { go(state, "settings") }
+        }
+        text("Library shelf (functional; plate/shelf art bundle 1.2)", size = 18)
+        row {
+            button(label = "Grant folder") { grantFolder(state) }
+            button(label = "Scan folder") { scanFolder(state) }
+            button(label = "Poll SAF") { pollSaf(state) }
+        }
+        text("SAF: ${state.safStatus}", size = 12)
+        text("Catalogue ${state.catalogue.count} entries, ${state.visible.count} shown; target ${state.targetTitle} ${state.targetSizeKb} KB", size = 12)
+        textfield(hint = "Search titles", bind = state.query)
+        row {
+            button(label = "Apply search") { rebuildVisible(state) }
+            button(label = "Kind filter") { cycleKind(state) }
+            button(label = "Sort cycle") { cycleSort(state) }
+            button(label = "Favourites only") { toggleFavOnly(state) }
+        }
+        text("Kind filter: ${state.kindFilter} sortMode=${state.sortMode} favOnly=${state.favOnly}", size = 12)
+        list(state.visible, height = 300, grid = true, select = state.selectedIndex) {
+            row {
+                text(item.title)
+                text("${item.kind} - ${item.sizeKb} KB")
+            }
+        }
+        text("Selected: ${state.selectedTitle}", size = 14)
+        text(state.selectedMeta, size = 12)
+        row {
+            button(label = "Play selected") { playSelected(state) }
+            button(label = "Toggle favourite") { toggleFavourite(state) }
+            button(label = "Add to playlist") { addSelectedToPlaylist(state) }
+        }
+        text("Channels / playlists", size = 18)
+        textfield(hint = "Playlist name", bind = state.playlistName)
+        row {
+            button(label = "Create playlist") { createPlaylist(state) }
+            button(label = "Rename playlist") { renamePlaylist(state) }
+            button(label = "Delete playlist") { deletePlaylist(state) }
+        }
+        list(state.playlists, height = 160, grid = false, select = state.playlistIndex) {
+            row {
+                text("CH ${item.channel} ${item.name}")
+                text("${item.itemCount} items shuffle=${item.shuffle} repeat=${item.repeat}")
+            }
         }
         row {
-            button(label = "Settings") { go(state, "settings") }
-            button(label = "Stub play") { go(state, "stub") }
+            button(label = "Move CH-") { movePlaylistChannel(state, -1) }
+            button(label = "Move CH+") { movePlaylistChannel(state, 1) }
+            button(label = "Shuffle toggle") { toggleShuffle(state) }
+            button(label = "Repeat toggle") { toggleRepeat(state) }
+        }
+        row {
+            button(label = "Surf CH-") { surf(state, -1) }
+            button(label = "CH 3 home") { tune(state, 3) }
+            button(label = "Surf CH+") { surf(state, 1) }
+        }
+        row {
+            button(label = "Prev item") { advance(state, -1, false) }
+            button(label = "Play/Pause") { playPause(state) }
+            button(label = "Next item") { advance(state, 1, false) }
+            button(label = "Poll media") { pollMedia(state) }
+        }
+        text("Now: CH ${state.currentChannel} ${state.currentTitle} (${state.currentKind}) resumeMs=${state.resumeMs} playIntent=${state.playIntent}", size = 12)
+        text("Media: ${state.mediaStatus}", size = 12)
+        row {
             button(label = "Read stats") { extStats() }
         }
-        text("Visits: ${state.visits} Back presses consumed: ${state.backCount}", size = 12)
         text("Stats: ${state.stats}", size = 12)
-        text("Slice 1.0 skeleton labelled: placeholders only, pattern is generated, no library/engine yet. Launch is OFF; screen and counters persist.", size = 12)
+        text("Bundle 1.1 labelled: catalogue+channels real, disc stub pattern (no engine), snow = blank glass, events poll-only (auto-next/error-skip on Poll media), background pause (Phase 3 decision deferred), settings/plate bundle 1.2.", size = 12)
     }
 }

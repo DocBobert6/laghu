@@ -615,7 +615,7 @@ if echo "$fix_out" | grep -q "now checks clean" \
    && echo "$reload_out" | grep -q "deviceHotReload=not-built" \
    && echo "$reload_out" | grep -q "currentDeviceRule=descriptor-migration-by-name+type" \
    && grep -q "toolchain: checkColdMs=" "$tool_tmp/build-report.txt" \
-   && grep -q "galleryCodes=87" "$tool_tmp/build-report.txt" \
+   && grep -q "galleryCodes=89" "$tool_tmp/build-report.txt" \
    && grep -q "toolchainVerdict" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "galleryVerdict" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "PARTIAL hotReload" "$tool_tmp/lab-gen/MainActivity.kt" \
@@ -666,7 +666,7 @@ if grep -q 'facade fun labDeviceInfo() -> String into rFacade effects \[\]' exam
    && echo "$facade_effects" | grep -q 'facade labVibrate into=rFacadeVibrate permission=android.permission.VIBRATE \[facade, io\]' \
    && echo "$facade_effects" | grep -q 'screen.handler InteropSection \[facade, ffi, io\]' \
    && echo "$facade_effects" | grep -q 'screen.draw InteropSection \[\]' \
-   && grep -q 'galleryCodes=87' "$facade_tmp/build-report.txt" \
+   && grep -q 'galleryCodes=89' "$facade_tmp/build-report.txt" \
    && grep -q 'versionCode="51"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
    && grep -q 'versionName="0.29.0"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q 'LaghuFacade' "$facade_tmp/hello-gen/MainActivity.kt" \
@@ -876,7 +876,7 @@ if grep -q 'versionName="0.29.0"' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && grep -Fq '"\x02" "cover:%s"' "$p3_tmp/library-gen/native.c" \
    && ! grep -Fq '"\x02cover:' "$p3_tmp/library-gen/native.c" \
    && grep -q 'PASS library surface' "$p3_tmp/lab-dev/MainActivity.kt" \
-   && grep -q 'galleryCodes=87' "$p3_tmp/lab-dev/MainActivity.kt"; then
+   && grep -q 'galleryCodes=89' "$p3_tmp/lab-dev/MainActivity.kt"; then
     echo "ok   phase 3 library wiring (SAF/Atomic/grid/cover/interning)"
 else
     echo "FAIL phase 3 library wiring"; fail=1

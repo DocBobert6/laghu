@@ -1582,6 +1582,8 @@ pub(crate) const SAF_HOST: &str = r#"
                     .append(inClass.size).append('/')
                     .append(inClass.sumOf { it.sizeBytes })
             }
+            var catalogueNote = ""
+            // __SAF_CATALOGUE_IMPORT__
             val ms = (System.nanoTime() - t0) / 1_000_000
             safSetStatus("PASS saf scan files=" + entries.size + " dirs=" + dirs +
                 " classified=" + classified.size +
@@ -1595,6 +1597,7 @@ pub(crate) const SAF_HOST: &str = r#"
                 " contentBytesRead=0" +
                 (if (safContentBytesRead != 0L)
                     " contentCounterMismatch=" + safContentBytesRead else "") +
+                catalogueNote +
                 " ms=" + ms)
         } catch (e: SecurityException) {
             safSetStatus("PARTIAL saf revokedGrant=true entriesUnchanged=true error=" +
@@ -2023,6 +2026,35 @@ pub(crate) const SAF_HOST: &str = r#"
             safSetStatus("FAIL saf revoke grantReleased=false error=" + safErr(e))
         }
     }
+"#;
+
+// SAF catalogue import (Channel 3L bundle 1.1), spliced into
+// safScan only when the app declares the catalogue shape
+// (checker E3908). Classified entries only, sorted by name,
+// metadata lines title/kind/uri/sizeKb — content bytes are never
+// opened (scan stays contentBytesRead=0). Native import preserves
+// favourite/playCount/resumeMs by URI; onCatalogue (if the app
+// declares it) rebuilds derived state. Status stays poll-only.
+pub(crate) const SAF_CATALOGUE_IMPORT: &str = r#"
+            try {
+                fun cleanCat(s: String): String =
+                    s.replace('\u001F', ' ').replace('\n', ' ').replace('\t', ' ')
+                val lines = StringBuilder()
+                for (e in classified.sortedBy { it.name.lowercase(Locale.US) }) {
+                    lines.append(cleanCat(e.name)).append('\u001F')
+                        .append(e.className).append('\u001F')
+                        .append(e.uriString).append('\u001F')
+                        .append(e.sizeBytes / 1024L).append('\n')
+                }
+                catalogueNote = " " + nativeImportCatalogue(lines.toString())
+                try { javaClass.getMethod("nativeOnCatalogue").invoke(this) }
+                catch (e: NoSuchMethodException) {
+                    catalogueNote += " onCatalogue=undeclared(labelled)"
+                }
+            } catch (e: Throwable) {
+                catalogueNote = " catalogueImported=0 catalogueImportError=" + safErr(e) +
+                    " entriesUnchanged=true (tap Scan again)"
+            }
 "#;
 
 pub(crate) const SAF_STUB: &str = r#"

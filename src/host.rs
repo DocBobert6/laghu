@@ -1996,6 +1996,9 @@ import org.json.JSONObject
         out.push_str("    external fun nativeImportLibrary(catalogue: String): String\n");
         out.push_str("    external fun nativeMarkLibraryPlayed(uri: String, epochDay: Long): String\n");
     }
+    if gen.has_catalogue() {
+        out.push_str("    external fun nativeImportCatalogue(catalogue: String): String\n");
+    }
     if gen.has_saf_facade() {
         // SAF byte streaming (seam 0.3): native owns the detached
         // fds (closes them), hashes/copies through a bounded
@@ -2193,6 +2196,11 @@ import org.json.JSONObject
         if gen.uses_intrinsic("pickLibraryFolder") || gen.uses_intrinsic("launchAtomic") { LIBRARY_HOST } else { LIBRARY_STUB });
     host = host.replace("__SAF_HOST__",
         if gen.has_saf_facade() { SAF_HOST } else { SAF_STUB });
+    // SAF catalogue import (bundle 1.1): only apps declaring the
+    // catalogue shape get the import call in scan; the bench and
+    // every other safCmd app keep the exact 0.3 scan.
+    host = host.replace("// __SAF_CATALOGUE_IMPORT__",
+        if gen.has_catalogue() { SAF_CATALOGUE_IMPORT } else { "" });
     host = host.replace("__TASK_HOST__",
         if gen.has_tasks() { TASK_HOST } else { TASK_STUB });
     // Declared facades (Phase 1.5): dispatch branch + generated host

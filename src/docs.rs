@@ -1477,8 +1477,10 @@ The persistable tree grant is the capability: `grant` opens
 host takes the persistable permission and stores the tree URI in
 its own preferences, and no storage permission is declared or
 requested. Laghu holds only scalar status/progress state — file
-bytes never enter Laghu state, and the catalogue of scanned
-entries (name, URI, size, modified, class) stays host-side.
+bytes never enter Laghu state. The catalogue of scanned entries
+(name, URI, size, modified, class) stays host-side unless the
+app declares the catalogue shape (below), in which case scan
+imports classified metadata into Laghu state.
 
 Commands (the command string is Laghu policy; the host executes
 and returns an immediate labelled line, long ops run on the host
@@ -1497,7 +1499,19 @@ executor and update the status line):
   and `truncated=` when a cap bites. No grant reads
   `noGrant=true`; a revoked/expired grant reads
   `revokedGrant=true` with entries unchanged and the re-grant
-  path named — never a silent empty catalogue.
+  path named — never a silent empty catalogue. Catalogue import
+  (Channel 3L bundle 1.1): declaring `catalogue: List<Entry>` in
+  state, where Entry is exactly `{ title: String, kind: String,
+  uri: String, sizeKb: Int, favourite: Bool, playCount: Int,
+  resumeMs: Int }` in that order, opts into import — scan writes
+  classified entries (sorted by name, metadata only,
+  contentBytesRead stays 0) into that value, preserves
+  favourite/playCount/resumeMs by URI across rescans, calls
+  `fun onCatalogue(inout state: S)` if declared, and appends
+  `catalogueImported=`/`preservedByUri=true` to the status line.
+  A malformed catalogue shape is E3908; renaming the field opts
+  out (bench shape, catalogue stays host-side). Revoked grant /
+  cancelled scan leave the catalogue unchanged, labelled.
 - `make|<mib>|<name>` — writes a generated deterministic pattern
   file (byte at offset `i` is `((i*31+7) and 0xff)`) into the
   granted tree root in 256KB chunks, hashing while writing, and
@@ -1651,6 +1665,7 @@ state-field stubs). The repairs that matter most, by pillar:
 | E3903 | unknown or repeated theme preset | `theme = "material"` once, or no declaration |
 | E3904–E3906 | app identity / tick / pinned deps | dotted package, positive code; one tick; `android/deps.txt` lines pinned exact (size+sha256) |
 | E3907 | transient/onBack misuse | transient on state fields only; `fun onBack(inout state: S)` exactly, or rename |
+| E3908 | catalogue shape misuse | `catalogue: List<Entry>` with Entry exactly { title/kind/uri: String, sizeKb: Int, favourite: Bool, playCount/resumeMs: Int }, or rename the field |
 
 A type error names both types and the position; there is no
 implicit conversion to hide behind (templates join strings, section

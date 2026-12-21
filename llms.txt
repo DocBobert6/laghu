@@ -262,7 +262,13 @@ scan/hash fails labelled revokedGrant with the re-grant path),
 `status`. The persistable tree grant is the capability — no
 storage permission. Long ops run on the host executor; status
 and progress (0..100, -1 idle/unknown) are poll-only, no push
-events. File bytes never enter Laghu state; only scalar
+events. Catalogue import: declaring `catalogue: List<Entry>`
+(Entry exactly {title/kind/uri: String, sizeKb: Int,
+favourite: Bool, playCount/resumeMs: Int}, E3908 otherwise)
+makes scan import classified metadata into Laghu state,
+preserving favourite/playCount/resumeMs by URI, calling
+onCatalogue(inout state) if declared; no catalogue field =
+host-side only. File bytes never enter Laghu state; only scalar
 status/progress fields. Pinned app dependencies:
 `android/deps.txt` beside the .laghu file, one per line
 `group:artifact:version aar|jar <bytes> sha256=<64 hex>` (# comments
