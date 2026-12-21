@@ -156,14 +156,10 @@ state ShellState {
     apertureH: Int = 225,
     frameXMilli: Int = 0,
     frameYMilli: Int = 0,
-    restoreNote: String = "Restore declared: power re-attaches video paused at resumeMs, game stub pattern, snow, or CH 3 home pattern
-    nothing auto-plays"
+    restoreNote: String = "Restore declared: power re-attaches video paused at resumeMs, game stub pattern, snow, or CH 3 home pattern; nothing auto-plays"
 }
 fun classSpec() -> String {
-    return "video=mp4,mkv
-    disc=chd,cue,bin,iso,pbp,m3u
-    bios=bios,rom
-    save=srm,mcr,mcd,state,sav"
+    return "video=mp4,mkv; disc=chd,cue,bin,iso,pbp,m3u; bios=bios,rom; save=srm,mcr,mcd,state,sav"
 }
 fun absInt(v: Int) -> Int {
     if (v < 0) { return 0 - v }
@@ -278,8 +274,7 @@ fun pickLargest(inout state: ShellState) {
 fun onCatalogue(inout state: ShellState) {
     rebuildVisible(state)
     pickLargest(state)
-    state.status = "Catalogue: ${state.catalogue.count} entries in Laghu state, ${state.visible.count} shown
-    target=largest ${state.targetTitle} ${state.targetSizeKb} KB (explicit state)"
+    state.status = "Catalogue: ${state.catalogue.count} entries in Laghu state, ${state.visible.count} shown; target=largest ${state.targetTitle} ${state.targetSizeKb} KB (explicit state)"
 }
 fun onListSelect(inout state: ShellState) {
     syncSelected(state)
@@ -550,8 +545,7 @@ fun tuneItem(inout state: ShellState, p: Int) {
         state.producer = 2
         state.playIntent = false
         mediaCmd("pause")
-        state.status = "CH ${channel} ${state.playlists[p].name}: playlist empty, snow + static burst (generated snow, plate art bundle 1.2b
-        add items from Library)"
+        state.status = "CH ${channel} ${state.playlists[p].name}: playlist empty, snow + static burst (generated snow, plate art bundle 1.2b; add items from Library)"
         updateReadout(state)
         return
     }
@@ -767,8 +761,7 @@ fun pollMedia(inout state: ShellState) {
 fun playPause(inout state: ShellState) {
     commitPendingResume(state)
     if (state.gameLoaded) {
-        state.status = "Game stub loaded: pause is Phase 2 engine (labelled)
-        close the game to surf"
+        state.status = "Game stub loaded: pause is Phase 2 engine (labelled); close the game to surf"
         return
     }
     if (state.playIntent) {
@@ -830,8 +823,7 @@ fun createPlaylist(inout state: ShellState) {
         }
     }
     if (ch > 99) {
-        state.status = "All channels 4-99 assigned (labelled
-        delete a playlist first)"
+        state.status = "All channels 4-99 assigned (labelled; delete a playlist first)"
         return
     }
     var name = state.playlistName
@@ -839,8 +831,7 @@ fun createPlaylist(inout state: ShellState) {
     state.playlists.append(Playlist(name = name, channel = ch, shuffle = false, repeat = false, itemIndex = 0, resumeMs = 0, itemCount = 0, bag = "", bagCount = 0, played = "", playedCount = 0, history = "", historyCount = 0))
     state.playlistIndex = state.playlists.count - 1
     rebuildItems(state)
-    state.status = "Created playlist ${name} on CH ${ch} (unique
-    assign a CH number below)"
+    state.status = "Created playlist ${name} on CH ${ch} (unique; assign a CH number below)"
 }
 fun deletePlaylist(inout state: ShellState) {
     if (state.playlists.count == 0) {
@@ -1291,8 +1282,7 @@ fun validateSettings(inout state: ShellState) {
 fun toggleRoom(inout state: ShellState) {
     if (state.room == 0) { state.room = 1 } else { state.room = 0 }
     validateSettings(state)
-    state.status = "Room: ${state.roomName} (choice persisted, live
-    plate art for both rooms is bundle 1.2b, labelled)"
+    state.status = "Room: ${state.roomName} (choice persisted, live; plate art for both rooms is bundle 1.2b, labelled)"
     updateReadout(state)
 }
 fun setZoomProminent(inout state: ShellState, prominent: Bool) {
@@ -1300,11 +1290,9 @@ fun setZoomProminent(inout state: ShellState, prominent: Bool) {
     state.zoomProminent = prominent
     validateSettings(state)
     if (prominent) {
-        state.status = "Preset zoom: prominent (pinch in for bedroom
-        no custom zoom levels)"
+        state.status = "Preset zoom: prominent (pinch in for bedroom; no custom zoom levels)"
     } else {
-        state.status = "Preset zoom: bedroom (pinch out for prominent
-        no custom zoom levels)"
+        state.status = "Preset zoom: bedroom (pinch out for prominent; no custom zoom levels)"
     }
     updateReadout(state)
 }
@@ -1361,8 +1349,7 @@ fun onPad(inout state: ShellState) {
         state.frameXMilli = state.frameXMilli + dx
         state.frameYMilli = state.frameYMilli + dy
         validateSettings(state)
-        state.status = "Framing drag: pan x=${state.frameXMilli} y=${state.frameYMilli} milli (state persisted
-        per-file framing lock-in is Phase 3, labelled)"
+        state.status = "Framing drag: pan x=${state.frameXMilli} y=${state.frameYMilli} milli (state persisted; per-file framing lock-in is Phase 3, labelled)"
     }
 }
 fun go(inout state: ShellState, name: String) {
@@ -1380,8 +1367,7 @@ fun go(inout state: ShellState, name: String) {
         state.status = "Library: ${state.catalogue.count} catalogue entries, ${state.visible.count} shown (shelf art is bundle 1.2b, labelled)"
     }
     if (name == "channels") {
-        state.status = "Channels: ${state.osdText}
-        swipe up/down on the tube pad to surf"
+        state.status = "Channels: ${state.osdText}; swipe up/down on the tube pad to surf"
     }
 }
 // Producer restoration, declared in Laghu state: on power,
@@ -1395,8 +1381,7 @@ fun restoreProducer(inout state: ShellState) {
     if (state.gameLoaded) {
         state.producer = 1
         state.playIntent = false
-        state.status = "Restored: game stub ${state.gameTitle} on CH 3 (locked, close game to surf
-        no engine, Phase 2)"
+        state.status = "Restored: game stub ${state.gameTitle} on CH 3 (locked, close game to surf; no engine, Phase 2)"
         return
     }
     if (state.currentKind == "video") {
@@ -1404,8 +1389,7 @@ fun restoreProducer(inout state: ShellState) {
             state.producer = 3
             state.playIntent = false
             mediaCmd("load|${state.currentUri}|${state.resumeMs}|0")
-            state.status = "Restored: CH ${state.currentChannel} ${state.currentTitle} paused at resumeMs=${state.resumeMs} (tap tube to play
-            declared restore, no auto-play)"
+            state.status = "Restored: CH ${state.currentChannel} ${state.currentTitle} paused at resumeMs=${state.resumeMs} (tap tube to play; declared restore, no auto-play)"
             return
         }
     }
@@ -1416,8 +1400,7 @@ fun restoreProducer(inout state: ShellState) {
     }
     if (state.currentKind == "error") {
         state.producer = 0
-        state.status = "Restored: blank glass after item error (labelled
-        swipe to surf)"
+        state.status = "Restored: blank glass after item error (labelled; swipe to surf)"
         return
     }
     state.currentChannel = 3
@@ -1455,8 +1438,7 @@ fun togglePower(inout state: ShellState) {
 fun onBack(inout state: ShellState) {
     state.backCount = state.backCount + 1
     if (state.power == false) {
-        state.status = "OFF: Back consumed, never exits
-        tap Power"
+        state.status = "OFF: Back consumed, never exits; tap Power"
         return
     }
     if (state.screen != "library") {
@@ -1465,8 +1447,7 @@ fun onBack(inout state: ShellState) {
         return
     }
     if (state.gameLoaded) {
-        state.status = "Back consumed, never exits
-        game stub still loaded (close game to surf)"
+        state.status = "Back consumed, never exits; game stub still loaded (close game to surf)"
         return
     }
     state.status = "Back at library consumed: never exits (pause menu is Phase 2)"
@@ -1497,16 +1478,14 @@ screen Shell(state: ShellState) {
             button(label = "Close game") { closeGame(state) }
             button(label = "Tune selected playlist") { tuneSelectedPlaylist(state) }
         }
-        text("Library shelf (functional
-        plate/shelf art bundle 1.2b)", size = 18)
+        text("Library shelf (functional; plate/shelf art bundle 1.2b)", size = 18)
         row {
             button(label = "Grant folder") { grantFolder(state) }
             button(label = "Scan folder") { scanFolder(state) }
             button(label = "Poll SAF") { pollSaf(state) }
         }
         text("SAF: ${state.safStatus}", size = 12)
-        text("Catalogue ${state.catalogue.count} entries, ${state.visible.count} shown
-        target ${state.targetTitle} ${state.targetSizeKb} KB", size = 12)
+        text("Catalogue ${state.catalogue.count} entries, ${state.visible.count} shown; target ${state.targetTitle} ${state.targetSizeKb} KB", size = 12)
         textfield(hint = "Search titles", bind = state.query)
         row {
             button(label = "Apply search") { rebuildVisible(state) }
@@ -1528,8 +1507,7 @@ screen Shell(state: ShellState) {
             button(label = "Toggle favourite") { toggleFavourite(state) }
             button(label = "Add to playlist") { addSelectedToPlaylist(state) }
         }
-        text("Channels / playlists (swipe tube to surf
-        no CH buttons)", size = 18)
+        text("Channels / playlists (swipe tube to surf; no CH buttons)", size = 18)
         textfield(hint = "Playlist name", bind = state.playlistName)
         row {
             button(label = "Create playlist") { createPlaylist(state) }
@@ -1562,8 +1540,7 @@ screen Shell(state: ShellState) {
         }
         text("Now: CH ${state.currentChannel} ${state.currentTitle} (${state.currentKind}) resumeMs=${state.resumeMs} playIntent=${state.playIntent} gameLoaded=${state.gameLoaded}", size = 12)
         text("Media: ${state.mediaStatus}", size = 12)
-        text("Settings / OSD (preset table defaults
-        Composite default)", size = 18)
+        text("Settings / OSD (preset table defaults; Composite default)", size = 18)
         text("Preset: ${state.presetName} Signal: ${state.signal} Room: ${state.roomName}", size = 14)
         row {
             button(label = "Cycle preset") { cyclePreset(state) }
@@ -1574,14 +1551,12 @@ screen Shell(state: ShellState) {
         slider(label = "Vignette", bind = state.vig, min = 0, max = 1)
         slider(label = "Crop overscan", bind = state.overscan, min = 0, max = 1)
         text("Picture state: mask=${state.mask} bloom=${state.bloom} chroma=${state.chroma} sharpness=${state.sharpness} gamma=${state.gamma} saturation=${state.saturation} black=${state.blackLevel} glow=${state.glow} glass=${state.glass} (Phase 2 renderer floats, labelled)", size = 12)
-        text("Framing pan milli x=${state.frameXMilli} y=${state.frameYMilli} (drag tube pad sideways
-        per-file Phase 3)", size = 12)
+        text("Framing pan milli x=${state.frameXMilli} y=${state.frameYMilli} (drag tube pad sideways; per-file Phase 3)", size = 12)
         text(state.restoreNote, size = 12)
         row {
             button(label = "Read stats") { extStats() }
         }
         text("Stats: ${state.stats}", size = 12)
-        text("Bundle 1.2a labelled: swipe surf, shuffle bag, CH 3 game lock stub, settings/OSD state, persistence
-        plate/room/shelf art + OSD look bundle 1.2b, disc stub no engine, events poll-only, background pause Phase 3.", size = 12)
+        text("Bundle 1.2a labelled: swipe surf, shuffle bag, CH 3 game lock stub, settings/OSD state, persistence; plate/room/shelf art + OSD look bundle 1.2b, disc stub no engine, events poll-only, background pause Phase 3.", size = 12)
     }
 }
