@@ -1590,7 +1590,7 @@ static void laghu_unescape_inplace(char* s) {
     let field_names: Vec<String> = gen.fields.iter()
         .map(|f| format!("\"{}\"", c_escape(&f.name))).collect();
     let field_types: Vec<String> = gen.fields.iter()
-        .map(|f| format!("\"{}\"", c_escape(&schema_type_render(gen, &f.ty)))).collect();
+        .map(|f| format!("\"{}{}\"", c_escape(&schema_type_render(gen, &f.ty)), if f.transient { "!" } else { "" })).collect();
     let screen_names: Vec<String> = gen.screens.iter()
         .map(|(n, _, _)| format!("\"{}\"", c_escape(n))).collect();
     let _ = writeln!(out, "static const char* laghu_schema_field_names[] = {{ {} }};",
@@ -1873,6 +1873,12 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    laghu_buf_puts(&b, DYN_STATE_SCHEMA); laghu_buf_putc(&b, '\\n');\n");
     out.push_str("    laghu_buf_puts(&b, LAGHU_SCHEMA_DESCRIPTOR); laghu_buf_putc(&b, '\\n');\n");
     for f in &gen.fields {
+        if f.transient {
+            // Transient field (slice 1.0): empty value line keeps
+            // descriptor order aligned; value never persisted.
+            let _ = writeln!(out, "    /* transient {}: not persisted */ laghu_buf_putc(&b, '\\n');", f.name);
+            continue;
+        }
         match cat_of_type(&f.ty) {
             // 0.24.0: plain String fields are escaped like record
             // string fields. Raw newline-delimited strings let a
@@ -1957,6 +1963,11 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("static void laghu_restore_field(int laghu_field_idx, char* line) {\n    switch (laghu_field_idx) {\n");
     for (fi, f) in gen.fields.iter().enumerate() {
         let _ = writeln!(out, "    case {}: {{", fi);
+        if f.transient {
+            let _ = writeln!(out, "        /* transient {}: restore keeps default */ (void)line; break;", f.name);
+            out.push_str("    }\n");
+            continue;
+        }
         match cat_of_type(&f.ty) {
             Cat::Str => { let _ = writeln!(out, "        laghu_unescape_inplace(line); laghu_str_copy(g_state.{}, sizeof(g_state.{}), line);", f.name, f.name); }
             Cat::Int => { let _ = writeln!(out, "        g_state.{} = strtoll(line, NULL, 10);", f.name); }

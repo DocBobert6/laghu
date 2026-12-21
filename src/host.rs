@@ -2138,6 +2138,11 @@ import org.json.JSONObject
     // Material preset selection colour (primary container) vs the
     // default indigo wash; resolved after the UI body is spliced in.
     host = host.replace("__SELECTOR__", if gen.theme.as_deref() == Some("material") { "0xFFEADDFF.toInt()" } else { "0x553F51B5" });
+    // onBack (slice 1.0): declared Laghu Back policy consumes root
+    // Back (never exits); undeclared apps keep exit-at-root.
+    host = host.replace("__ON_BACK__", if gen.has_on_back() {
+        "        nativeOnBack(); persist(); refresh(); return true\n"
+    } else { "" });
     host = host.replace("__THEME_ROOT__", if gen.theme.as_deref() == Some("material") {
         "root.setBackgroundColor(0xFFFFFBFE.toInt())\n        "
     } else { "" });

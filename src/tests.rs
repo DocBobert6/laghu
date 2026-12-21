@@ -2602,3 +2602,43 @@ fn pad_pointer_stream_surface() {
     assert!(!kt3.contains("LaghuPadStats.stats()"),
         "wrong-shape pointerStats must not use the template stats");
 }
+
+#[test]
+fn transient_field_and_onback_surface() {
+    // Channel 3L slice 1.0: shell state machine needs (a) a field
+    // that resets to its default on every launch/restore (power
+    // OFF) while sibling fields persist, and (b) a Laghu-owned
+    // Back policy at the navigation root (Back never exits).
+    // `transient` state fields serialize as an empty line and are
+    // never restored; `fun onBack(inout state: S)` is called by
+    // the host when system Back reaches the root, and its
+    // presence means Back is always consumed.
+    let src = "app \"Shell\" package \"app.example.shell\" version \"0.1.0\" code 1\nstate S { transient power: Bool = false, screen: String = \"library\", visits: Int = 0 }\nfun onBack(inout state: S) { state.screen = \"library\" }\nscreen Main(state: S) { column { button(label = \"Power\") { state.power = state.power == false } text(state.screen) } }";
+    let prog = check_source(src).expect("shell shape checks");
+    let (c, kt, manifest) = generate(&prog).unwrap();
+    assert!(!manifest.contains("uses-permission"),
+        "shell must carry no permission: {}", manifest);
+    // Transient: descriptor marks the field, serialize writes an
+    // empty line, restore never assigns it.
+    assert!(c.contains("f:power:Bool!"),
+        "descriptor must mark transient field");
+    assert!(c.contains("transient power: not persisted"),
+        "serialize must skip transient value");
+    assert!(c.contains("transient power: restore keeps default"),
+        "restore must not assign transient field");
+    // onBack: host consumes root Back through the Laghu handler.
+    assert!(kt.contains("nativeOnBack()"),
+        "host must call onBack handler at root");
+    assert!(c.contains("nativeOnBack"),
+        "generated C must expose nativeOnBack");
+    // Plain app: no onBack surface, Back exits at root as before.
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, kt2, _m2) = generate(&plain).unwrap();
+    assert!(!kt2.contains("nativeOnBack"),
+        "plain host must not carry onBack surface");
+    // Misuse is E3907: transient in a record, wrong onBack shape.
+    let bad_rec = "record R { transient x: Int }\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }";
+    assert!(codes(bad_rec).contains(&"E3907"), "{:?}", codes(bad_rec));
+    let bad_back = "state S { n: Int = 0 }\nfun onBack(x: Int) { }\nscreen Main(state: S) { column { text(\"x\") } }";
+    assert!(codes(bad_back).contains(&"E3907"), "{:?}", codes(bad_back));
+}

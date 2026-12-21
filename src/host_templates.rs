@@ -3955,7 +3955,8 @@ __RELOAD_HOST__
     // leaves the app. Registered via OnBackInvokedCallback (API 33+,
     // predictive back) with onBackPressed as the older-path fallback.
     private fun handleBack(): Boolean {
-        return if (nativeBack()) { persist(); refresh(); true } else false
+        if (nativeBack()) { persist(); refresh(); return true }
+__ON_BACK__        return false
     }
 
     @Deprecated("Deprecated in Java")

@@ -126,11 +126,14 @@ impl Parser {
             self.expect_sym("{")?;
             let mut fields = Vec::new();
             while !self.at_sym("}") {
+                // `transient power: Bool = false` — resets to the
+                // default on every launch/restore (slice 1.0).
+                let transient = self.eat_ident("transient");
                 let (fname, _, _) = self.expect_ident()?;
                 self.expect_sym(":")?;
                 let ty = self.parse_type()?;
                 let default = if self.eat_sym("=") { Some(self.parse_expr()?) } else { None };
-                fields.push(Field { name: fname, ty, default });
+                fields.push(Field { name: fname, ty, default, transient });
                 self.eat_sym(",");
                 self.eat_sym(";");
             }
@@ -141,11 +144,15 @@ impl Parser {
             self.expect_sym("{")?;
             let mut fields = Vec::new();
             while !self.at_sym("}") {
+                if self.at_ident("transient") {
+                    let t = self.cur().clone();
+                    return Err(Diag::new("E3907", "record fields cannot be transient: records are persisted values inside state lists; transient applies to top-level state fields only".to_string(), t.line, t.col, "drop transient, or move the field into the state declaration"));
+                }
                 let (fname, _, _) = self.expect_ident()?;
                 self.expect_sym(":")?;
                 let ty = self.parse_type()?;
                 let default = if self.eat_sym("=") { Some(self.parse_expr()?) } else { None };
-                fields.push(Field { name: fname, ty, default });
+                fields.push(Field { name: fname, ty, default, transient: false });
                 self.eat_sym(",");
                 self.eat_sym(";");
             }

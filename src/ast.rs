@@ -59,7 +59,10 @@ pub(crate) enum ParamKind { Normal, Inout, Cap }
 pub(crate) struct Param { pub(crate) kind: ParamKind, pub(crate) name: String, pub(crate) ty: TypeExpr }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Field { pub(crate) name: String, pub(crate) ty: TypeExpr, pub(crate) default: Option<Expr> }
+// `transient` state fields (Channel 3L slice 1.0) reset to their
+// default on every launch/restore: serialized as an empty line,
+// never restored. Record fields are never transient (E3907).
+pub(crate) struct Field { pub(crate) name: String, pub(crate) ty: TypeExpr, pub(crate) default: Option<Expr>, pub(crate) transient: bool }
 
 #[derive(Clone, Debug)]
 pub(crate) enum Decl {

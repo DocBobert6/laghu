@@ -9,6 +9,9 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
     let allow_cleartext = decls.iter().any(|d| matches!(d, Decl::AllowCleartext { reason, .. } if !reason.trim().is_empty()));
     let mut theme_seen = false;
     let mut app_seen = false;
+    let state_names: BTreeSet<&str> = decls.iter().filter_map(|d| match d {
+        Decl::State { name, .. } => Some(name.as_str()), _ => None,
+    }).collect();
     for d in decls {
         match d {
             Decl::AllowCleartext { reason, line, col } if reason.trim().is_empty() => {
@@ -17,6 +20,20 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
                     *line, *col, "write allowCleartext \"local dev server only\" with the real reason"));
             }
             Decl::Fun { name, type_params, specialize, params, ret, line, col, .. } => {
+                // onBack convention (slice 1.0): exactly
+                // fun onBack(inout state: S), Unit. Anything else
+                // named onBack would silently not be the Back
+                // handler, so it is a compile error, not a no-op.
+                if name == "onBack" {
+                    let ok = ret.is_none() && params.len() == 1
+                        && params[0].kind == ParamKind::Inout
+                        && state_names.contains(params[0].ty.name.as_str());
+                    if !ok {
+                        diags.push(Diag::new("E3907",
+                            "onBack must be fun onBack(inout state: S) with no return type: the host calls it when system Back reaches the navigation root, and declaring it means Back is always consumed (never exits)".to_string(),
+                            *line, *col, "write fun onBack(inout state: S) { ... }, or rename the function"));
+                    }
+                }
                 let mut seen = BTreeSet::new();
                 for tp in type_params {
                     if !seen.insert(tp.clone()) {

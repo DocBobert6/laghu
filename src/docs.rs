@@ -1366,6 +1366,36 @@ screen Main(state: S) {
 }
 ```
 
+A state field can be `transient`: it resets to its default on
+every launch and restore, while sibling fields persist. The wire
+format writes an empty value line for it (descriptor type carries
+a `!` marker), so descriptor order and migration stay aligned;
+restore never assigns it. Record fields cannot be transient
+(E3907) — records are persisted values. Back policy can be
+Laghu-owned: declaring `fun onBack(inout state: S)` means the
+host calls it when system Back reaches the navigation root and
+Back is always consumed (never exits); without it, Back pops
+the navigation stack and exits at the root. A wrong onBack shape
+is E3907, never a silent no-op:
+
+```laghu
+app "Shell"
+
+state S {
+    transient power: Bool = false,
+    screen: String = "library"
+}
+
+fun onBack(inout state: S) { state.screen = "library" }
+
+screen Main(state: S) {
+    column {
+        text(state.screen)
+        button(label = "Power") { state.power = state.power == false }
+    }
+}
+```
+
 Repair: give the button a label that says what it does (not "OK"),
 keep targets at 48.dp or larger, and use a declared IME value.
 `laghu fix` inserts label placeholders and applies the 48.dp floor;
@@ -1620,6 +1650,7 @@ state-field stubs). The repairs that matter most, by pillar:
 | E3901/E3902 | IME/a11y argument values | declared values; customAction on buttons, distinct focusOrder |
 | E3903 | unknown or repeated theme preset | `theme = "material"` once, or no declaration |
 | E3904–E3906 | app identity / tick / pinned deps | dotted package, positive code; one tick; `android/deps.txt` lines pinned exact (size+sha256) |
+| E3907 | transient/onBack misuse | transient on state fields only; `fun onBack(inout state: S)` exactly, or rename |
 
 A type error names both types and the position; there is no
 implicit conversion to hide behind (templates join strings, section

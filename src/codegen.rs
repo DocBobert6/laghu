@@ -565,6 +565,16 @@ impl<'a> Gen<'a> {
         }
         out
     }
+    // `fun onBack(inout state: S)` (Channel 3L slice 1.0): Laghu-owned
+    // Back policy at the navigation root. Declared = system Back is
+    // always consumed (never exits); shape checked E3907.
+    pub(crate) fn has_on_back(&self) -> bool {
+        self.prog.decls.iter().any(|d| matches!(d,
+            Decl::Fun { name, params, ret, .. }
+            if name == "onBack" && ret.is_none() && params.len() == 1
+                && params[0].kind == ParamKind::Inout
+                && self.state_types.contains(&params[0].ty.name)))
+    }
 }
 
 pub(crate) fn c_escape(s: &str) -> String {
@@ -598,7 +608,7 @@ pub(crate) fn type_render(ty: &TypeExpr) -> String {
 }
 pub(crate) fn schema_canonical(gen: &Gen) -> String {
     let fields: Vec<String> = gen.fields.iter()
-        .map(|f| format!("{}:{}", f.name, type_render(&f.ty))).collect();
+        .map(|f| format!("{}:{}{}", f.name, type_render(&f.ty), if f.transient { "!" } else { "" })).collect();
     let mut out = format!("{}({})", gen.state_name, fields.join(","));
     // Record element shapes are part of the schema: changing a record
     // field must reset persisted state, not reinterpret it. Apps with
@@ -658,7 +668,7 @@ pub(crate) fn schema_type_render(gen: &Gen, ty: &TypeExpr) -> String {
 pub(crate) fn schema_descriptor(gen: &Gen) -> String {
     let mut out = String::from("schema2");
     for f in &gen.fields {
-        out.push_str(&format!("\tf:{}:{}", f.name, schema_type_render(gen, &f.ty)));
+        out.push_str(&format!("\tf:{}:{}{}", f.name, schema_type_render(gen, &f.ty), if f.transient { "!" } else { "" }));
     }
     for (name, _, _) in &gen.screens {
         out.push_str(&format!("\ts:{}", name));
