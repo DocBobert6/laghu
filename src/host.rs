@@ -105,6 +105,26 @@ impl<'a> KGen<'a> {
         node.args.iter().find(|a| a.name.as_deref() == Some(name))
             .and_then(|a| match &a.expr { Expr::Str(v) => Some(v.clone()), _ => None })
     }
+    /// Font role (0.30.0 F3): apply the declared per-role axes/
+    /// weight/features/tabular/opsz to a TextView/Button/Switch.
+    pub(crate) fn apply_font(&self, node: &UiNode, v: &str, out: &mut String, indent: &str) {
+        if let Some(role) = self.arg_str(node, "font") {
+            let _ = writeln!(out, "{}LaghuFonts.apply({}, \"{}\")", indent, v, c_escape(&role));
+        }
+    }
+    /// Literal colour -> Kotlin Int expression (named palette or hex).
+    pub(crate) fn color_kotlin(&self, value: &str) -> String {
+        let hex = match value {
+            "navy" => "0A192F", "teal" => "008080", "green" => "50DC78",
+            "darkgreen" => "3CA05A", "amber" => "F0C83C", "red" => "DC5050",
+            "blue" => "508CF0", "purple" => "9664DC", "white" => "FFFFFF",
+            "black" => "000000", "gray" | "grey" => "8C8C8C",
+            "orange" => "F08C3C", "pink" => "F078B4", "cyan" => "50DCDC",
+            other => other.strip_prefix('#').unwrap_or("008080"),
+        };
+        if hex.len() == 8 { format!("0x{}.toInt()", hex.to_uppercase()) }
+        else { format!("0xFF{}.toInt()", hex.to_uppercase()) }
+    }
     /// Phase 4.4: live region / custom action / focus order applied to
     /// any generated view; counters feed the Lab imeA11y verdict.
     pub(crate) fn apply_a11y(&self, node: &UiNode, v: &str, out: &mut String, indent: &str) {
@@ -150,6 +170,29 @@ impl<'a> KGen<'a> {
                     } else {
                         let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = {}.toString(); textSize = {}f; setPadding(16, 8, 16, 8) }}", indent, v, expr, size);
                     }
+                    self.apply_font(node, &v, out, indent);
+                    if let Some(c) = self.arg_str(node, "color") {
+                        let _ = writeln!(out, "{}{}.setTextColor({})", indent, v, self.color_kotlin(&c));
+                    }
+                    if let Some(c) = self.arg_str(node, "background").or_else(|| self.arg_str(node, "bg")) {
+                        let _ = writeln!(out, "{}{}.setBackgroundColor({})", indent, v, self.color_kotlin(&c));
+                    }
+                    // Measured text (0.30.0 F2): ellipsize/maxLines on
+                    // the retained TextView; the platform measures
+                    // against the real view width at the user's font
+                    // scale (TextView textSize is sp).
+                    if let Some(ml) = arg("maxLines").and_then(|a| match &a.expr { Expr::Int(n) => Some(*n), _ => None }) {
+                        let _ = writeln!(out, "{}{}.maxLines = {}; {}.isSingleLine = {}", indent, v, ml, v, ml == 1);
+                    }
+                    if let Some(e) = self.arg_str(node, "ellipsize") {
+                        let mode = match e.as_str() {
+                            "middle" => "android.text.TextUtils.TruncateAt.MIDDLE",
+                            "start" => "android.text.TextUtils.TruncateAt.START",
+                            "none" => "null",
+                            _ => "android.text.TextUtils.TruncateAt.END",
+                        };
+                        let _ = writeln!(out, "{}{}.ellipsize = {}", indent, v, mode);
+                    }
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
                     // Retained diff (0.7.0): updater touches this view
@@ -170,6 +213,7 @@ impl<'a> KGen<'a> {
                         // container, fully rounded shape, label type.
                         let _ = writeln!(out, "{}{}.apply {{ background = android.graphics.drawable.GradientDrawable().apply {{ setColor(0xFF6750A4.toInt()); cornerRadius = dp(20).toFloat() }}; setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; letterSpacing = 0.01f; isAllCaps = false; stateListAnimator = null; elevation = dp(1).toFloat(); setPadding(dp(24), dp(10), dp(24), dp(10)) }}", indent, v);
                     }
+                    self.apply_font(node, &v, out, indent);
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
@@ -192,6 +236,7 @@ impl<'a> KGen<'a> {
                         let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = nativeGet{}(); if ({}.isChecked != nv) {{ {}.isChecked = nv; viewUpdates++ }} }}",
                             indent, cap, v, v);
                     }
+                    self.apply_font(node, &v, out, indent);
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
@@ -243,87 +288,6 @@ impl<'a> KGen<'a> {
                             indent, dv, cap, mn, mx - mn, sv, sv);
                     }
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
-                }
-                "pad" => {
-                    // Pointer pad (seam 0.4): batched multi-touch
-                    // samples into the bound String field, handler
-                    // runs, field cleared before any persist —
-                    // transient pointer state is never persisted.
-                    // No afterEvent() per motion batch: pad
-                    // batches must not write the state file per
-                    // motion event. But a gesture END (ended=1 /
-                    // cancelled=1) is one ordinary event: drain
-                    // facade requests the handler queued (e.g. a
-                    // swipe-surf media load) and persist derived
-                    // state once, or the gesture's effect waits
-                    // for an unrelated button (Channel 3L 1.2a).
-                    let label = match arg("label").map(|a| &a.expr) {
-                        Some(Expr::Str(s)) => s.clone(),
-                        _ => "Pad".into(),
-                    };
-                    let height = match arg("height").map(|a| &a.expr) {
-                        Some(Expr::Int(n)) => *n,
-                        _ => 180,
-                    };
-                    let bind_field = match arg("bind").map(|a| &a.expr) {
-                        Some(Expr::Field(_, f)) => Some(f.clone()),
-                        _ => None,
-                    };
-                    let overlay = matches!(arg("overlay").map(|a| &a.expr), Some(Expr::Bool(true)));
-                    let idx = self.event_idx; self.event_idx += 1;
-                    match &bind_field {
-                        Some(field) => {
-                            let cap = cap_first(field);
-                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\", {}) {{ batch -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
-                                indent, v, c_escape(&label), overlay, cap, idx, cap);
-                        }
-                        None => {
-                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\", {}) {{ batch -> nativeEvent{}(); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
-                                indent, v, c_escape(&label), overlay, idx);
-                        }
-                    }
-                    self.apply_a11y(node, &v, out, indent);
-                    if overlay {
-                        // Overlay pad (1.2b): transparent, pulled up
-                        // over the preceding canvas by its own height
-                        // so gestures land on the tube itself.
-                        if self.canvas_idx > 0 {
-                            let ci = self.canvas_idx - 1;
-                            let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp(canvasHdp{})); {}Lp.topMargin = -dp(canvasHdp{}); {}.elevation = dp(4).toFloat(); {}.addView({}, {}Lp)", indent, v, ci, v, ci, v, parent, v, v);
-                        } else {
-                            let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp({})); {}Lp.topMargin = -dp({}); {}.elevation = dp(4).toFloat(); {}.addView({}, {}Lp)", indent, v, height, v, height, v, parent, v, v);
-                        }
-                    } else {
-                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
-                    }
-                }
-                "hostui" => {
-                    // Host UI overlay (Channel 3L hybrid, Robert
-                    // 2026-12-21): app glue provides a custom
-                    // Canvas view (package.HostUiView) drawn over
-                    // the preceding canvas; it sends command
-                    // batches into the bound String field exactly
-                    // like pad, Laghu owns all policy/state.
-                    // Absent glue = labelled plain view, no crash.
-                    let label = match arg("label").map(|a| &a.expr) {
-                        Some(Expr::Str(s)) => s.clone(),
-                        _ => "Host UI".into(),
-                    };
-                    let bind_field = match arg("bind").map(|a| &a.expr) {
-                        Some(Expr::Field(_, f)) => Some(f.clone()),
-                        _ => None,
-                    };
-                    let idx = self.event_idx; self.event_idx += 1;
-                    let cap = bind_field.as_deref().map(cap_first).unwrap_or_default();
-                    let _ = writeln!(out, "{}val {}: View = try {{ Class.forName(packageName + \".HostUiView\").getConstructor(Context::class.java, String::class.java, Function1::class.java).newInstance(this, \"{}\", {{ batch: String -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); afterEvent() }}) as View }} catch (e: Throwable) {{ android.util.Log.w(\"LaghuHostUi\", \"HostUiView absent: \" + e); View(this).apply {{ contentDescription = \"{}\" }} }}",
-                        indent, v, c_escape(&label), cap, idx, cap, c_escape(&label));
-                    self.apply_a11y(node, &v, out, indent);
-                    if self.canvas_idx > 0 {
-                        let ci = self.canvas_idx - 1;
-                        let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp(canvasHdp{})); {}Lp.topMargin = -dp(canvasHdp{}); {}.elevation = dp(8).toFloat(); {}.addView({}, {}Lp)", indent, v, ci, v, ci, v, parent, v, v);
-                    } else {
-                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(203)))", indent, parent, v);
-                    }
                 }
                 "textfield" => {
                     let hint = match arg("hint").map(|a| &a.expr) {
@@ -498,6 +462,101 @@ impl<'a> KGen<'a> {
                     let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
                     let _ = writeln!(out, "{}LaghuFacade.browserAttach(this, {})", indent, v);
                 }
+                "scene" => {
+                    // Background scene layer (0.30.0): clipped
+                    // FrameLayout; background canvas behind (the
+                    // only layer parallax moves, overscanned by the
+                    // shift so translation never reveals a gap),
+                    // foreground UI in flow over it. Scroll drives
+                    // translation only — no refresh, no idle frames.
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => "Scene".into(),
+                    };
+                    let height = match arg("height").map(|a| &a.expr) {
+                        Some(Expr::Int(n)) => *n,
+                        _ => 320,
+                    };
+                    let parallax = match arg("parallax").map(|a| &a.expr) {
+                        Some(Expr::Float(f)) => *f,
+                        Some(Expr::Int(n)) => *n as f64,
+                        _ => 0.0,
+                    };
+                    let shift = (parallax.abs() * height as f64).ceil() as i64;
+                    let bgv = self.fresh();
+                    let fgv = self.fresh();
+                    let idx = self.canvas_idx; self.canvas_idx += 1;
+                    let renderer = match arg("renderer").map(|a| &a.expr) {
+                        Some(Expr::Str(r)) if r == "hwui" => "hwui",
+                        _ => "gpu",
+                    };
+                    let _ = writeln!(out, "{}val {} = android.widget.FrameLayout(this).apply {{ clipChildren = true; clipToPadding = true; contentDescription = \"{}\" }}",
+                        indent, v, c_escape(&label));
+                    if renderer == "hwui" {
+                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this, {}.0) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{} background\" }}",
+                            indent, bgv, height, c_escape(&label));
+                    } else {
+                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes, {}.0).apply {{ contentDescription = \"{} background\" }}",
+                            indent, bgv, height, c_escape(&label));
+                    }
+                    let _ = writeln!(out, "{}{}.setCommands(nativeCanvasCommands({}), true)", indent, bgv, idx);
+                    let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, dp({})).apply {{ topMargin = -dp({}) }})",
+                        indent, v, bgv, height + 2 * shift, shift);
+                    let _ = writeln!(out, "{}canvasViews.add({})", indent, bgv);
+                    if parallax != 0.0 {
+                        let _ = writeln!(out, "{}sceneLayers.add(Triple({}, {}, dp({})))",
+                            indent, bgv, parallax, shift);
+                    }
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val cmds = nativeCanvasCommands({}); if (cmds != {}.commandsString) {{ {}.setCommands(cmds, false); viewUpdates++ }} }}",
+                        indent, idx, bgv, bgv);
+                    let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL }}", indent, fgv);
+                    let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, -1))", indent, v, fgv);
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    // Foreground children (background is child 0,
+                    // already the canvas above).
+                    let fg: Vec<UiNode> = node.children.iter().skip(1).cloned().collect();
+                    self.ui(&fg, &fgv, out, indent);
+                }
+                "sheet" | "dialog" => {
+                    // Sheet/dialog primitives (0.30.0): state-driven
+                    // overlay; open = state.<Bool> is the single
+                    // source of truth, dismissal writes it back.
+                    // Sheet anchors to the bottom, full width;
+                    // dialog centres with its label as title.
+                    let label = match arg("label").map(|a| &a.expr) {
+                        Some(Expr::Str(s)) => s.clone(),
+                        _ => if node.kind == "sheet" { "Sheet".into() } else { "Dialog".into() },
+                    };
+                    let open_field = match arg("open").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()),
+                        _ => None,
+                    };
+                    let cancelable = !matches!(arg("cancelable").map(|a| &a.expr), Some(Expr::Bool(false)));
+                    let cv = self.fresh();
+                    let dv = self.fresh();
+                    let gv = self.fresh();
+                    let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)) }}",
+                        indent, cv);
+                    let _ = writeln!(out, "{}val {} = android.app.Dialog(this).apply {{ setContentView({}); setCancelable({}); setCanceledOnTouchOutside({}) }}",
+                        indent, dv, cv, cancelable, cancelable);
+                    if node.kind == "dialog" {
+                        let _ = writeln!(out, "{}{}.setTitle(\"{}\")", indent, dv, c_escape(&label));
+                    } else {
+                        let _ = writeln!(out, "{}{}.window?.setGravity(android.view.Gravity.BOTTOM); {}.window?.setLayout(-1, -2)",
+                            indent, dv, dv);
+                    }
+                    let _ = writeln!(out, "{}var {} = false", indent, gv);
+                    if let Some(field) = &open_field {
+                        let cap = cap_first(field);
+                        let _ = writeln!(out, "{}{}.setOnDismissListener {{ if (!{} && nativeGet{}()) {{ nativeSet{}(false); persist(); refresh() }} }}",
+                            indent, dv, gv, cap, cap);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val want = nativeGet{}(); if (want && !{}.isShowing) {{ {}.show(); viewUpdates++ }} else if (!want && {}.isShowing) {{ {} = true; {}.dismiss(); {} = false; viewUpdates++ }} }}",
+                            indent, cap, dv, dv, dv, gv, dv, gv);
+                        let _ = writeln!(out, "{}if (nativeGet{}()) {}.show()", indent, cap, dv);
+                    }
+                    self.ui(&node.children, &cv, out, indent);
+                }
                 "canvas" => {
                     let label = match arg("label").map(|a| &a.expr) {
                         Some(Expr::Str(s)) => s.clone(),
@@ -507,31 +566,20 @@ impl<'a> KGen<'a> {
                         Some(Expr::Int(n)) => *n,
                         _ => 220,
                     };
-                    let cover = matches!(arg("cover").map(|a| &a.expr), Some(Expr::Bool(true)));
                     let idx = self.canvas_idx; self.canvas_idx += 1;
                     let renderer = match arg("renderer").map(|a| &a.expr) {
                         Some(Expr::Str(r)) if r == "hwui" => "hwui",
                         _ => "gpu",
                     };
                     if renderer == "hwui" {
-                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this, {}.0, {}) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{}\" }}",
-                            indent, v, height, cover, c_escape(&label));
+                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this, {}.0) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{}\" }}",
+                            indent, v, height, c_escape(&label));
                     } else {
-                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes, {}.0, {}).apply {{ contentDescription = \"{}\" }}",
-                            indent, v, height, cover, c_escape(&label));
+                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes, {}.0).apply {{ contentDescription = \"{}\" }}",
+                            indent, v, height, c_escape(&label));
                     }
                     let _ = writeln!(out, "{}{}.setCommands(nativeCanvasCommands({}), true)", indent, v, idx);
-                    // Landscape fit: the logical 360xheight box is
-                    // height-bound on a wide surface, so a fixed dp
-                    // height letterboxes the aperture tiny in the
-                    // centre (Channel 3L 0.3.4 device recording).
-                    // In landscape the canvas view grows to the
-                    // short axis (minus title/readout room); the
-                    // uniform scale then fills it, exact aspect
-                    // kept, controls below reachable by scroll.
-                    let reserve = if self.gen.fullscreen { 0 } else { 72 };
-                    let _ = writeln!(out, "{}val canvasHdp{} = if (resources.configuration.screenWidthDp > resources.configuration.screenHeightDp) maxOf({}, resources.configuration.screenHeightDp - {}) else {}", indent, idx, height, reserve, height);
-                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(canvasHdp{})))", indent, parent, v, idx);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
                     let _ = writeln!(out, "{}canvasViews.add({})", indent, v);
                     // Retained + damage: only a changed display list
                     // invalidates, and only the changed commands' bounds.
@@ -615,210 +663,6 @@ object LaghuExtFrames {
 }
 "##;
 
-// Pointer pad (seam 0.4): host delivers one batch per MotionEvent
-// (Android already coalesces moves to vsync; historical samples are
-// included, hist=1). Batch = header line of scaled-integer tokens
-// (milli-units: normalised coords/pressure/size, pinch scale where
-// 1000 = gesture-start span) plus one sample line per pointer
-// sample: s id=<id> phase=<down|move|up|cancel> x= y= p= sz= t=
-// hist=<0|1>. Laghu derives gestures as pure functions over the
-// header (fieldInt); the host computes only raw geometry summary
-// (span/travel/drag), never policy (no tap/pinch thresholds here).
-// Energy: the view invalidates only on touch events; no frame
-// callback, no polling. draws/batches/samples counters make idle
-// cost provable via pointerStats. Cancel clears every pointer:
-// nothing can stick. Rotation/process death clears the view and
-// with it all transient pointer state (never persisted: the UI
-// glue clears the bound field after the handler, before persist).
-pub(crate) const PAD_VIEW: &str = r##"
-object LaghuPadStats {
-    @Volatile var batches = 0L
-    @Volatile var samples = 0L
-    @Volatile var draws = 0L
-    @Volatile var activePointers = 0
-    @Volatile var lastBatchSamples = 0
-    @Volatile var lastPhase: String = "none"
-    fun stats(): String = "pad batches=" + batches + " samples=" + samples +
-        " draws=" + draws + " activePointers=" + activePointers +
-        " lastBatchSamples=" + lastBatchSamples + " lastPhase=" + lastPhase +
-        " idle=event-driven(no frame callback; draws move only on touch)"
-}
-class LaghuPadView(context: Context, private val padLabel: String,
-                   private val overlay: Boolean = false,
-                   private val onBatch: (String) -> Unit) : View(context) {
-    private val bgPaint = android.graphics.Paint().apply { color = 0xFF20242C.toInt() }
-    private val dotPaint = android.graphics.Paint().apply {
-        color = 0xFF7FD4FF.toInt(); isAntiAlias = true
-    }
-    private val textPaint = android.graphics.Paint().apply {
-        color = 0xFFD8DEE9.toInt(); textSize = 36f; isAntiAlias = true
-    }
-    private val pointers = LinkedHashMap<Int, FloatArray>()
-    private var gestureStartMs = 0L
-    private var startCx = 0f
-    private var startCy = 0f
-    private var maxPointers = 0
-    private var travelPx = 0f
-    private var pinchStartSpan = 0f
-    init {
-        contentDescription = padLabel
-        isFocusable = true
-        isClickable = true
-    }
-    override fun onDraw(canvas: android.graphics.Canvas) {
-        super.onDraw(canvas)
-        LaghuPadStats.draws++
-        if (!overlay) {
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-            canvas.drawText(padLabel, 24f, 48f, textPaint)
-        }
-        for ((_, pos) in pointers) {
-            canvas.drawCircle(pos[0], pos[1], 42f, dotPaint)
-        }
-    }
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
-    }
-    private fun milli(v: Float, extent: Int): Int =
-        if (extent <= 0) 0 else (v / extent * 1000f).toInt().coerceIn(0, 1000)
-    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
-        parent?.requestDisallowInterceptTouchEvent(true)
-        val action = ev.actionMasked
-        val phase = when (action) {
-            android.view.MotionEvent.ACTION_DOWN -> "down"
-            android.view.MotionEvent.ACTION_POINTER_DOWN -> "pointerDown"
-            android.view.MotionEvent.ACTION_MOVE -> "move"
-            android.view.MotionEvent.ACTION_POINTER_UP -> "pointerUp"
-            android.view.MotionEvent.ACTION_UP -> "up"
-            android.view.MotionEvent.ACTION_CANCEL -> "cancel"
-            else -> "other"
-        }
-        if (action == android.view.MotionEvent.ACTION_DOWN) {
-            pointers.clear()
-            gestureStartMs = ev.eventTime
-            startCx = ev.getX(0); startCy = ev.getY(0)
-            maxPointers = 1; travelPx = 0f; pinchStartSpan = 0f
-        }
-        val lines = StringBuilder()
-        var sampleCount = 0
-        var histCount = 0
-        // Historical samples first (batched by Android between vsyncs).
-        if (action == android.view.MotionEvent.ACTION_MOVE) {
-            for (h in 0 until ev.historySize) {
-                for (i in 0 until ev.pointerCount) {
-                    lines.append("\ns id=").append(ev.getPointerId(i))
-                        .append(" phase=move")
-                        .append(" x=").append(milli(ev.getHistoricalX(i, h), width))
-                        .append(" y=").append(milli(ev.getHistoricalY(i, h), height))
-                        .append(" p=").append((ev.getHistoricalPressure(i, h) * 1000f).toInt())
-                        .append(" sz=").append((ev.getHistoricalSize(i, h) * 1000f).toInt())
-                        .append(" t=").append(ev.getHistoricalEventTime(h))
-                        .append(" hist=1")
-                    sampleCount++; histCount++
-                }
-            }
-        }
-        val actionIndex = ev.actionIndex
-        for (i in 0 until ev.pointerCount) {
-            val id = ev.getPointerId(i)
-            val x = ev.getX(i); val y = ev.getY(i)
-            val samplePhase = when {
-                action == android.view.MotionEvent.ACTION_CANCEL -> "cancel"
-                i == actionIndex && (action == android.view.MotionEvent.ACTION_DOWN ||
-                    action == android.view.MotionEvent.ACTION_POINTER_DOWN) -> "down"
-                i == actionIndex && (action == android.view.MotionEvent.ACTION_UP ||
-                    action == android.view.MotionEvent.ACTION_POINTER_UP) -> "up"
-                else -> "move"
-            }
-            lines.append("\ns id=").append(id)
-                .append(" phase=").append(samplePhase)
-                .append(" x=").append(milli(x, width))
-                .append(" y=").append(milli(y, height))
-                .append(" p=").append((ev.getPressure(i) * 1000f).toInt())
-                .append(" sz=").append((ev.getSize(i) * 1000f).toInt())
-                .append(" t=").append(ev.eventTime)
-                .append(" hist=0")
-            sampleCount++
-            if (samplePhase == "up" || samplePhase == "cancel") {
-                pointers.remove(id)
-            } else {
-                pointers[id] = floatArrayOf(x, y)
-            }
-        }
-        if (action == android.view.MotionEvent.ACTION_CANCEL) pointers.clear()
-        val active = pointers.size
-        if (active > maxPointers) maxPointers = active
-        if (ev.pointerCount > maxPointers &&
-            action != android.view.MotionEvent.ACTION_UP &&
-            action != android.view.MotionEvent.ACTION_CANCEL) {
-            maxPointers = ev.pointerCount
-        }
-        // Raw geometry summary (no policy thresholds host-side).
-        var cx = 0f; var cy = 0f
-        for ((_, pos) in pointers) { cx += pos[0]; cy += pos[1] }
-        if (active > 0) { cx /= active; cy /= active }
-        // Ended geometry from the EVENT centroid: on ACTION_UP
-        // the lifting pointer has already left the active map,
-        // so drag from active pointers is always 0 and an ended
-        // swipe could never fire (Channel 3L 0.3.0 device defect:
-        // swipe up/down changed no channels). The event still
-        // carries the lifting pointer's final position.
-        var evDragCx = cx; var evDragCy = cy
-        if (active == 0 && ev.pointerCount > 0) {
-            var ex = 0f; var ey = 0f
-            for (i in 0 until ev.pointerCount) { ex += ev.getX(i); ey += ev.getY(i) }
-            evDragCx = ex / ev.pointerCount; evDragCy = ey / ev.pointerCount
-        }
-        val dragDx = evDragCx - startCx
-        val dragDy = evDragCy - startCy
-        val travel = kotlin.math.hypot(dragDx, dragDy)
-        if (maxPointers == 1 && travel > travelPx) travelPx = travel
-        var span = 0f
-        if (active >= 2) {
-            val pts = pointers.values.toList()
-            span = kotlin.math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1])
-            if (pinchStartSpan <= 0f) pinchStartSpan = span
-        }
-        val pinchMilli = if (pinchStartSpan > 0f && span > 0f) {
-            (span / pinchStartSpan * 1000f).toInt()
-        } else 0
-        val ended = action == android.view.MotionEvent.ACTION_UP ||
-            action == android.view.MotionEvent.ACTION_CANCEL
-        val header = "pad batch=" + (LaghuPadStats.batches + 1) +
-            " phase=" + phase +
-            " pointers=" + active +
-            " maxPointers=" + maxPointers +
-            " samples=" + sampleCount +
-            " hist=" + histCount +
-            " pinchMilli=" + pinchMilli +
-            " spanMilli=" + milli(span, width) +
-            " dragDxMilli=" + (if (width > 0) (dragDx / width * 1000f).toInt() else 0) +
-            " dragDyMilli=" + (if (height > 0) (dragDy / height * 1000f).toInt() else 0) +
-            " travelMilli=" + milli(travelPx, width) +
-            " endXMilli=" + milli(evDragCx, width) +
-            " endYMilli=" + milli(evDragCy, height) +
-            " gestureMs=" + (ev.eventTime - gestureStartMs) +
-            " ended=" + (if (ended) 1 else 0) +
-            " cancelled=" + (if (action == android.view.MotionEvent.ACTION_CANCEL) 1 else 0) +
-            " t=" + ev.eventTime
-        LaghuPadStats.batches++
-        LaghuPadStats.samples += sampleCount
-        LaghuPadStats.activePointers = active
-        LaghuPadStats.lastBatchSamples = sampleCount
-        LaghuPadStats.lastPhase = phase
-        onBatch(header + lines.toString())
-        if (ended) {
-            pointers.clear()
-            maxPointers = 0; travelPx = 0f; pinchStartSpan = 0f
-            LaghuPadStats.activePointers = 0
-        }
-        invalidate()
-        return true
-    }
-}
-"##;
-
 pub(crate) const CANVAS_VIEW: &str = r##"
 // Own GPU pipeline (Phase 5, 0.25.0): GLES display-list renderer
 // behind the existing canvas element. Decision spike (recorded in
@@ -833,15 +677,15 @@ pub(crate) const CANVAS_VIEW: &str = r##"
 // aware: atlas/vertex/cache caps derive from frameAllocBudgetBytes.
 class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                       private val budgetBytes: Long = 262144L,
-                      private val logicalHeight: Double = 220.0,
-                      private val cover: Boolean = false) :
+                      private val logicalHeight: Double = 220.0) :
     android.opengl.GLSurfaceView(context), android.opengl.GLSurfaceView.Renderer {
     var commandsString: String = ""
         private set
     private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(16),
                       var color: String = "", var color2: String = "",
                       var gradient: Boolean = false, var stroke: Boolean = false,
-                      var text: String = "")
+                      var text: String = "", var font: String = "-",
+                      var bg: String = "-")
     // No Cmd pool in the GL canvas: published command lists are read
     // on the GL thread while setCommands runs on the UI thread, so a
     // recycled Cmd would be mutated under an in-flight draw (torn
@@ -950,10 +794,15 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             "text" -> { c.kind = "text"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
                 c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
                 c.text = p.drop(5).joinToString("\t") }
+            "mtext" -> { c.kind = "mtext"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
+                c.color = p.getOrElse(4) { "white" }; c.nums[3]=d(5); c.nums[4]=d(6)
+                c.nums[5]=d(7); c.nums[6]=d(8); c.font = p.getOrElse(9) { "-" }
+                c.nums[7]=d(10); c.nums[8]=d(11); c.bg = p.getOrElse(12) { "-" }
+                c.color2 = ""; c.gradient = false; c.stroke = false
+                c.text = p.drop(13).joinToString("\t") }
+            "layer" -> { c.kind = "layer"; c.nums[0]=d(1); c.nums[1]=d(2); c.color=""; c.text="" }
+            "endlayer" -> { c.kind = "endlayer"; c.color=""; c.text="" }
             "crt" -> { c.kind = "crt"; c.nums[0] = d(1); c.color = ""; c.text = "" }
-            "image" -> { c.kind = "image"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4)
-                c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false
-                c.text = p.getOrElse(5) { "" } }
             "extframe" -> { c.kind = "extframe"
                 for (i in 0..12) c.nums[i] = d(i + 1)
                 c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false; c.text = "" }
@@ -964,7 +813,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     // Logical 360 x logicalHeight space, uniform scale, centred:
     // a circle stays round at any declared height (Clock 0.1.1 dial
     // was a tall ellipse under the old fixed 360x220 stretch).
-    private fun sScale() = if (cover) maxOf(width / 360.0, height / logicalHeight) else minOf(width / 360.0, height / logicalHeight)
+    private fun sScale() = minOf(width / 360.0, height / logicalHeight)
     private fun sx(x: Double) = ((width - 360.0 * sScale()) / 2.0 + x * sScale()).toFloat()
     private fun sy(y: Double) = ((height - logicalHeight * sScale()) / 2.0 + y * sScale()).toFloat()
     private fun boundsPx(c: Cmd): Rect {
@@ -976,10 +825,12 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                              sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
             "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
                            maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
-            "image" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1]).toInt(),
-                            sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[3]).toInt())
             "extframe" -> Rect(sx(c.nums[2]).toInt(), sy(c.nums[3]).toInt(),
                                sx(c.nums[2] + c.nums[4]).toInt(), sy(c.nums[3] + c.nums[5]).toInt())
+            "mtext" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
+                         sx(c.nums[0] + maxOf(c.nums[3], c.text.length * c.nums[2] * 0.7)).toInt(),
+                         sy(c.nums[1] + c.nums[2] * maxOf(1.0, c.nums[6])).toInt())
+            "layer", "endlayer" -> Rect(0, 0, width, height)
             else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
                          sx(c.nums[0] + c.text.length * c.nums[2] * 0.7).toInt(), sy(c.nums[1]).toInt())
         }
@@ -1003,7 +854,16 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         "orange" -> floatArrayOf(240/255f, 140/255f, 60/255f, 1f)
         "pink" -> floatArrayOf(240/255f, 120/255f, 180/255f, 1f)
         "cyan" -> floatArrayOf(80/255f, 220/255f, 220/255f, 1f)
-        else -> floatArrayOf(0f, 128/255f, 128/255f, 1f)
+        else -> {
+            val h = name.removePrefix("#")
+            val v = h.toLongOrNull(16)
+            if (v != null && h.length == 6) floatArrayOf(
+                ((v shr 16) and 255) / 255f, ((v shr 8) and 255) / 255f, (v and 255) / 255f, 1f)
+            else if (v != null && h.length == 8) floatArrayOf(
+                ((v shr 16) and 255) / 255f, ((v shr 8) and 255) / 255f, (v and 255) / 255f,
+                ((v shr 24) and 255) / 255f)
+            else floatArrayOf(0f, 128/255f, 128/255f, 1f)
+        }
     }
     // ---- GL resources (GL thread only) ----
     private var prog = 0; private var aPos = 0; private var aCol = 0; private var aUv = 0
@@ -1019,34 +879,9 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         if (ok[0] == 0) { gpuError = "shader:" + android.opengl.GLES20.glGetShaderInfoLog(s).take(120).replace(' ', '_'); return 0 }
         return s
     }
-    private val imageTex = HashMap<String, Int>()
-    private fun assetTexture(name: String): Int {
-        imageTex[name]?.let { return it }
-        val bmp = try {
-            context.assets.open(name).use { android.graphics.BitmapFactory.decodeStream(it) }
-        } catch (e: Throwable) { null }
-        if (bmp == null) { imageTex[name] = 0; return 0 }
-        val ids = IntArray(1)
-        android.opengl.GLES20.glGenTextures(1, ids, 0)
-        android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, ids[0])
-        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
-            android.opengl.GLES20.GL_TEXTURE_MIN_FILTER, android.opengl.GLES20.GL_LINEAR)
-        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
-            android.opengl.GLES20.GL_TEXTURE_MAG_FILTER, android.opengl.GLES20.GL_LINEAR)
-        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
-            android.opengl.GLES20.GL_TEXTURE_WRAP_S, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
-        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
-            android.opengl.GLES20.GL_TEXTURE_WRAP_T, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
-        android.opengl.GLUtils.texImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-        bmp.recycle()
-        imageTex[name] = ids[0]
-        return ids[0]
-    }
     private fun deleteGlResources() {
         for ((_, v) in atlas) android.opengl.GLES20.glDeleteTextures(1, intArrayOf(v[0]), 0)
         atlas.clear()
-        for ((_, v) in imageTex) if (v != 0) android.opengl.GLES20.glDeleteTextures(1, intArrayOf(v), 0)
-        imageTex.clear()
     }
     override fun onSurfaceCreated(gl: javax.microedition.khronos.opengles.GL10?,
                                   cfg: javax.microedition.khronos.egl.EGLConfig?) {
@@ -1066,8 +901,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             "precision mediump float; varying mediump vec4 vCol; varying mediump vec2 vUv;" +
             "uniform sampler2D uTex; uniform float uUseTex; uniform mediump float uCrt; uniform vec2 uRes;" +
             "void main(){ vec4 c = vCol;" +
-            " if (uUseTex > 1.5) { vec4 t = texture2D(uTex, vUv); c = vec4(t.rgb * vCol.rgb, vCol.a * t.a); }" +
-            " else if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
+            " if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
             " float f = floor(uCrt + 0.5);" +
             " if (f > 0.5) { vec2 px = gl_FragCoord.xy;" +
             "   if (mod(f, 2.0) > 0.5) c.rgb *= 0.72 + 0.28 * step(1.0, mod(px.y, 3.0));" + // scanlines
@@ -1104,8 +938,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                 "precision mediump float; varying mediump vec4 vCol; varying mediump vec2 vUv;" +
                 "uniform sampler2D uTex; uniform float uUseTex;" +
                 "void main(){ vec4 c = vCol;" +
-                " if (uUseTex > 1.5) { vec4 t = texture2D(uTex, vUv); c = vec4(t.rgb * vCol.rgb, vCol.a * t.a); }" +
-            " else if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
+                " if (uUseTex > 0.5) { vec4 t = texture2D(uTex, vUv); c = vec4(vCol.rgb, vCol.a * t.a); }" +
                 " gl_FragColor = c; }")
             shaderFallback = linkProgram(svs, sfs)
             gpuOk = shaderFallback
@@ -1126,20 +959,37 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         android.opengl.GLES20.glViewport(0, 0, surfW, surfH)
         extRecoverIfNeeded()
     }
-    private fun gScale() = if (cover) maxOf(surfW / 360.0, surfH / logicalHeight) else minOf(surfW / 360.0, surfH / logicalHeight)
+    private fun gScale() = minOf(surfW / 360.0, surfH / logicalHeight)
     private fun ndcX(x: Double) = (((surfW - 360.0 * gScale()) / 2.0 + x * gScale()) / surfW * 2.0 - 1.0).toFloat()
     private fun ndcY(y: Double) = (1.0 - ((surfH - logicalHeight * gScale()) / 2.0 + y * gScale()) / surfH * 2.0).toFloat()
-    private fun textTexture(text: String, sizePx: Float): IntArray {
-        val key = text + "|" + sizePx.toInt()
+    private fun textTexture(text: String, sizePx: Float): IntArray =
+        textTextureMeasured(text, sizePx, 0f, 0, false, 1, "-")
+    // Measured canvas text (0.30.0 F2/F3): Paint measures with the
+    // declared font role at the (font-scaled) size; LaghuText.layout
+    // ellipsizes/wraps to maxWidthPx and caps lines; the bitmap is
+    // exactly the measured bounds, so text cannot run outside its
+    // declared rect. Atlas key carries every measurement input.
+    private fun textTextureMeasured(text: String, sizePx: Float, maxWidthPx: Float,
+                                    ellipsize: Int, wrap: Boolean, maxLines: Int,
+                                    font: String): IntArray {
+        val key = text + "|" + sizePx.toInt() + "|" + maxWidthPx.toInt() + "|" +
+            ellipsize + "|" + wrap + "|" + maxLines + "|" + font
         atlas[key]?.let { return it }
         if (atlas.size > 64) deleteGlResources()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.color = Color.WHITE; paint.textSize = sizePx
-        val w = minOf(atlasCapPx, maxOf(1, paint.measureText(text).toInt() + 4))
-        val h = minOf(atlasCapPx, maxOf(1, (sizePx * 1.4f).toInt()))
+        LaghuFonts.apply(paint, font)
+        val lines = LaghuText.layout(paint, text, maxWidthPx, wrap, maxLines, ellipsize)
+        val lineH = sizePx * 1.25f
+        val measuredW = lines.maxOfOrNull { paint.measureText(it) } ?: 0f
+        val w = minOf(atlasCapPx, maxOf(1, measuredW.toInt() + 4))
+        val h = minOf(atlasCapPx, maxOf(1, (lineH * lines.size + sizePx * 0.3f).toInt()))
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
-        cv.drawText(text, 2f, sizePx, paint)
+        if (maxWidthPx > 0f) cv.clipRect(0f, 0f, minOf(maxWidthPx + 4f, w.toFloat()), h.toFloat())
+        lines.forEachIndexed { i, line ->
+            cv.drawText(line, 2f, sizePx + i * lineH, paint)
+        }
         val ids = IntArray(1)
         android.opengl.GLES20.glGenTextures(1, ids, 0)
         android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, ids[0])
@@ -1190,8 +1040,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     private val extDrawRing = DoubleArray(120)
     private var extDrawIdx = 0
     private var extDrawCount = 0
-    private val extGridCols = 40
-    private val extGridRows = 30
+    private val extGridCols = 20
+    private val extGridRows = 15
     private val extVertBuffer: java.nio.FloatBuffer =
         java.nio.ByteBuffer.allocateDirect(extGridCols * extGridRows * 6 * 4 * 4)
             .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
@@ -1340,17 +1190,9 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             "attribute vec2 aLocal; attribute vec2 aUv;" +
             "uniform mat4 uTexMatrix; uniform vec2 uCentre; uniform vec2 uHalf;" +
             "uniform float uCoeff; varying mediump vec2 vUv; varying mediump vec2 vLocal;" +
-            // Cylindrical Trinitron warp (original BedroomRenderer
-            // 0.2.36): inverse warp in UV, edges/corners exact,
-            // centre magnified; ax=curv*0.26, ay=curv*0.20,
-            // cross terms 0.35/0.28. Position stays the aperture
-            // rect (no spherical barrel shrink/black corners).
-            "void main(){ float ax = uCoeff * 0.26; float ay = uCoeff * 0.20;" +
-            " vec2 warped = vec2(aLocal.x * (1.0 - ax * (1.0 - aLocal.x * aLocal.x) * (1.0 - 0.35 * aLocal.y * aLocal.y))," +
-            " aLocal.y * (1.0 - ay * (1.0 - aLocal.y * aLocal.y) * (1.0 - 0.28 * aLocal.x * aLocal.x)));" +
-            " gl_Position = vec4(uCentre + aLocal * uHalf, 0.0, 1.0);" +
-            " vec2 uvC = aUv - 0.5; vec2 ratio = vec2(abs(aLocal.x) > 0.001 ? warped.x / aLocal.x : 1.0 - ax, abs(aLocal.y) > 0.001 ? warped.y / aLocal.y : 1.0 - ay); vec2 uvW = uvC * ratio;" +
-            " vUv = (uTexMatrix * vec4(uvW + 0.5, 0.0, 1.0)).xy; vLocal = aLocal; }")
+            "void main(){ vec2 local = aLocal * (1.0 - uCoeff * dot(aLocal, aLocal));" +
+            " gl_Position = vec4(uCentre + local * uHalf, 0.0, 1.0);" +
+            " vUv = (uTexMatrix * vec4(aUv, 0.0, 1.0)).xy; vLocal = aLocal; }")
         val fs = compile(android.opengl.GLES20.GL_FRAGMENT_SHADER,
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float; varying mediump vec2 vUv; varying mediump vec2 vLocal;" +
@@ -1412,10 +1254,6 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     private fun drawExtOes(c: Cmd): Boolean {
         val st = extSurfaceTexture ?: return false
         if (extProg == 0 || c.nums[1].toInt() == 0) return false
-        // Never ghost: while a producer switch is stale or the
-        // attached kind is not the commanded kind, blank glass.
-        if (extProducerSurfaceStale) return false
-        if (extAttachedKind != c.nums[1].toInt()) return false
         if (extFramePending) {
             try {
                 st.updateTexImage()
@@ -1481,7 +1319,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         val hy = (ndcY(y) - ndcY(y + h)) / 2.0f
         android.opengl.GLES20.glUniform2f(extUCentre, cx, cy)
         android.opengl.GLES20.glUniform2f(extUHalf, hx, hy)
-        android.opengl.GLES20.glUniform1f(extUCoeff, curv.toFloat())
+        android.opengl.GLES20.glUniform1f(extUCoeff, (curv * 0.14).toFloat())
         android.opengl.GLES20.glUniform1f(extUScan, scan.toFloat())
         android.opengl.GLES20.glUniform1f(extUVig, vig.toFloat())
         buf.position(0)
@@ -1523,9 +1361,12 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         android.opengl.GLES20.glUniform1i(uTex, 0)
         // Interleaved vertex stream: x,y,r,g,b,a,u,v (8 floats).
         val verts = ArrayList<Float>(4096)
+        // Clipped parallax layer state (0.30.0 F1): dy translates
+        // layer children; glScissor clips to the canvas bounds.
+        var layerDy = 0.0
         fun v(x: Double, y: Double, col: FloatArray, u: Float = 0f, vv: Float = 0f) {
             if (verts.size / 8 >= vertexCap) return
-            verts.add(ndcX(x)); verts.add(ndcY(y))
+            verts.add(ndcX(x)); verts.add(ndcY(y + layerDy))
             verts.add(col[0]); verts.add(col[1]); verts.add(col[2]); verts.add(col[3])
             verts.add(u); verts.add(vv)
         }
@@ -1534,14 +1375,14 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             v(x0, y0, cTop); v(x1, y0, cTop); v(x0, y1, cBot)
             v(x1, y0, cTop); v(x1, y1, cBot); v(x0, y1, cBot)
         }
-        fun flush(texMode: Int, texId: Int = 0) {
+        fun flush(useTex: Boolean, texId: Int = 0) {
             if (verts.isEmpty()) return
             val arr = FloatArray(verts.size) { verts[it] }
             val buf = java.nio.ByteBuffer.allocateDirect(arr.size * 4)
                 .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
             buf.put(arr); buf.position(0)
-            android.opengl.GLES20.glUniform1f(uUseTex, texMode.toFloat())
-            if (texMode != 0) {
+            android.opengl.GLES20.glUniform1f(uUseTex, if (useTex) 1f else 0f)
+            if (useTex) {
                 android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
                 android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, texId)
             }
@@ -1561,6 +1402,21 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
             val col = colorOf(c.color)
             val col2 = if (c.gradient) colorOf(c.color2) else col
             when (c.kind) {
+                "layer" -> {
+                    flush(false)
+                    layerDy = -c.nums[1] * c.nums[0]
+                    val scX = ((surfW - 360.0 * gScale()) / 2.0).toInt().coerceAtLeast(0)
+                    val scY = ((surfH - logicalHeight * gScale()) / 2.0).toInt().coerceAtLeast(0)
+                    android.opengl.GLES20.glEnable(android.opengl.GLES20.GL_SCISSOR_TEST)
+                    android.opengl.GLES20.glScissor(scX, scY,
+                        (360.0 * gScale()).toInt().coerceAtMost(surfW),
+                        (logicalHeight * gScale()).toInt().coerceAtMost(surfH))
+                }
+                "endlayer" -> {
+                    flush(false)
+                    layerDy = 0.0
+                    android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_SCISSOR_TEST)
+                }
                 "rect" -> {
                     val x = c.nums[0]; val y = c.nums[1]; val w = c.nums[2]; val h = c.nums[3]
                     if (c.stroke) {
@@ -1600,7 +1456,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                     v(x1 + px, y1 + py, col); v(x1 - px, y1 - py, col); v(x0 - px, y0 - py, col)
                 }
                 "text" -> {
-                    flush(0)
+                    flush(false)
                     val sizePx = (c.nums[2] * gScale()).toFloat().coerceAtLeast(8f)
                     val tex = textTexture(c.text, sizePx)
                     val wLogical = tex[1].toDouble() / gScale()
@@ -1610,24 +1466,39 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                     v(x, yTop + hLogical, col, 0f, 1f)
                     v(x + wLogical, yTop, col, 1f, 0f); v(x + wLogical, yTop + hLogical, col, 1f, 1f)
                     v(x, yTop + hLogical, col, 0f, 1f)
-                    flush(1, tex[0])
+                    flush(true, tex[0])
                 }
-                "image" -> {
-                    flush(0)
-                    val texId = assetTexture(c.text)
-                    if (texId != 0) {
-                        val white = floatArrayOf(1f, 1f, 1f, 1f)
-                        val x0 = c.nums[0]; val y0 = c.nums[1]
-                        val x1 = x0 + c.nums[2]; val y1 = y0 + c.nums[3]
-                        v(x0, y0, white, 0f, 0f); v(x1, y0, white, 1f, 0f)
-                        v(x0, y1, white, 0f, 1f)
-                        v(x1, y0, white, 1f, 0f); v(x1, y1, white, 1f, 1f)
-                        v(x0, y1, white, 0f, 1f)
-                        flush(2, texId)
+                "mtext" -> {
+                    flush(false)
+                    val fontScale = if (c.nums[7] > 0.5)
+                        resources.configuration.fontScale.toDouble() else 1.0
+                    val sizePx = (c.nums[2] * gScale() * fontScale).toFloat().coerceAtLeast(8f)
+                    val maxWPx = (c.nums[3] * gScale()).toFloat()
+                    val tex = textTextureMeasured(c.text, sizePx, maxWPx,
+                        c.nums[4].toInt(), c.nums[5] > 0.5, c.nums[6].toInt(), c.font)
+                    val wLogical = tex[1].toDouble() / gScale()
+                    val hLogical = tex[2].toDouble() / gScale()
+                    val alignOff = when (c.nums[8].toInt()) {
+                        1 -> maxOf(0.0, (c.nums[3] - wLogical) / 2.0)
+                        2 -> maxOf(0.0, c.nums[3] - wLogical)
+                        else -> 0.0
                     }
+                    val x = c.nums[0] + alignOff
+                    val yTop = c.nums[1] - c.nums[2] * fontScale
+                    if (c.bg != "-") {
+                        val bgCol = colorOf(c.bg)
+                        quad(c.nums[0], yTop, c.nums[0] + maxOf(c.nums[3], wLogical),
+                             yTop + hLogical, bgCol, bgCol)
+                        flush(false)
+                    }
+                    v(x, yTop, col, 0f, 0f); v(x + wLogical, yTop, col, 1f, 0f)
+                    v(x, yTop + hLogical, col, 0f, 1f)
+                    v(x + wLogical, yTop, col, 1f, 0f); v(x + wLogical, yTop + hLogical, col, 1f, 1f)
+                    v(x, yTop + hLogical, col, 0f, 1f)
+                    flush(true, tex[0])
                 }
                 "extframe" -> {
-                    flush(0)
+                    flush(false)
                     extApertureW = (c.nums[4] * gScale()).toInt()
                     extApertureH = (c.nums[5] * gScale()).toInt()
                     if (!drawExtOes(c)) {
@@ -1636,20 +1507,20 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                         val glass = floatArrayOf(16/255f, 20/255f, 24/255f, 1f)
                         quad(c.nums[2], c.nums[3], c.nums[2] + c.nums[4],
                              c.nums[3] + c.nums[5], glass, glass)
-                        flush(0)
+                        flush(false)
                     }
                 }
                 else -> {}
             }
         }
-        flush(0)
+        flush(false)
         drawFrames++
         recordDrawMs((System.nanoTime() - t0) / 1_000_000.0)
     }
 }
 
 
-class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 220.0, private val cover: Boolean = false, private val onDamage: (Double) -> Unit) : View(context) {
+class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 220.0, private val onDamage: (Double) -> Unit) : View(context) {
     fun stats(): String = "renderer=AndroidCanvasHWUI(fallback) poolReused=" + poolReused + " poolAllocated=" + poolAllocated
     var commandsString: String = ""
         private set
@@ -1659,7 +1530,8 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
     private class Cmd(var kind: String = "", val nums: DoubleArray = DoubleArray(16),
                       var color: String = "", var color2: String = "",
                       var gradient: Boolean = false, var stroke: Boolean = false,
-                      var text: String = "")
+                      var text: String = "", var font: String = "-",
+                      var bg: String = "-")
     private val cmdPool = ArrayList<Cmd>()
     private var cmds: List<Cmd> = emptyList()
     private var cmdLines: List<String> = emptyList()
@@ -1723,9 +1595,14 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
             "text" -> { c.kind = "text"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
                 c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
                 c.text = p.drop(5).joinToString("\t") }
-            "image" -> { c.kind = "image"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4)
-                c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false
-                c.text = p.getOrElse(5) { "" } }
+            "mtext" -> { c.kind = "mtext"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
+                c.color = p.getOrElse(4) { "white" }; c.nums[3]=d(5); c.nums[4]=d(6)
+                c.nums[5]=d(7); c.nums[6]=d(8); c.font = p.getOrElse(9) { "-" }
+                c.nums[7]=d(10); c.nums[8]=d(11); c.bg = p.getOrElse(12) { "-" }
+                c.color2 = ""; c.gradient = false; c.stroke = false
+                c.text = p.drop(13).joinToString("\t") }
+            "layer" -> { c.kind = "layer"; c.nums[0]=d(1); c.nums[1]=d(2); c.color=""; c.text="" }
+            "endlayer" -> { c.kind = "endlayer"; c.color=""; c.text="" }
             "extframe" -> { c.kind = "extframe"
                 for (i in 0..12) c.nums[i] = d(i + 1)
                 c.color = ""; c.text = "" }
@@ -1740,7 +1617,7 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
     }
 
     // Logical 360 x logicalHeight space, uniform scale, centred.
-    private fun sScale() = if (cover) maxOf(width / 360.0, height / logicalHeight) else minOf(width / 360.0, height / logicalHeight)
+    private fun sScale() = minOf(width / 360.0, height / logicalHeight)
     private fun sx(x: Double) = ((width - 360.0 * sScale()) / 2.0 + x * sScale()).toFloat()
     private fun sy(y: Double) = ((height - logicalHeight * sScale()) / 2.0 + y * sScale()).toFloat()
 
@@ -1753,10 +1630,12 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
                              sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
             "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
                            maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
-            "image" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1]).toInt(),
-                            sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[3]).toInt())
             "extframe" -> Rect(sx(c.nums[2]).toInt(), sy(c.nums[3]).toInt(),
                                sx(c.nums[2] + c.nums[4]).toInt(), sy(c.nums[3] + c.nums[5]).toInt())
+            "mtext" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
+                         sx(c.nums[0] + maxOf(c.nums[3], c.text.length * c.nums[2] * 0.7)).toInt(),
+                         sy(c.nums[1] + c.nums[2] * maxOf(1.0, c.nums[6])).toInt())
+            "layer", "endlayer" -> Rect(0, 0, width, height)
             else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
                          sx(c.nums[0] + c.text.length * c.nums[2] * 0.7).toInt(), sy(c.nums[1]).toInt())
         }
@@ -1774,48 +1653,89 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
         "white" -> Color.WHITE; "black" -> Color.BLACK
         "gray" -> Color.rgb(140, 140, 140); "orange" -> Color.rgb(240, 140, 60)
         "pink" -> Color.rgb(240, 120, 180); "cyan" -> Color.rgb(80, 220, 220)
-        else -> Color.rgb(0, 128, 128)
+        else -> try { Color.parseColor(if (name.startsWith("#")) name else "#$name") }
+            catch (e: Exception) { Color.rgb(0, 128, 128) }
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        var layerDy = 0.0
+        var layerSaved = false
         for (c in cmds) {
             paint.shader = null
             paint.color = colorOf(c.color)
             paint.style = if (c.stroke) Paint.Style.STROKE else Paint.Style.FILL
             paint.strokeWidth = 2f * resources.displayMetrics.density
             when (c.kind) {
+                "layer" -> {
+                    // Clipped parallax layer (0.30.0 F1).
+                    canvas.save(); layerSaved = true
+                    canvas.clipRect(sx(0.0), sy(0.0), sx(360.0), sy(logicalHeight))
+                    layerDy = -c.nums[1] * c.nums[0]
+                }
+                "endlayer" -> {
+                    if (layerSaved) { canvas.restore(); layerSaved = false }
+                    layerDy = 0.0
+                }
                 "rect" -> {
-                    val l = sx(c.nums[0]); val t = sy(c.nums[1])
-                    val r = sx(c.nums[0] + c.nums[2]); val b = sy(c.nums[1] + c.nums[3])
+                    val l = sx(c.nums[0]); val t = sy(c.nums[1] + layerDy)
+                    val r = sx(c.nums[0] + c.nums[2]); val b = sy(c.nums[1] + c.nums[3] + layerDy)
                     if (c.gradient) paint.shader = gradient(l, t, r, b, c.color, c.color2)
                     canvas.drawRect(l, t, r, b, paint)
                 }
                 "circle" -> {
-                    val cx = sx(c.nums[0]); val cy = sy(c.nums[1]); val rad = sy(c.nums[2])
+                    val cx = sx(c.nums[0]); val cy = sy(c.nums[1] + layerDy); val rad = (c.nums[2] * sScale()).toFloat()
                     if (c.gradient) paint.shader = gradient(cx - rad, cy - rad, cx + rad, cy + rad, c.color, c.color2)
                     canvas.drawCircle(cx, cy, rad, paint)
                 }
                 "line" -> {
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = c.nums[4].toFloat() * resources.displayMetrics.density
-                    canvas.drawLine(sx(c.nums[0]), sy(c.nums[1]), sx(c.nums[2]), sy(c.nums[3]), paint)
+                    canvas.drawLine(sx(c.nums[0]), sy(c.nums[1] + layerDy), sx(c.nums[2]), sy(c.nums[3] + layerDy), paint)
                 }
                 "text" -> {
                     paint.style = Paint.Style.FILL
                     paint.textSize = (c.nums[2] * sScale()).toFloat()
-                    canvas.drawText(c.text, sx(c.nums[0]), sy(c.nums[1]), paint)
+                    LaghuFonts.apply(paint, "-")
+                    canvas.drawText(c.text, sx(c.nums[0]), sy(c.nums[1] + layerDy), paint)
                 }
-                "image" -> {
-                    val bmp = try {
-                        context.assets.open(c.text).use { android.graphics.BitmapFactory.decodeStream(it) }
-                    } catch (e: Throwable) { null }
-                    if (bmp != null) {
-                        canvas.drawBitmap(bmp, null,
-                            android.graphics.RectF(sx(c.nums[0]), sy(c.nums[1]),
-                                sx(c.nums[0] + c.nums[2]), sy(c.nums[1] + c.nums[3])), paint)
-                        bmp.recycle()
+                "mtext" -> {
+                    // Measured text (0.30.0 F2/F3): font role +
+                    // system font scale, ellipsize/wrap to maxWidth,
+                    // clipped to the measured rect.
+                    paint.style = Paint.Style.FILL
+                    val fontScale = if (c.nums[7] > 0.5)
+                        resources.configuration.fontScale.toDouble() else 1.0
+                    paint.textSize = (c.nums[2] * sScale() * fontScale).toFloat()
+                    LaghuFonts.apply(paint, c.font)
+                    val maxWPx = (c.nums[3] * sScale()).toFloat()
+                    val lines = LaghuText.layout(paint, c.text, maxWPx,
+                        c.nums[5] > 0.5, c.nums[6].toInt(), c.nums[4].toInt())
+                    val lineH = paint.textSize * 1.25f
+                    val x0 = sx(c.nums[0])
+                    val baseY = sy(c.nums[1] + layerDy)
+                    canvas.save()
+                    if (maxWPx > 0f) canvas.clipRect(x0, baseY - paint.textSize,
+                        x0 + maxWPx, baseY + lineH * maxOf(0, lines.size - 1) + paint.textSize * 0.3f)
+                    if (c.bg != "-") {
+                        val fg = paint.color
+                        paint.color = colorOf(c.bg)
+                        canvas.drawRect(x0, baseY - paint.textSize,
+                            x0 + maxOf(maxWPx, lines.maxOfOrNull { paint.measureText(it) } ?: 0f),
+                            baseY + lineH * maxOf(0, lines.size - 1) + paint.textSize * 0.3f, paint)
+                        paint.color = fg
                     }
+                    lines.forEachIndexed { i, line ->
+                        val w = paint.measureText(line)
+                        val alignOff = when (c.nums[8].toInt()) {
+                            1 -> maxOf(0f, (maxWPx - w) / 2f)
+                            2 -> maxOf(0f, maxWPx - w)
+                            else -> 0f
+                        }
+                        canvas.drawText(line, x0 + alignOff, baseY + i * lineH, paint)
+                    }
+                    canvas.restore()
+                    LaghuFonts.apply(paint, "-")
                 }
                 "extframe" -> {
                     // HWUI fallback has no OES pipeline: blank dark
@@ -2033,6 +1953,8 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Shader
+import android.graphics.Typeface
+import android.text.TextUtils
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
@@ -2082,12 +2004,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 "#);
+    if gen.has_canvas() || !gen.font_roles.is_empty() {
+        out.push_str(&gen_fonts(gen));
+    }
     if gen.has_canvas() || gen.facades.iter().any(|f| f.0 == "extStats") {
         out.push_str(EXT_FRAME_REGISTRY);
     }
     if gen.has_canvas() { out.push_str(CANVAS_VIEW); }
-    if gen.has_pad() { out.push_str(PAD_VIEW); }
     if gen.has_list_ui() { out.push_str(LIST_ADAPTER); }
+    out.push_str(&gen_typed_records(gen));
+    if gen.has_events() { out.push_str(&gen_events_object(gen)); }
     out.push_str("open class MainActivity : Activity() {\n");
     for f in &gen.fields {
         let cap = cap_first(&f.name);
@@ -2143,9 +2069,6 @@ import org.json.JSONObject
     if gen.uses_intrinsic("pickLibraryFolder") {
         out.push_str("    external fun nativeImportLibrary(catalogue: String): String\n");
         out.push_str("    external fun nativeMarkLibraryPlayed(uri: String, epochDay: Long): String\n");
-    }
-    if gen.has_catalogue() {
-        out.push_str("    external fun nativeImportCatalogue(catalogue: String): String\n");
     }
     if gen.has_saf_facade() {
         // SAF byte streaming (seam 0.3): native owns the detached
@@ -2229,7 +2152,6 @@ import org.json.JSONObject
             let _ = writeln!(out, "    private val {} = {}", name, v);
         }
     }
-    let _ = writeln!(out, "    private val laghuFullscreen = {}", gen.fullscreen);
     let _ = writeln!(out, "    private val notificationDeclared = {}", gen.notification.is_some());
     let _ = writeln!(out, "    private val notificationChannelId = \"{}\"",
         c_escape(gen.notification.as_ref().map(|(_, c, _)| c.as_str()).unwrap_or("")));
@@ -2290,16 +2212,6 @@ import org.json.JSONObject
     // Material preset selection colour (primary container) vs the
     // default indigo wash; resolved after the UI body is spliced in.
     host = host.replace("__SELECTOR__", if gen.theme.as_deref() == Some("material") { "0xFFEADDFF.toInt()" } else { "0x553F51B5" });
-    // onBack (slice 1.0): declared Laghu Back policy consumes root
-    // Back (never exits); undeclared apps keep exit-at-root.
-    host = host.replace("__ON_BACK__", if gen.has_on_back() {
-        "        nativeOnBack(); persist(); refresh(); return true\n"
-    } else { "" });
-    // onPause (1.2a): declared background hook runs capture ->
-    // drain -> commit -> drain before onPause's final persist.
-    host = host.replace("__ON_PAUSE_HOOK__", if gen.has_on_pause() {
-        "        nativeOnPause(); drainPending(); nativeOnPause(); drainPending()\n"
-    } else { "" });
     host = host.replace("__THEME_ROOT__", if gen.theme.as_deref() == Some("material") {
         "root.setBackgroundColor(0xFFFFFBFE.toInt())\n        "
     } else { "" });
@@ -2350,11 +2262,6 @@ import org.json.JSONObject
         if gen.uses_intrinsic("pickLibraryFolder") || gen.uses_intrinsic("launchAtomic") { LIBRARY_HOST } else { LIBRARY_STUB });
     host = host.replace("__SAF_HOST__",
         if gen.has_saf_facade() { SAF_HOST } else { SAF_STUB });
-    // SAF catalogue import (bundle 1.1): only apps declaring the
-    // catalogue shape get the import call in scan; the bench and
-    // every other safCmd app keep the exact 0.3 scan.
-    host = host.replace("// __SAF_CATALOGUE_IMPORT__",
-        if gen.has_catalogue() { SAF_CATALOGUE_IMPORT } else { "" });
     host = host.replace("__TASK_HOST__",
         if gen.has_tasks() { TASK_HOST } else { TASK_STUB });
     // Declared facades (Phase 1.5): dispatch branch + generated host
@@ -2419,6 +2326,12 @@ import org.json.JSONObject
         host = host.replace("__TICK_STOP__", "");
         host = host.replace("__TICK_HOST__", "");
     }
+    host = host.replace("__EVENT_REGISTER__",
+        if gen.has_events() { "        LaghuEvents.attach(this)\n" } else { "" });
+    host = host.replace("__EVENT_DETACH__",
+        if gen.has_events() { "LaghuEvents.detach(this); " } else { "" });
+    host = host.replace("__EVENT_HOST__",
+        &if gen.has_events() { gen_event_methods(gen) } else { String::new() });
     host = host.replace("__TIME_INIT__",
         if gen.uses_time_intrinsics() { "        nativeInitTimeBridge()\n" } else { "" });
     host = host.replace("__RELOAD_HOST__", if gen.dev_reload { RELOAD_HOST } else { RELOAD_STUB });
@@ -2573,7 +2486,7 @@ pub(crate) fn gen_manifest(gen: &Gen) -> String {
     // the capability/effect permissions above).
     {
         let mut facade_perms: BTreeSet<&str> = BTreeSet::new();
-        for (_name, _params, _ret, _into, _effects, permission) in &gen.facades {
+        for (_name, _params, _ret, _into, _effects, permission, _requires) in &gen.facades {
             if let Some(perm) = permission {
                 if !perms.contains(perm.as_str()) && facade_perms.insert(perm.as_str()) {
                     let _ = writeln!(out, "    <uses-permission android:name=\"{}\" />", perm);
@@ -2589,11 +2502,7 @@ pub(crate) fn gen_manifest(gen: &Gen) -> String {
     let launch_mode = if gen.share_target.is_some() || gen.deep_link.is_some() {
         " android:launchMode=\"singleTop\""
     } else { "" };
-    let orientation = gen.prog.decls.iter().find_map(|d| match d {
-        Decl::Orientation { value, .. } => Some(format!(" android:screenOrientation=\"{}\"", value)),
-        _ => None,
-    }).unwrap_or_default();
-    let _ = writeln!(out, "        <activity android:name=\".MainActivity\" android:exported=\"true\"{}{}>", launch_mode, orientation);
+    let _ = writeln!(out, "        <activity android:name=\".MainActivity\" android:exported=\"true\"{}>", launch_mode);
     out.push_str("            <intent-filter>\n");
     out.push_str("                <action android:name=\"android.intent.action.MAIN\" />\n");
     out.push_str("                <category android:name=\"android.intent.category.LAUNCHER\" />\n");
@@ -2721,5 +2630,233 @@ pub(crate) fn gen_resources(prog: &Program) -> Vec<(String, String)> {
         "</shape>\n");
     out.push(("res/drawable/laghu_widget_bg.xml".into(), background.into()));
     out.push(("res/values/strings.xml".into(), strings));
+    out
+}
+
+// Font roles + measured-text layout (0.30.0 F2/F3), generated when
+// the app declares a canvas or a font role. LaghuFonts.apply sets
+// family/weight/italic typeface, variable-font axes via
+// fontVariationSettings (API 26+; wght from weight, opsz from the
+// opsz field when not in axes), and OpenType features via
+// fontFeatureSettings (tabular adds 'tnum'). Ceiling, labelled:
+// axes/features only take effect when the resolved font carries
+// them — a non-variable system font ignores variation settings,
+// and weight falls back to bold/fake-bold below API 28.
+pub(crate) fn gen_fonts(gen: &Gen) -> String {
+    let mut out = String::new();
+    out.push_str("// Font roles (0.30.0): per-role family/weight/axes/features/\n// tabular/opsz from `font <role> { ... }` declarations.\n");
+    out.push_str("object LaghuFonts {\n");
+    out.push_str("    data class Role(val family: String?, val weight: Int, val axes: String, val features: String, val italic: Boolean)\n");
+    out.push_str("    private val roles = mapOf<String, Role>(\n");
+    for (name, family, weight, axes, features, tabular, opsz, italic) in &gen.font_roles {
+        let mut axis_parts: Vec<String> = axes.iter()
+            .map(|(tag, v)| format!("'{}' {}", tag, v)).collect();
+        if let Some(w) = weight {
+            if !axes.iter().any(|(t, _)| t == "wght") {
+                axis_parts.push(format!("'wght' {}", w));
+            }
+        }
+        if let Some(o) = opsz {
+            if !axes.iter().any(|(t, _)| t == "opsz") {
+                axis_parts.push(format!("'opsz' {}", o));
+            }
+        }
+        let mut feats: Vec<String> = features.iter().map(|f| format!("'{}'", f)).collect();
+        if *tabular && !features.iter().any(|f| f == "tnum") {
+            feats.push("'tnum'".into());
+        }
+        let _ = writeln!(out, "        \"{}\" to Role({}, {}, \"{}\", \"{}\", {}),",
+            c_escape(name),
+            family.as_ref().map(|f| format!("\"{}\"", c_escape(f))).unwrap_or_else(|| "null".into()),
+            weight.unwrap_or(400),
+            c_escape(&axis_parts.join(", ")),
+            c_escape(&feats.join(", ")),
+            italic);
+    }
+    out.push_str("    )\n");
+    out.push_str(r#"    fun apply(paint: Paint, role: String) {
+        val r = roles[role]
+        if (r == null) {
+            paint.typeface = Typeface.DEFAULT
+            paint.isFakeBoldText = false
+            if (Build.VERSION.SDK_INT >= 26) paint.fontVariationSettings = null
+            paint.fontFeatureSettings = null
+            return
+        }
+        paint.typeface = if (Build.VERSION.SDK_INT >= 28) {
+            Typeface.create(Typeface.create(r.family ?: "sans-serif", Typeface.NORMAL), r.weight, r.italic)
+        } else {
+            val style = when {
+                r.weight >= 600 && r.italic -> Typeface.BOLD_ITALIC
+                r.weight >= 600 -> Typeface.BOLD
+                r.italic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
+            }
+            if (r.family != null) Typeface.create(r.family, style)
+            else Typeface.create(Typeface.DEFAULT, style)
+        }
+        paint.isFakeBoldText = Build.VERSION.SDK_INT < 28 && r.weight >= 600
+        if (Build.VERSION.SDK_INT >= 26) {
+            paint.fontVariationSettings = if (r.axes.isEmpty()) null else r.axes
+        }
+        paint.fontFeatureSettings = if (r.features.isEmpty()) null else r.features
+    }
+    fun apply(view: TextView, role: String) {
+        apply(view.paint, role)
+        view.typeface = view.paint.typeface
+        if (Build.VERSION.SDK_INT >= 26) {
+            view.fontVariationSettings = view.paint.fontVariationSettings
+        }
+        view.fontFeatureSettings = view.paint.fontFeatureSettings
+        view.invalidate()
+    }
+}
+
+// Measured text layout (0.30.0 F2): ellipsize/wrap/maxLines against
+// a measured max width with the role's Paint. Shaping stays
+// platform Paint (labelled ceiling); breakText/ellipsize are the
+// platform's measured primitives, not estimates.
+object LaghuText {
+    fun layout(paint: Paint, text: String, maxWidthPx: Float, wrap: Boolean,
+               maxLines: Int, ellipsize: Int): List<String> {
+        if (maxWidthPx <= 0f) return listOf(text)
+        val mode = when (ellipsize) {
+            1 -> TextUtils.TruncateAt.END
+            2 -> TextUtils.TruncateAt.MIDDLE
+            3 -> TextUtils.TruncateAt.START
+            else -> null
+        }
+        if (!wrap) {
+            val one = text.replace('\n', ' ')
+            return listOf(if (mode != null)
+                TextUtils.ellipsize(one, android.text.TextPaint(paint), maxWidthPx, mode).toString() else one)
+        }
+        val lines = ArrayList<String>()
+        for (para in text.split('\n')) {
+            var rest = para
+            while (rest.isNotEmpty()) {
+                if (paint.measureText(rest) <= maxWidthPx) { lines.add(rest); break }
+                var count = paint.breakText(rest, true, maxWidthPx, null)
+                if (count <= 0) count = 1
+                var cut = count
+                val space = rest.lastIndexOf(' ', count - 1)
+                if (space > 0) cut = space
+                lines.add(rest.substring(0, cut).trimEnd())
+                rest = rest.substring(cut).trimStart()
+            }
+            if (para.isEmpty()) lines.add("")
+        }
+        if (lines.isEmpty()) lines.add("")
+        if (maxLines > 0 && lines.size > maxLines) {
+            val kept = ArrayList(lines.subList(0, maxLines))
+            if (mode != null) {
+                // Re-join the overflow into the last line, then
+                // ellipsize it to the measured width.
+                val tail = (kept[maxLines - 1] + " " +
+                    lines.subList(maxLines, lines.size).joinToString(" ")).trim()
+                kept[maxLines - 1] =
+                    TextUtils.ellipsize(tail, android.text.TextPaint(paint), maxWidthPx, mode).toString()
+            }
+            return kept
+        }
+        return lines
+    }
+}
+
+"#);
+    out
+}
+
+/// Typed seam record data classes (0.30.0): records used as facade
+/// parameters/results or event payloads get a generated Kotlin data
+/// class with the declared field names/types, so host glue speaks
+/// typed values, not scaled-int lines or bare command strings.
+pub(crate) fn gen_typed_records(gen: &Gen) -> String {
+    let mut names: Vec<String> = Vec::new();
+    let push = |n: &str, names: &mut Vec<String>| {
+        if gen.record_fields(n).is_some() && !names.iter().any(|x| x == n) {
+            names.push(n.to_string());
+        }
+    };
+    for (_, params, ret, _, _, _, _) in &gen.facades {
+        for prm in params { push(&prm.ty.name, &mut names); }
+        if let Some(r) = ret { push(&r.name, &mut names); }
+    }
+    for (_, ty, _) in &gen.events { push(&ty.name, &mut names); }
+    if names.is_empty() { return String::new(); }
+    let mut out = String::new();
+    out.push_str("// Typed seam records (0.30.0): generated data classes for\n// facade/event record payloads; fields in declared order.\n");
+    for name in &names {
+        let fields = gen.record_fields(name).cloned().unwrap_or_default();
+        let parts: Vec<String> = fields.iter()
+            .map(|f| format!("val {}: {}", f.name, kotlin_type(cat_of_type(&f.ty))))
+            .collect();
+        let _ = writeln!(out, "data class {}({})", name, parts.join(", "));
+    }
+    out.push('\n');
+    out
+}
+
+/// Generic event-into-state host slot (0.30.0): glue calls
+/// LaghuEvents.emit<Name>(typed values) from any thread; the emit
+/// lands on the UI thread, writes the checked state field(s), and
+/// persist+refresh runs exactly once. Zero idle: no timer, no
+/// polling, no frames until an event arrives. No live activity:
+/// emit returns false and the event is dropped (labelled ceiling;
+/// producers re-emit current state on attach).
+pub(crate) fn gen_events_object(gen: &Gen) -> String {
+    let mut out = String::new();
+    out.push_str("// Event-into-state (0.30.0): push-only typed events, zero idle.\n");
+    out.push_str("object LaghuEvents {\n");
+    out.push_str("    @Volatile private var activityRef: java.lang.ref.WeakReference<MainActivity>? = null\n");
+    out.push_str("    fun attach(activity: MainActivity) { activityRef = java.lang.ref.WeakReference(activity) }\n");
+    out.push_str("    fun detach(activity: MainActivity) { if (activityRef?.get() === activity) activityRef = null }\n");
+    for (name, ty, _into) in &gen.events {
+        let cap = cap_first(name);
+        if let Some(rfs) = gen.record_fields(&ty.name) {
+            let params: Vec<String> = rfs.iter()
+                .map(|f| format!("{}: {}", f.name, kotlin_type(cat_of_type(&f.ty)))).collect();
+            let args: Vec<String> = rfs.iter().map(|f| f.name.clone()).collect();
+            let _ = writeln!(out, "    fun emit{}({}): Boolean {{", cap, params.join(", "));
+            let _ = writeln!(out, "        val a = activityRef?.get() ?: return false");
+            let _ = writeln!(out, "        a.runOnUiThread {{ a.emit{}({}) }}", cap, args.join(", "));
+            out.push_str("        return true\n    }\n");
+            let _ = writeln!(out, "    fun emit{}(event: {}): Boolean = emit{}({})",
+                cap, ty.name, cap,
+                rfs.iter().map(|f| format!("event.{}", f.name)).collect::<Vec<_>>().join(", "));
+        } else {
+            let _ = writeln!(out, "    fun emit{}(value: {}): Boolean {{",
+                cap, kotlin_type(cat_of_type(ty)));
+            out.push_str("        val a = activityRef?.get() ?: return false\n");
+            let _ = writeln!(out, "        a.runOnUiThread {{ a.emit{}(value) }}", cap);
+            out.push_str("        return true\n    }\n");
+        }
+    }
+    out.push_str("}\n\n");
+    out
+}
+
+/// MainActivity event delivery methods: write checked field(s),
+/// persist before refresh (payload in state before processing).
+pub(crate) fn gen_event_methods(gen: &Gen) -> String {
+    let mut out = String::new();
+    out.push_str("    // Event-into-state delivery (0.30.0): one persist+refresh\n    // per emitted event; nothing runs while idle.\n");
+    for (name, ty, into) in &gen.events {
+        let cap = cap_first(name);
+        if let Some(rfs) = gen.record_fields(&ty.name) {
+            let params: Vec<String> = rfs.iter()
+                .map(|f| format!("{}: {}", f.name, kotlin_type(cat_of_type(&f.ty)))).collect();
+            let _ = writeln!(out, "    fun emit{}({}) {{", cap, params.join(", "));
+            for f in rfs {
+                let _ = writeln!(out, "        nativeSet{}{}({})",
+                    cap_first(into), cap_first(&f.name), f.name);
+            }
+        } else {
+            let _ = writeln!(out, "    fun emit{}(value: {}) {{",
+                cap, kotlin_type(cat_of_type(ty)));
+            let _ = writeln!(out, "        nativeSet{}(value)", cap_first(into));
+        }
+        out.push_str("        persist(); refresh()\n    }\n");
+    }
     out
 }

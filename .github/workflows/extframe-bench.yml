@@ -11,6 +11,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Signing proof, part 0: the debug keystore must never be
+      # committed. It lives in a repo secret or the Actions cache
+      # (below), outside the tree; .gitignore covers *.keystore
+      # and *.jks, and this assertion fails the run if one is
+      # ever tracked anyway.
+      - name: Assert no keystore is tracked
+        run: |
+          if git ls-files | grep -Ei '\.(keystore|jks)$'; then
+            echo "error: a keystore is tracked in the repo; remove it and rotate the debug key" >&2
+            exit 1
+          fi
+          echo "no keystore tracked"
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -43,26 +56,61 @@ jobs:
           path: ~/.android/debug.keystore
           key: laghu-debug-keystore-v1
 
+      # First build generates deps.lock (transitive resolution
+      # pinned by size+sha256+pomSha256). When a committed
+      # examples/extframe/android/deps.lock exists, switch this
+      # to LAGHU_DEPS_LOCK=verify so CI fails on any drift from
+      # the pin instead of regenerating it. The second build
+      # below always verifies against the generated lock.
+      # LAGHU_EXPECTED_CERT_SHA256 (repo variable, optional) pins
+      # the signer across runs/machines; unset means unpinned
+      # and the two-build assertion below is the identity proof.
       - name: Build ExtFrame Bench APK
         env:
           KOTLINC: /tmp/kotlinc/bin/kotlinc
           KOTLIN_STDLIB: /tmp/kotlinc/lib/kotlin-stdlib.jar
           LAGHU_DEBUG_KEYSTORE_B64: ${{ secrets.LAGHU_DEBUG_KEYSTORE_B64 }}
+          LAGHU_DEPS_LOCK: generate
+          LAGHU_EXPECTED_CERT_SHA256: ${{ vars.LAGHU_EXPECTED_CERT_SHA256 }}
         run: |
           ./build.sh examples/extframe/extframe.laghu build/extframe.apk
+          cp build/extframe-gen/deps.lock build/extframe-deps.lock
+          cat build/extframe-deps.lock
 
       - name: Verify APK identity
         run: |
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/ | sort -V | tail -1)"
           "$BT/aapt2" dump badging build/extframe.apk | head -3
           "$BT/apksigner" verify --print-certs build/extframe.apk | head -2
+          ./build.sh --check-signing build/extframe.apk
           unzip -l build/extframe.apk
           ls -l build/extframe.apk
           sha256sum build/extframe.apk
+
+      # Signing proof + lock proof across builds: build again,
+      # verifying deps.lock exactly (no re-resolution drift) and
+      # asserting install-over identity between the two APKs -
+      # same signer certificate, same package, non-decreasing
+      # versionCode. A fresh key per run, or a lock that does
+      # not reproduce, fails here instead of on a device.
+      - name: Rebuild and assert install-over identity
+        env:
+          KOTLINC: /tmp/kotlinc/bin/kotlinc
+          KOTLIN_STDLIB: /tmp/kotlinc/lib/kotlin-stdlib.jar
+          LAGHU_DEBUG_KEYSTORE_B64: ${{ secrets.LAGHU_DEBUG_KEYSTORE_B64 }}
+          LAGHU_DEPS_LOCK: verify
+          LAGHU_DEPS_LOCK_FILE: build/extframe-deps.lock
+          LAGHU_EXPECTED_CERT_SHA256: ${{ vars.LAGHU_EXPECTED_CERT_SHA256 }}
+        run: |
+          ./build.sh examples/extframe/extframe.laghu build/extframe-2.apk
+          ./build.sh --check-signing build/extframe.apk build/extframe-2.apk
+          sha256sum build/extframe.apk build/extframe-2.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: extframe-apk
-          path: build/extframe.apk
+          path: |
+            build/extframe.apk
+            build/extframe-deps.lock
           if-no-files-found: error

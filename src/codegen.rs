@@ -59,9 +59,10 @@ pub(crate) struct Gen<'a> {
     // Declared host facades (Phase 1.5): name, params, ret, into field,
     // declared effects, permission. Empty for hello/weather: no facade
     // bridge, dispatch, slot, or permission is generated for them.
-    pub(crate) facades: Vec<(String, Vec<Param>, Option<TypeExpr>, Option<String>, Vec<String>, Option<String>)>,
+    pub(crate) facades: Vec<(String, Vec<Param>, Option<TypeExpr>, Option<String>, Vec<String>, Option<String>, Vec<String>)>, // + requires state fields (0.30.0 typed seams)
+    pub(crate) font_roles: Vec<(String, Option<String>, Option<i64>, Vec<(String, f64)>, Vec<String>, bool, Option<f64>, bool)>, // name, family, weight, axes, features, tabular, opsz, italic (0.30.0 F3)
+    pub(crate) events: Vec<(String, TypeExpr, String)>, // name, payload type, into field/prefix (0.30.0 event-into-state)
     pub(crate) generic_modes: BTreeMap<String, GenericMode>, // specialize-first (0.28.2)
-    pub(crate) fullscreen: bool,
     pub(crate) dev_reload: bool, // Phase 2.1 dev-flag hot reload surface
 }
 
@@ -102,10 +103,10 @@ impl<'a> Gen<'a> {
         let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
             Decl::App { package, version_name, version_code, .. } => Some((
                 package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
-                version_name.clone().unwrap_or_else(|| "0.29.0".into()),
-                version_code.unwrap_or(51),
+                version_name.clone().unwrap_or_else(|| "0.30.0".into()),
+                version_code.unwrap_or(52),
             )), _ => None,
-        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.29.0".into(), 51));
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.0".into(), 52));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
@@ -174,19 +175,28 @@ impl<'a> Gen<'a> {
                             Some((name.clone(), params.clone(), ret.clone(), source.clone())),
                         _ => None,
                     }).collect();
-                let facades: Vec<(String, Vec<Param>, Option<TypeExpr>, Option<String>, Vec<String>, Option<String>)> =
+                let facades: Vec<(String, Vec<Param>, Option<TypeExpr>, Option<String>, Vec<String>, Option<String>, Vec<String>)> =
                     prog.decls.iter().filter_map(|d| match d {
-                        Decl::Facade { name, params, ret, into, declared_effects, permission, .. } =>
+                        Decl::Facade { name, params, ret, into, declared_effects, permission, requires, .. } =>
                             Some((name.clone(), params.clone(), ret.clone(), into.clone(),
-                                  declared_effects.clone(), permission.clone())),
+                                  declared_effects.clone(), permission.clone(), requires.clone())),
                         _ => None,
                     }).collect();
+                let font_roles = prog.decls.iter().filter_map(|d| match d {
+                    Decl::Font { name, family, weight, axes, features, tabular, opsz, italic, .. } =>
+                        Some((name.clone(), family.clone(), *weight, axes.clone(), features.clone(), *tabular, *opsz, *italic)),
+                    _ => None,
+                }).collect();
+                let events = prog.decls.iter().filter_map(|d| match d {
+                    Decl::Event { name, ty, into, .. } => Some((name.clone(), ty.clone(), into.clone())),
+                    _ => None,
+                }).collect();
                 return Ok(Gen {
                     prog, records, state_name: state_param.ty.name.clone(), fields,
                     screen_name: name.clone(), screen_params: params.clone(),
                     screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widgets, tick,
-                    budget, notification, wake_lock, share_target, deep_link, tasks, channel, pool, externs, facades,
-                    generic_modes: generic_modes(&prog.decls), fullscreen: prog.decls.iter().any(|d| matches!(d, Decl::Fullscreen { .. })), dev_reload,
+                    budget, notification, wake_lock, share_target, deep_link, tasks, channel, pool, externs, facades, font_roles, events,
+                    generic_modes: generic_modes(&prog.decls), dev_reload,
                 });
             }
         }
@@ -265,6 +275,16 @@ impl<'a> Gen<'a> {
         fn walk<'b>(nodes: &'b [UiNode], out: &mut Vec<&'b UiNode>) {
             for n in nodes {
                 if n.kind == "canvas" { out.push(n); }
+                if n.kind == "scene" {
+                    // Background layer is a canvas (0.30.0); its index
+                    // is taken before any foreground canvas, matching
+                    // the host UI walk. Foreground children follow.
+                    if let Some(bg) = n.children.first().filter(|c| c.kind == "background") {
+                        out.push(bg);
+                    }
+                    walk(&n.children[usize::min(1, n.children.len())..], out);
+                    continue;
+                }
                 // Do not descend into canvas draw commands.
                 if n.kind != "canvas" { walk(&n.children, out); }
             }
@@ -315,10 +335,14 @@ impl<'a> Gen<'a> {
     pub(crate) fn buttons(&self) -> Vec<&UiNode> {
         fn walk<'b>(nodes: &'b [UiNode], out: &mut Vec<&'b UiNode>) {
             for n in nodes {
-                if n.kind == "button" || n.kind == "switch" || n.kind == "pad" || n.kind == "hostui" { out.push(n); }
+                if n.kind == "button" || n.kind == "switch" { out.push(n); }
                 // Row-template switch/button are row actions, not
-                // screen events; do not descend into list templates.
-                if n.kind != "list" { walk(&n.children, out); }
+                // screen events; do not descend into list templates
+                // or draw layers. Sheet/dialog/scene foreground
+                // buttons are ordinary screen events (0.30.0).
+                if !matches!(n.kind.as_str(), "list" | "canvas" | "background" | "layer") {
+                    walk(&n.children, out);
+                }
             }
         }
         let mut out = Vec::new();
@@ -368,6 +392,7 @@ impl<'a> Gen<'a> {
     }
     pub(crate) fn has_tasks(&self) -> bool { !self.tasks.is_empty() }
     pub(crate) fn has_facades(&self) -> bool { !self.facades.is_empty() }
+    pub(crate) fn has_events(&self) -> bool { !self.events.is_empty() }
     /// SAF byte-streaming facades (Channel 3L seam 0.3), exact
     /// shapes only: `safCmd(cmd: String) -> String` and
     /// `safProgress() -> Int` run the host template SAF surface;
@@ -386,38 +411,9 @@ impl<'a> Gen<'a> {
                 && ret.as_ref().map(cat_of_type) == Some(Cat::Int)
         })
     }
-    /// Pointer pad element (Channel 3L seam 0.4): any pad node in
-    /// any screen generates the host pad view + stats surface;
-    /// plain apps carry none of it.
-    pub(crate) fn has_pad(&self) -> bool {
-        fn walk(nodes: &[UiNode]) -> bool {
-            nodes.iter().any(|n| n.kind == "pad" || walk(&n.children))
-        }
-        self.screens.iter().any(|(_, _, body)| walk(body))
-            || self.facades.iter().any(|(name, params, ret, ..)| {
-                name == "pointerStats" && params.is_empty()
-                    && ret.as_ref().map(cat_of_type) == Some(Cat::Str)
-            })
-    }
     pub(crate) fn has_saf_facade(&self) -> bool {
         self.has_saf_cmd_facade() || self.has_saf_progress_facade()
     }
-    /// SAF catalogue import (Channel 3L bundle 1.1): declared by a
-    /// `catalogue: List<Entry>` state field with the exact Entry
-    /// shape (checker E3908) alongside safCmd. Scan then imports
-    /// classified metadata into that value; apps without the field
-    /// (the bench) carry no import surface.
-    pub(crate) fn catalogue_elem(&self) -> Option<String> {
-        if !self.has_saf_cmd_facade() { return None; }
-        let elem = self.field_elem("catalogue")?;
-        let want: [(&str, &str); 7] = [("title","String"),("kind","String"),("uri","String"),("sizeKb","Int"),("favourite","Bool"),("playCount","Int"),("resumeMs","Int")];
-        let rfs = self.record_fields(&elem)?;
-        if rfs.len() == want.len()
-            && want.iter().zip(rfs.iter()).all(|((n, t), rf)| rf.name == *n && rf.ty.name == *t) {
-            Some(elem)
-        } else { None }
-    }
-    pub(crate) fn has_catalogue(&self) -> bool { self.catalogue_elem().is_some() }
     /// Memory/interop surface (0.11.0): arena block, handle pool, extern
     /// declaration, or a memory/lab intrinsic. Apps without any of it
     /// (hello, weather) carry no arena/handle/extern native code.
@@ -582,24 +578,6 @@ impl<'a> Gen<'a> {
         }
         out
     }
-    // `fun onBack(inout state: S)` (Channel 3L slice 1.0): Laghu-owned
-    // Back policy at the navigation root. Declared = system Back is
-    // always consumed (never exits); shape checked E3907.
-    pub(crate) fn has_on_back(&self) -> bool { self.has_hook("onBack") }
-    // `fun onPause(inout state: S)` (Channel 3L 1.2a): Laghu-owned
-    // background hook. Host Activity.onPause calls it, drains the
-    // facade queue, calls it again (commit what the drain
-    // delivered), drains again, then persists — so a capture
-    // queued on background commits before process death with no
-    // poll. Shape checked E3907 like onBack.
-    pub(crate) fn has_on_pause(&self) -> bool { self.has_hook("onPause") }
-    fn has_hook(&self, hook: &str) -> bool {
-        self.prog.decls.iter().any(|d| matches!(d,
-            Decl::Fun { name, params, ret, .. }
-            if name == hook && ret.is_none() && params.len() == 1
-                && params[0].kind == ParamKind::Inout
-                && self.state_types.contains(&params[0].ty.name)))
-    }
 }
 
 pub(crate) fn c_escape(s: &str) -> String {
@@ -633,7 +611,7 @@ pub(crate) fn type_render(ty: &TypeExpr) -> String {
 }
 pub(crate) fn schema_canonical(gen: &Gen) -> String {
     let fields: Vec<String> = gen.fields.iter()
-        .map(|f| format!("{}:{}{}", f.name, type_render(&f.ty), if f.transient { "!" } else { "" })).collect();
+        .map(|f| format!("{}:{}", f.name, type_render(&f.ty))).collect();
     let mut out = format!("{}({})", gen.state_name, fields.join(","));
     // Record element shapes are part of the schema: changing a record
     // field must reset persisted state, not reinterpret it. Apps with
@@ -693,7 +671,7 @@ pub(crate) fn schema_type_render(gen: &Gen, ty: &TypeExpr) -> String {
 pub(crate) fn schema_descriptor(gen: &Gen) -> String {
     let mut out = String::from("schema2");
     for f in &gen.fields {
-        out.push_str(&format!("\tf:{}:{}{}", f.name, schema_type_render(gen, &f.ty), if f.transient { "!" } else { "" }));
+        out.push_str(&format!("\tf:{}:{}", f.name, schema_type_render(gen, &f.ty)));
     }
     for (name, _, _) in &gen.screens {
         out.push_str(&format!("\ts:{}", name));
@@ -879,7 +857,6 @@ impl<'a> CCtx<'a> {
                     match name.as_str() {
                         "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "arenaBytes" | "arenaUsed" | "handleAlloc" | "handleGet" | "labJniWork" => return Cat::Int,
                         "handleFree" | "containsText" => return Cat::Bool,
-                        "fieldInt" => return Cat::Int,
                         "delay" | "cancelled" | "channelSend" => return Cat::Bool,
                         "channelReceive" | "taskNowMs" | "channelBackpressure" => return Cat::Int,
                         "cancelTasks" | "channelReset" => return Cat::Unit,
@@ -1156,12 +1133,49 @@ impl<'a> CCtx<'a> {
                     if builtin_effects(name).is_some() {
                         return format!("laghu_builtin_{}({})", name, c_args.join(", "));
                     }
-                    if self.gen.facades.iter().any(|(n, _, _, _, _, _)| n == name) {
+                    if let Some((_, fparams, _, _, _, _, requires)) =
+                        self.gen.facades.iter().find(|(n, _, _, _, _, _, _)| n == name).cloned() {
                         // Declared host facade (Phase 1.5): queues
                         // `facade:<name>\targs` on the pending bridge
                         // and returns a placeholder; the host slot's
                         // result lands in the declared into field.
-                        return format!("laghu_facade_{}({})", name, c_args.join(", "));
+                        // Typed seams (0.30.0): a record argument is
+                        // evaluated once into a temp and flattened in
+                        // declared field order; requires state fields
+                        // append their current values. Scalar-only
+                        // calls generate the old shape exactly.
+                        let typed = !requires.is_empty() || fparams.iter()
+                            .any(|prm| self.gen.record_fields(&prm.ty.name).is_some());
+                        if !typed {
+                            return format!("laghu_facade_{}({})", name, c_args.join(", "));
+                        }
+                        let mut temps: Vec<String> = Vec::new();
+                        let mut flat_args: Vec<String> = Vec::new();
+                        for (i, prm) in fparams.iter().enumerate() {
+                            if let Some(rfs) = self.gen.record_fields(&prm.ty.name).cloned() {
+                                let tmp = format!("laghu_seam_{}", i);
+                                let value = args.get(i).map(|a| self.call_arg(&a.expr))
+                                    .unwrap_or_else(|| "NULL".into());
+                                temps.push(format!("{}* {} = ({})", prm.ty.name, tmp, value));
+                                for rf in &rfs {
+                                    if cat_of_type(&rf.ty) == Cat::Str {
+                                        flat_args.push(format!(
+                                            "({} ? laghu_str_cstr({}->{}) : \"\")", tmp, tmp, rf.name));
+                                    } else {
+                                        flat_args.push(format!(
+                                            "({} ? {}->{} : 0)", tmp, tmp, rf.name));
+                                    }
+                                }
+                            } else {
+                                flat_args.push(c_args.get(i).cloned().unwrap_or_else(|| "0".into()));
+                            }
+                        }
+                        for req in &requires {
+                            flat_args.push(self.state_access(req));
+                        }
+                        let call = format!("laghu_facade_{}({})", name, flat_args.join(", "));
+                        if temps.is_empty() { return call; }
+                        return format!("({{ {}; {}; }})", temps.join("; "), call);
                     }
                     if self.gen.externs.iter().any(|(n, _, _, _)| n == name) {
                         // C ABI boundary (0.11.0): direct symbol call;

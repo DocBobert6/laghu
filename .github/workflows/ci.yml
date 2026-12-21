@@ -8,6 +8,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # No keystore in the repo, ever: debug signing identity
+      # lives outside the tree (secret/cache/persistent home).
+      - name: Assert no keystore is tracked
+        run: |
+          if git ls-files | grep -Ei '\.(keystore|jks)$'; then
+            echo "error: a keystore is tracked in the repo; remove it and rotate the debug key" >&2
+            exit 1
+          fi
+          bash -n build.sh tests/run_tests.sh
+          echo "no keystore tracked; build scripts parse"
       - uses: dtolnay/rust-toolchain@stable
       - name: Compiler tests, example tests, fuzz, docs check
         run: ./ci.sh

@@ -52,8 +52,12 @@ impl Parser {
                     } else { DeclFieldValue::Int(n) }
                 }
                 Tok::Str(s) => { self.bump(); DeclFieldValue::Str(s) }
-                _ => return Err(self.err("expected a number, duration like 15m/3h, or quoted string",
-                    "write fields as wakeupsPerDay = 8, backgroundIntervalMin = 15m, channel = \"alerts\"")),
+                Tok::Float(f) => { self.bump(); DeclFieldValue::Float(f) }
+                Tok::Ident(ref id) if id == "true" || id == "false" => {
+                    let v = id == "true"; self.bump(); DeclFieldValue::Bool(v)
+                }
+                _ => return Err(self.err("expected a number, duration like 15m/3h, boolean, or quoted string",
+                    "write fields as wakeupsPerDay = 8, backgroundIntervalMin = 15m, channel = \"alerts\", min = 4.5, tabular = true")),
             };
             fields.push((key, value));
             self.eat_sym(",");
@@ -121,29 +125,16 @@ impl Parser {
                 Tok::Str(reason) => Ok(Decl::AllowCleartext { reason, line: t.line, col: t.col }),
                 _ => Err(self.err("expected a quoted cleartext reason", "write: allowCleartext \"local dev server only\"")),
             }
-        } else if self.eat_ident("orientation") {
-            let t = self.cur().clone();
-            match self.bump().tok {
-                Tok::Str(value) => Ok(Decl::Orientation { value, line: t.line, col: t.col }),
-                _ => Err(self.err("expected a quoted orientation", "write: orientation \"sensorLandscape\"")),
-            }
-        } else if self.eat_ident("fullscreen") {
-            let t = self.cur().clone();
-            if self.eat_ident("true") { Ok(Decl::Fullscreen { line: t.line, col: t.col }) }
-            else { Err(self.err("expected fullscreen true", "write: fullscreen true")) }
         } else if self.eat_ident("state") {
             let (name, line, col) = self.expect_ident()?;
             self.expect_sym("{")?;
             let mut fields = Vec::new();
             while !self.at_sym("}") {
-                // `transient power: Bool = false` — resets to the
-                // default on every launch/restore (slice 1.0).
-                let transient = self.eat_ident("transient");
                 let (fname, _, _) = self.expect_ident()?;
                 self.expect_sym(":")?;
                 let ty = self.parse_type()?;
                 let default = if self.eat_sym("=") { Some(self.parse_expr()?) } else { None };
-                fields.push(Field { name: fname, ty, default, transient });
+                fields.push(Field { name: fname, ty, default });
                 self.eat_sym(",");
                 self.eat_sym(";");
             }
@@ -154,15 +145,11 @@ impl Parser {
             self.expect_sym("{")?;
             let mut fields = Vec::new();
             while !self.at_sym("}") {
-                if self.at_ident("transient") {
-                    let t = self.cur().clone();
-                    return Err(Diag::new("E3907", "record fields cannot be transient: records are persisted values inside state lists; transient applies to top-level state fields only".to_string(), t.line, t.col, "drop transient, or move the field into the state declaration"));
-                }
                 let (fname, _, _) = self.expect_ident()?;
                 self.expect_sym(":")?;
                 let ty = self.parse_type()?;
                 let default = if self.eat_sym("=") { Some(self.parse_expr()?) } else { None };
-                fields.push(Field { name: fname, ty, default, transient: false });
+                fields.push(Field { name: fname, ty, default });
                 self.eat_sym(",");
                 self.eat_sym(";");
             }
@@ -448,6 +435,7 @@ impl Parser {
             let mut declared_effects: Vec<String> = Vec::new();
             let mut effects_seen = false;
             let mut permission: Option<String> = None;
+            let mut requires: Vec<String> = Vec::new();
             loop {
                 if self.eat_ident("into") {
                     if into.is_some() {
@@ -468,6 +456,11 @@ impl Parser {
                         self.eat_sym(",");
                     }
                     self.expect_sym("]")?;
+                } else if self.eat_ident("requires") {
+                    // Typed-seam required state (0.30.0): the command
+                    // carries this state field's current value to the
+                    // host slot, checked to exist (E4006). Repeatable.
+                    requires.push(self.expect_ident()?.0);
                 } else if self.eat_ident("permission") {
                     if permission.is_some() {
                         return Err(Diag::new("E2301", format!("facade '{}' declares a permission twice — one facade, one Android permission, so the manifest surface stays auditable", name), t.line, t.col,
@@ -479,9 +472,76 @@ impl Parser {
                     }
                 } else { break; }
             }
-            Ok(Decl::Facade { name, params, ret, into, declared_effects, permission, line, col })
+            Ok(Decl::Facade { name, params, ret, into, declared_effects, permission, requires, line, col })
+        } else if self.at_ident("font") {
+            let t = self.bump();
+            let (name, line, col) = self.expect_ident()?;
+            let fields = self.parse_decl_fields()?;
+            let (mut family, mut weight, mut axes, mut features) = (None, None, Vec::new(), Vec::new());
+            let (mut tabular, mut opsz, mut italic) = (false, None, false);
+            for (key, value) in fields {
+                match (key.as_str(), value) {
+                    ("family", DeclFieldValue::Str(v)) => family = Some(v),
+                    ("weight", DeclFieldValue::Int(n)) => weight = Some(n),
+                    ("axes", DeclFieldValue::Str(v)) => {
+                        for part in v.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+                            match part.split_once('=') {
+                                Some((tag, val)) => match val.trim().parse::<f64>() {
+                                    Ok(n) => axes.push((tag.trim().to_string(), n)),
+                                    Err(_) => return Err(Diag::new("E4003",
+                                        format!("font '{}' axis '{}' has no numeric value", name, part), t.line, t.col,
+                                        "write axes = \"wght=700,opsz=32,WONK=0\"")),
+                                },
+                                None => return Err(Diag::new("E4003",
+                                    format!("font '{}' axis '{}' is not tag=value", name, part), t.line, t.col,
+                                    "write axes = \"wght=700,opsz=32,WONK=0\"")),
+                            }
+                        }
+                    }
+                    ("features", DeclFieldValue::Str(v)) => {
+                        features = v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                    }
+                    ("tabular", DeclFieldValue::Bool(v)) => tabular = v,
+                    ("opsz", DeclFieldValue::Int(n)) => opsz = Some(n as f64),
+                    ("opsz", DeclFieldValue::Float(f)) => opsz = Some(f),
+                    ("italic", DeclFieldValue::Bool(v)) => italic = v,
+                    _ => return Err(Diag::new("E4003", format!("unknown font field '{}'", key), t.line, t.col,
+                        "font fields are family = \"sans-serif\", weight = 700, axes = \"opsz=32,WONK=0\", features = \"tnum\", tabular = true, opsz = 32, italic = false")),
+                }
+            }
+            Ok(Decl::Font { name, family, weight, axes, features, tabular, opsz, italic, line, col })
+        } else if self.at_ident("contrast") {
+            let t = self.bump();
+            let (name, line, col) = self.expect_ident()?;
+            let fields = self.parse_decl_fields()?;
+            let (mut foreground, mut background, mut min_ratio, mut waiver) =
+                (String::new(), String::new(), 4.5f64, None);
+            for (key, value) in fields {
+                match (key.as_str(), value) {
+                    ("foreground", DeclFieldValue::Str(v)) => foreground = v,
+                    ("background", DeclFieldValue::Str(v)) => background = v,
+                    ("min", DeclFieldValue::Float(f)) => min_ratio = f,
+                    ("min", DeclFieldValue::Int(n)) => min_ratio = n as f64,
+                    ("waiver", DeclFieldValue::Str(v)) => waiver = Some(v),
+                    _ => return Err(Diag::new("E4008", format!("unknown contrast field '{}'", key), t.line, t.col,
+                        "contrast fields are foreground = \"#FFFFFF\", background = \"#0A192F\", min = 4.5, waiver = \"reason\"")),
+                }
+            }
+            Ok(Decl::Contrast { name, foreground, background, min_ratio, waiver, line, col })
+        } else if self.at_ident("event") {
+            let t = self.bump();
+            let (name, line, col) = self.expect_ident()?;
+            self.expect_sym(":")?;
+            let ty = self.parse_type()?;
+            if !self.eat_ident("into") {
+                return Err(Diag::new("E4005",
+                    format!("event '{}' names no state landing place — an event-into-state declaration must say which checked state field(s) the host writes", name),
+                    t.line, t.col, "write: event padInput: PadEvent into pad"));
+            }
+            let into = self.expect_ident()?.0;
+            Ok(Decl::Event { name, ty, into, line, col })
         } else {
-            Err(self.err("expected a declaration: state, record, enum, fun, screen, background, widget, budget, notification, wakeLock, shareTarget, deepLink, task, channel, pool, extern, or facade", "start a declaration with state, record, enum, fun, screen, background, widget, budget, notification, wakeLock, shareTarget, deepLink, task, channel, pool, extern, or facade"))
+            Err(self.err("expected a declaration: state, record, enum, fun, screen, background, widget, budget, notification, wakeLock, shareTarget, deepLink, task, channel, pool, extern, facade, font, contrast, or event", "start a declaration with state, record, enum, fun, screen, background, widget, budget, notification, wakeLock, shareTarget, deepLink, task, channel, pool, extern, facade, font, contrast, or event"))
         }
     }
 
@@ -633,7 +693,7 @@ impl Parser {
             match kind.as_str() {
                 // Canvas children are draw commands (rect/circle/line/
                 // drawText), compiled to a native display list (0.7.0).
-                "column" | "row" | "list" | "canvas" | "engineView" => {
+                "column" | "row" | "list" | "canvas" | "engineView" | "scene" | "background" | "layer" | "sheet" | "dialog" => {
                     self.expect_sym("{")?;
                     while !self.at_sym("}") { children.push(self.parse_ui()?); }
                     self.expect_sym("}")?;

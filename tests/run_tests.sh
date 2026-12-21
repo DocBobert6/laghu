@@ -410,8 +410,8 @@ if grep -q 'rDrainIdle: String = "not run yet"' examples/lab.laghu \
    && grep -q 'workload=animTickCanvasEveryVsync' "$drain_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'drain600s excluded from run-all' "$drain_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'nativeSetRDrainIdle' "$drain_tmp/lab-gen/native.c" \
-   && grep -q 'versionCode="51"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.29.0"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="52"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
    && grep -q 'laghustate1:9aaeda4f4e286ca0' "$drain_tmp/weather-gen/native.c" \
    && ! grep -q 'runDrainTest' "$drain_tmp/weather-gen/MainActivity.kt" \
    && ! grep -q 'RDrainIdle' "$drain_tmp/weather-gen/MainActivity.kt" \
@@ -476,8 +476,8 @@ if grep -q "laghu_task_spawn" "$conc_tmp/lab-gen/native.c" \
    && grep -q "startTaskPoller" "$conc_tmp/lab-gen/MainActivity.kt" \
    && grep -q "runTaskUiTest" "$conc_tmp/lab-gen/MainActivity.kt" \
    && grep -q "taskLifecycleVerdict" "$conc_tmp/lab-gen/MainActivity.kt" \
-   && grep -q 'versionCode="51"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.29.0"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="52"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q "laghu_task_spawn" "$conc_tmp/hello-gen/native.c" \
    && ! grep -q "nativeTaskPoll" "$conc_tmp/hello-gen/MainActivity.kt" \
    && ! grep -q "uses-permission" "$conc_tmp/hello-gen/AndroidManifest.xml" \
@@ -519,8 +519,8 @@ if grep -q "laghu_arena_begin" "$mem_tmp/lab-gen/native.c" \
    && grep -q "laghu_builtin_labJniWork(long long start, long long count)" "$mem_tmp/lab-gen/native.c" \
    && grep -q "nativeLabJniWork" "$mem_tmp/lab-gen/MainActivity.kt" \
    && grep -q "nativeLabAllocStats" "$mem_tmp/lab-gen/MainActivity.kt" \
-   && grep -q 'versionCode="51"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.29.0"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="52"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q "laghu_arena_begin" "$mem_tmp/hello-gen/native.c" \
    && ! grep -q "LAGHU_POOL_CAPACITY" "$mem_tmp/hello-gen/native.c" \
    && ! grep -q "labCrc32" "$mem_tmp/hello-gen/native.c" \
@@ -563,14 +563,14 @@ if grep -q 'rMigration: String = "not run yet"' examples/lab.laghu \
    && grep -q 'migration: ${state.rMigration}' examples/lab.laghu \
    && grep -q 'migrationType: ${state.rMigrationType}' examples/lab.laghu \
    && grep -q 'migrationNav: ${state.rMigrationNav}' examples/lab.laghu \
-   && grep -q '86 codes total' examples/lab.laghu \
+   && grep -q '95 codes total' examples/lab.laghu \
    && grep -q 'laghu_builtin_labMigration(void)' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'migration(simulated old->new)' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'foreignHeaderWithDescriptor->preservedByNameType=' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'f:items:List<LabItem(id:Int;title:String;value:Int)>' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'nativeSetRMigration' "$mig_tmp/lab-gen/native.c" \
-   && grep -q 'versionCode="51"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.29.0"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="52"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
    && grep -q 'laghustate1:9aaeda4f4e286ca0' "$mig_tmp/weather-gen/native.c" \
    && ! grep -q 'rMigration' "$mig_tmp/weather-gen/native.c" \
    && ! grep -q 'rMigration' "$mig_tmp/hello-gen/native.c" \
@@ -615,13 +615,13 @@ if echo "$fix_out" | grep -q "now checks clean" \
    && echo "$reload_out" | grep -q "deviceHotReload=not-built" \
    && echo "$reload_out" | grep -q "currentDeviceRule=descriptor-migration-by-name+type" \
    && grep -q "toolchain: checkColdMs=" "$tool_tmp/build-report.txt" \
-   && grep -q "galleryCodes=89" "$tool_tmp/build-report.txt" \
+   && grep -q "galleryCodes=95" "$tool_tmp/build-report.txt" \
    && grep -q "toolchainVerdict" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "galleryVerdict" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "PARTIAL hotReload" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "nativeSetRToolchain" "$tool_tmp/lab-gen/native.c" \
-   && grep -q 'versionCode="51"' "$tool_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.29.0"' "$tool_tmp/lab-gen/AndroidManifest.xml"; then
+   && grep -q 'versionCode="52"' "$tool_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$tool_tmp/lab-gen/AndroidManifest.xml"; then
     echo "ok   toolchain fix/context/preview/fmt/cache/reload-sim/gallery"
 else
     echo "FAIL toolchain commands"; fail=1
@@ -652,7 +652,7 @@ if grep -q 'facade fun labDeviceInfo() -> String into rFacade effects \[\]' exam
    && grep -q 'laghu_facade_labVibrate(long long ms)' "$facade_tmp/lab-gen/native.c" \
    && grep -q 'facade:labDeviceInfo' "$facade_tmp/lab-gen/native.c" \
    && grep -q 'facade:labVibrate' "$facade_tmp/lab-gen/native.c" \
-   && grep -q 'facades=2 facadeNames=labDeviceInfo,labVibrate' "$facade_tmp/lab-gen/native.c" \
+   && grep -q 'facades=3 facadeNames=labDeviceInfo,labVibrate,labPlay' "$facade_tmp/lab-gen/native.c" \
    && grep -q 'handleFacadeRequest(parts)' "$facade_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'object LaghuFacade' "$facade_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'Build.MANUFACTURER' "$facade_tmp/lab-gen/MainActivity.kt" \
@@ -666,9 +666,9 @@ if grep -q 'facade fun labDeviceInfo() -> String into rFacade effects \[\]' exam
    && echo "$facade_effects" | grep -q 'facade labVibrate into=rFacadeVibrate permission=android.permission.VIBRATE \[facade, io\]' \
    && echo "$facade_effects" | grep -q 'screen.handler InteropSection \[facade, ffi, io\]' \
    && echo "$facade_effects" | grep -q 'screen.draw InteropSection \[\]' \
-   && grep -q 'galleryCodes=89' "$facade_tmp/build-report.txt" \
-   && grep -q 'versionCode="51"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.29.0"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'galleryCodes=95' "$facade_tmp/build-report.txt" \
+   && grep -q 'versionCode="52"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q 'LaghuFacade' "$facade_tmp/hello-gen/MainActivity.kt" \
    && ! grep -q 'LaghuFacade' "$facade_tmp/weather-gen/MainActivity.kt" \
    && ! grep -q 'handleFacadeRequest' "$facade_tmp/hello-gen/MainActivity.kt" \
@@ -708,8 +708,8 @@ if grep -q 'com.android.tools.r8.R8' build.sh \
    && grep -q 'hostShrink=r8' "$diet_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'dex/apkBytes in build.sh size report' "$diet_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'Host size diet' examples/lab.laghu \
-   && grep -q 'versionCode="51"' "$diet_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.29.0"' "$diet_tmp/lab-gen/AndroidManifest.xml"; then
+   && grep -q 'versionCode="52"' "$diet_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$diet_tmp/lab-gen/AndroidManifest.xml"; then
     echo "ok   phase 1.4 host size diet wiring (R8 keep rules + size report + Lab constant)"
 else
     echo "FAIL phase 1.4 host size diet wiring"; fail=1
@@ -734,6 +734,204 @@ if grep -q 'LAGHU_DEBUG_KEYSTORE_B64' build.sh \
 else
     echo "FAIL stable debug signing + per-seam size accounting wiring"; fail=1
 fi
+
+# Build slice: deps.txt transitive resolution + deps.lock,
+# AAR jni/assets packaging, signing-identity proof. Fully
+# offline: a synthetic file:// Maven repo, synthetic AARs, and a
+# synthetic APK signing block, all in a temp dir. The real
+# extframe resolution and two-build identity assertion run in
+# .github/workflows/extframe-bench.yml.
+slice_tmp="$(mktemp -d)"
+slice_ok=1
+python3 - "$slice_tmp" <<'PYEOF_SLICE'
+import hashlib, io, os, struct, sys, zipfile
+tmp = sys.argv[1]
+repo = os.path.join(tmp, "repo")
+def pom(g, a, v, packaging="jar", deps=()):
+    dep_xml = ""
+    for d in deps:
+        dep_xml += "<dependency><groupId>%s</groupId><artifactId>%s</artifactId>" % (d["g"], d["a"])
+        if d.get("v"): dep_xml += "<version>%s</version>" % d["v"]
+        if d.get("type"): dep_xml += "<type>%s</type>" % d["type"]
+        if d.get("scope"): dep_xml += "<scope>%s</scope>" % d["scope"]
+        if d.get("optional"): dep_xml += "<optional>true</optional>"
+        if d.get("exclusions"):
+            dep_xml += "<exclusions>" + "".join(
+                "<exclusion><groupId>%s</groupId><artifactId>%s</artifactId></exclusion>" % e
+                for e in d["exclusions"]) + "</exclusions>"
+        dep_xml += "</dependency>"
+    return ('<?xml version="1.0"?><project xmlns="http://maven.apache.org/POM/4.0.0">'
+            "<modelVersion>4.0.0</modelVersion><groupId>%s</groupId>"
+            "<artifactId>%s</artifactId><version>%s</version>"
+            "<packaging>%s</packaging><dependencies>%s</dependencies></project>"
+            % (g, a, v, packaging, dep_xml)).encode()
+def artifact(g, a, v, ext, data, pom_data):
+    d = os.path.join(repo, g.replace(".", "/"), a, v)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "%s-%s.%s" % (a, v, ext)), "wb").write(data)
+    open(os.path.join(d, "%s-%s.pom" % (a, v)), "wb").write(pom_data)
+    return len(data), hashlib.sha256(data).hexdigest()
+def jar_bytes(name):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(name, b"class-bytes")
+    return buf.getvalue()
+def aar_bytes(extra):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("classes.jar", jar_bytes("Root.class"))
+        z.writestr("AndroidManifest.xml",
+                   '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.root"/>')
+        for name, data in extra.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+# root (aar, explicit) -> trans (excl. secret), conflict 1.0,
+# optional, test-scope, kotlin-stdlib, listenablefuture, guava.
+root_aar = aar_bytes({
+    "jni/arm64-v8a/libroot.so": b"\x7fELF-fake-arm64-so",
+    "jni/x86_64/libroot.so": b"\x7fELF-fake-x86-so",
+    "assets/root/data.txt": b"root-asset",
+})
+root_size, root_sha = artifact("com.example", "root", "1.0", "aar", root_aar, pom(
+    "com.example", "root", "1.0", "aar", deps=[
+        dict(g="com.example", a="trans", v="2.0", type="jar",
+             exclusions=[("com.example", "secret")]),
+        dict(g="com.example", a="conflict", v="1.0"),
+        dict(g="com.example", a="optional-dep", v="1.0", optional=True),
+        dict(g="com.example", a="test-dep", v="1.0", scope="test"),
+        dict(g="org.jetbrains.kotlin", a="kotlin-stdlib", v="1.9.0"),
+        dict(g="com.google.guava", a="listenablefuture", v="1.0"),
+        dict(g="com.google.guava", a="guava", v="1.0"),
+    ]))
+guava_size, guava_sha = artifact("com.google.guava", "guava", "1.0", "jar",
+    jar_bytes("Guava.class"), pom("com.google.guava", "guava", "1.0"))
+artifact("com.example", "trans", "2.0", "jar", jar_bytes("Trans.class"),
+    pom("com.example", "trans", "2.0", deps=[
+        dict(g="com.example", a="conflict", v="2.0"),
+        dict(g="com.example", a="secret", v="1.0"),
+    ]))
+for v in ("1.0", "2.0"):
+    artifact("com.example", "conflict", v, "jar",
+             jar_bytes("Conflict%s.class" % v),
+             pom("com.example", "conflict", v))
+for g, a in (("com.example", "secret"), ("com.example", "optional-dep"),
+             ("com.example", "test-dep"),
+             ("org.jetbrains.kotlin", "kotlin-stdlib"),
+             ("com.google.guava", "listenablefuture")):
+    v = "1.9.0" if a == "kotlin-stdlib" else "1.0"
+    artifact(g, a, v, "jar", jar_bytes("X.class"), pom(g, a, v))
+open(os.path.join(tmp, "deps.txt"), "w").write(
+    "# synthetic roots\n"
+    "com.example:root:1.0 aar %d sha256=%s\n"
+    "com.google.guava:guava:1.0 jar %d sha256=%s\n"
+    % (root_size, root_sha, guava_size, guava_sha))
+# Second AAR: identical asset (dedupe) and a conflicting variant.
+open(os.path.join(tmp, "same.aar"), "wb").write(aar_bytes({
+    "assets/root/data.txt": b"root-asset"}))
+open(os.path.join(tmp, "conflict.aar"), "wb").write(aar_bytes({
+    "assets/root/data.txt": b"different-asset"}))
+# Synthetic APKs with a v2 signing block around fake certs.
+def signed_apk(path, cert):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("classes.dex", b"dex-bytes")
+        z.writestr("lib/arm64-v8a/liblaghuapp.so", b"native")
+    data = buf.getvalue()
+    eocd = data.rfind(b"PK\x05\x06")
+    cd_off = struct.unpack_from("<I", data, eocd + 16)[0]
+    def lp(b): return struct.pack("<I", len(b)) + b
+    digests = lp(struct.pack("<I", 0x103) + lp(b"\x00" * 32))
+    certs = lp(cert)
+    signed_data = lp(digests) + lp(certs) + lp(b"")
+    signer_body = lp(signed_data) + lp(b"sig") + lp(b"pubkey")
+    value = lp(lp(signer_body))
+    pair = struct.pack("<Q", len(value) + 4) + struct.pack("<I", 0x7109871a) + value
+    block_size = len(pair) + 24
+    block = struct.pack("<Q", block_size) + pair + \
+        struct.pack("<Q", block_size) + b"APK Sig Block 42"
+    out = data[:cd_off] + block + data[cd_off:]
+    out = out[:eocd + len(block) + 16] + \
+        struct.pack("<I", cd_off + len(block)) + out[eocd + len(block) + 20:]
+    open(path, "wb").write(out)
+    return hashlib.sha256(cert).hexdigest()
+fp = signed_apk(os.path.join(tmp, "a.apk"), b"fake-cert-der")
+signed_apk(os.path.join(tmp, "b.apk"), b"fake-cert-der")
+signed_apk(os.path.join(tmp, "c.apk"), b"other-cert-der")
+open(os.path.join(tmp, "cert-fp.txt"), "w").write(fp)
+PYEOF_SLICE
+slice_resolve() {
+    LAGHU_DEPS_REPOS="file://$slice_tmp/repo" ./build.sh --resolve-deps \
+        "$slice_tmp/deps.txt" --cache "$slice_tmp/cache" \
+        --list "$slice_tmp/list.txt" --lock-out "$slice_tmp/deps.lock" "$@"
+}
+slice_resolve > "$slice_tmp/resolve.log" 2>&1 || slice_ok=0
+grep -q 'com.example:trans:2.0 .* origin=transitive' "$slice_tmp/deps.lock" || slice_ok=0
+grep -q 'com.example:conflict:2.0 ' "$slice_tmp/deps.lock" || slice_ok=0
+grep -q 'com.example:conflict:1.0 ' "$slice_tmp/deps.lock" && slice_ok=0
+grep -Eq 'secret|optional-dep|test-dep|kotlin-stdlib|listenablefuture' "$slice_tmp/deps.lock" && slice_ok=0
+grep -q 'roots=2 transitive=2 total=4' "$slice_tmp/resolve.log" || slice_ok=0
+# Verify reproduces; a tampered lock and a tampered root pin fail.
+slice_resolve --verify-lock "$slice_tmp/deps.lock" > /dev/null 2>&1 || slice_ok=0
+sed 's/sha256=./sha256=0/' "$slice_tmp/deps.lock" > "$slice_tmp/bad.lock"
+slice_resolve --verify-lock "$slice_tmp/bad.lock" > /dev/null 2>&1 && slice_ok=0
+# Offline from cache only (repos unreachable) still verifies.
+LAGHU_DEPS_REPOS="file:///nonexistent" ./build.sh --resolve-deps \
+    "$slice_tmp/deps.txt" --cache "$slice_tmp/cache" --offline \
+    --verify-lock "$slice_tmp/deps.lock" > /dev/null 2>&1 || slice_ok=0
+# AAR jni/assets: arm64 packaged, x86_64 labelled skipped,
+# identical asset dedupes, conflicting asset is a hard error.
+grep -v '^#' "$slice_tmp/list.txt" | grep '\.aar$' > "$slice_tmp/aars.txt"
+echo "$slice_tmp/same.aar" >> "$slice_tmp/aars.txt"
+./build.sh --dep-extras --list "$slice_tmp/aars.txt" \
+    --work "$slice_tmp/work" > "$slice_tmp/extras.log" 2>&1 || slice_ok=0
+grep -q '^lib/arm64-v8a/libroot.so sha256=' "$slice_tmp/work/dep-jni.txt" || slice_ok=0
+grep -q 'x86_64' "$slice_tmp/work/dep-jni.txt" && slice_ok=0
+grep -q 'skippedOtherAbi=1' "$slice_tmp/extras.log" || slice_ok=0
+grep -q '^assets/root/data.txt sha256=' "$slice_tmp/work/dep-assets.txt" || slice_ok=0
+cp "$slice_tmp/a.apk" "$slice_tmp/pack.apk"
+./build.sh --dep-extras --work "$slice_tmp/work" \
+    --into-apk "$slice_tmp/pack.apk" > /dev/null 2>&1 || slice_ok=0
+unzip -l "$slice_tmp/pack.apk" | grep -q 'lib/arm64-v8a/libroot.so' || slice_ok=0
+unzip -l "$slice_tmp/pack.apk" | grep -q 'assets/root/data.txt' || slice_ok=0
+echo "$slice_tmp/conflict.aar" >> "$slice_tmp/aars.txt"
+./build.sh --dep-extras --list "$slice_tmp/aars.txt" \
+    --work "$slice_tmp/work2" > /dev/null 2>&1 && slice_ok=0
+# Signing proof: same cert passes install-over + expected pin,
+# different cert fails, wrong expected pin fails.
+slice_fp="$(cat "$slice_tmp/cert-fp.txt")"
+./build.sh --check-signing "$slice_tmp/a.apk" "$slice_tmp/b.apk" \
+    --expected-sha256 "$slice_fp" > "$slice_tmp/sign.log" 2>&1 || slice_ok=0
+grep -q 'installOverIdentity=PASS' "$slice_tmp/sign.log" || slice_ok=0
+./build.sh --check-signing "$slice_tmp/a.apk" "$slice_tmp/c.apk" \
+    > /dev/null 2>&1 && slice_ok=0
+./build.sh --check-signing "$slice_tmp/a.apk" \
+    --expected-sha256 0000000000000000000000000000000000000000000000000000000000000000 \
+    > /dev/null 2>&1 && slice_ok=0
+# Cross-check the parser against apksigner on a real APK when
+# both are present; labelled skip otherwise (fresh clone).
+slice_bt="$(ls -d "$HOME"/workspace/tools/android-sdk/build-tools/*/ 2>/dev/null | sort -V | tail -1)"
+if [ -n "$slice_bt" ] && [ -f build/lab.apk ] && command -v java > /dev/null 2>&1; then
+    slice_real="$(./build.sh --check-signing build/lab.apk 2>/dev/null | sed -n 's/.*certSha256=\([0-9a-f]*\).*/\1/p')"
+    slice_apk="$("$slice_bt/apksigner" verify --print-certs build/lab.apk 2>/dev/null | sed -n 's/.*SHA-256 digest: \([0-9a-f]*\).*/\1/p' | head -1)"
+    [ -n "$slice_real" ] && [ "$slice_real" = "$slice_apk" ] || slice_ok=0
+else
+    echo "note signing parser/apksigner cross-check skipped (no SDK java or build/lab.apk; labelled)"
+fi
+# Wiring: lock modes, no keystore tracked in CI, two-build proof.
+grep -q 'LAGHU_DEPS_LOCK' build.sh || slice_ok=0
+grep -q 'git ls-files' .github/workflows/extframe-bench.yml || slice_ok=0
+grep -q 'git ls-files' .github/workflows/ci.yml || slice_ok=0
+grep -q 'install-over identity' .github/workflows/extframe-bench.yml || slice_ok=0
+grep -q 'LAGHU_DEPS_LOCK: verify' .github/workflows/extframe-bench.yml || slice_ok=0
+grep -q '^\*\.keystore$' .gitignore || slice_ok=0
+if [ "$slice_ok" = "1" ]; then
+    echo "ok   deps transitive+lock, AAR jni/assets, signing identity (offline fixtures)"
+else
+    echo "FAIL deps transitive+lock / AAR jni/assets / signing identity slice"
+    cat "$slice_tmp/resolve.log" "$slice_tmp/extras.log" "$slice_tmp/sign.log" 2>/dev/null
+    fail=1
+fi
+rm -rf "$slice_tmp"
 
 # Phase 2 (0.16.1): dev hot reload surface, history/replay, preview
 # PNG, memory scenario protocol alignment, generated docs, testing
@@ -791,7 +989,7 @@ p26_tmp="$(mktemp -d)"
 "$LAGHU" build --dev examples/lab.laghu -o "$p26_tmp/lab-dev" > /dev/null
 "$LAGHU" build examples/matched.laghu -o "$p26_tmp/matched-gen" > /dev/null
 "$LAGHU" check examples/matched.laghu > /dev/null
-if grep -q 'versionName="0.29.0"' "$p26_tmp/lab-dev/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.0"' "$p26_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'raf.channel.lock()' "$p26_tmp/lab-dev/MainActivity.kt" \
    && grep -q 'fullStateCapBytes=16384' "$p26_tmp/lab-dev/MainActivity.kt" \
    && grep -q 'summary.graphics' "$p26_tmp/lab-dev/MainActivity.kt" \
@@ -812,7 +1010,7 @@ rm -rf "$p26_tmp"
 audit_tmp="$(mktemp -d)"
 "$LAGHU" build examples/matched.laghu -o "$audit_tmp/matched-gen" > /dev/null
 "$LAGHU" build examples/hello.laghu -o "$audit_tmp/hello-gen" > /dev/null
-if grep -q 'versionName="0.29.0"' "$audit_tmp/matched-gen/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.0"' "$audit_tmp/matched-gen/AndroidManifest.xml" \
    && grep -q 'external fun nativeLabAllocStats' "$audit_tmp/matched-gen/MainActivity.kt" \
    && grep -q 'Java_app_laghu_proto_MainActivity_nativeLabAllocStats(' "$audit_tmp/matched-gen/native.c" \
    && grep -q 'external fun nativeLabClearItems' "$audit_tmp/matched-gen/MainActivity.kt" \
@@ -857,8 +1055,8 @@ rm -rf "$race_tmp"
 p3_tmp="$(mktemp -d)"
 "$LAGHU" build examples/library.laghu -o "$p3_tmp/library-gen" > /dev/null
 "$LAGHU" build --dev examples/lab.laghu -o "$p3_tmp/lab-dev" > /dev/null
-if grep -q 'versionName="0.29.0"' "$p3_tmp/library-gen/AndroidManifest.xml" \
-   && grep -q 'versionCode="51"' "$p3_tmp/library-gen/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.0"' "$p3_tmp/library-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="52"' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && grep -q 'Laghu Library' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && ! grep -q 'uses-permission' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && grep -q 'ACTION_OPEN_DOCUMENT_TREE' "$p3_tmp/library-gen/MainActivity.kt" \
@@ -876,7 +1074,7 @@ if grep -q 'versionName="0.29.0"' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && grep -Fq '"\x02" "cover:%s"' "$p3_tmp/library-gen/native.c" \
    && ! grep -Fq '"\x02cover:' "$p3_tmp/library-gen/native.c" \
    && grep -q 'PASS library surface' "$p3_tmp/lab-dev/MainActivity.kt" \
-   && grep -q 'galleryCodes=89' "$p3_tmp/lab-dev/MainActivity.kt"; then
+   && grep -q 'galleryCodes=95' "$p3_tmp/lab-dev/MainActivity.kt"; then
     echo "ok   phase 3 library wiring (SAF/Atomic/grid/cover/interning)"
 else
     echo "FAIL phase 3 library wiring"; fail=1
@@ -911,7 +1109,7 @@ rm -rf "$p33_tmp"
 p34_tmp=$(mktemp -d)
 "$LAGHU" build examples/tracker.laghu -o "$p34_tmp/tracker-gen" > /dev/null
 "$LAGHU" build --dev examples/lab.laghu -o "$p34_tmp/lab-dev" > /dev/null
-if grep -q 'versionName="0.29.0"' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.0"' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
    && grep -q 'POST_NOTIFICATIONS' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
    && ! grep -q 'ACCESS_NETWORK_STATE' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
    && grep -q 'LEANBACK_LAUNCHER' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
@@ -932,8 +1130,8 @@ p35_tmp=$(mktemp -d)
 "$LAGHU" build --dev examples/lab.laghu -o "$p35_tmp/lab-dev" > /dev/null
 "$LAGHU" build examples/library.laghu -o "$p35_tmp/library-gen" > /dev/null
 "$LAGHU" build examples/tracker.laghu -o "$p35_tmp/tracker-gen" > /dev/null
-if grep -q 'versionName="0.29.0"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
-   && grep -q 'versionCode="51"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.0"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
+   && grep -q 'versionCode="52"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'value\[32\]' "$p35_tmp/lab-dev/native.c" \
    && grep -q 'LaghuPVLabItem_scan_value' "$p35_tmp/lab-dev/native.c" \
    && grep -q 'labSoaStored' "$p35_tmp/lab-dev/native.c" \
@@ -962,7 +1160,7 @@ for pair in "bad-generic-decl E3401" "bad-generic-op E3402" "bad-generic-infer E
 done
 p4_tmp=$(mktemp -d)
 "$LAGHU" build --dev examples/lab.laghu -o "$p4_tmp/lab-dev" > "$p4_tmp/build-report.txt"
-if grep -q 'versionName="0.29.0"' "$p4_tmp/lab-dev/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.0"' "$p4_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'usesCleartextTraffic="false"' "$p4_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'laghu_labIdentity_int' "$p4_tmp/lab-dev/native.c" \
    && ! grep -q 'LaghuBox' "$p4_tmp/lab-dev/native.c" \
@@ -1027,8 +1225,8 @@ rustc --edition=2021 -O -C panic=abort --crate-type staticlib \
 DEPTH_FFI_LIBS="examples/lab_native.c $depth_tmp/librust_ffi.a -ldl -pthread"
 "$LAGHU" build examples/lab.laghu -o "$depth_tmp/lab" > /dev/null
 "$LAGHU" build examples/weather.laghu -o "$depth_tmp/weather" > /dev/null
-if grep -q 'versionName="0.29.0"' "$depth_tmp/lab/AndroidManifest.xml" \
-   && grep -q 'versionCode="51"' "$depth_tmp/lab/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.0"' "$depth_tmp/lab/AndroidManifest.xml" \
+   && grep -q 'versionCode="52"' "$depth_tmp/lab/AndroidManifest.xml" \
    && grep -q 'laghu_labIdentity_rec_labitem' "$depth_tmp/lab/native.c" \
    && grep -q 'laghu_labSame_rec_labitem' "$depth_tmp/lab/native.c" \
    && ! grep -q 'LaghuBox' "$depth_tmp/lab/native.c" \
@@ -1077,7 +1275,7 @@ br_tmp=$(mktemp -d)
 if grep -q 'geckoview-arm64-v8a:162.0.20261214154921' "$br_tmp/browser-gen/engine.txt" \
    && grep -q 'org.mozilla.geckoview.GeckoView' "$br_tmp/browser-gen/MainActivity.kt" \
    && grep -q 'browserVerdict' "$br_tmp/browser-gen/MainActivity.kt" \
-   && grep -q 'versionName="0.29.0"' "$br_tmp/browser-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$br_tmp/browser-gen/AndroidManifest.xml" \
    && grep -q 'MODIFY_AUDIO_SETTINGS' "$br_tmp/browser-gen/AndroidManifest.xml" \
    && grep -q 'OnApplyWindowInsetsListener' build.sh \
    && grep -q 'androidx.core:core:1.19.1' geckoview-deps.txt \
@@ -1098,7 +1296,7 @@ if grep -q 'LaghuGPU-GLES' "$p5_tmp/lab/MainActivity.kt" \
    && grep -q 'RENDERMODE_WHEN_DIRTY' "$p5_tmp/lab/MainActivity.kt" \
    && grep -q 'LaghuHwuiCanvasView' "$p5_tmp/lab/MainActivity.kt" \
    && grep -q 'thermal10s' "$p5_tmp/lab/MainActivity.kt" \
-   && grep -q 'versionName="0.29.0"' "$p5_tmp/lab/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.0"' "$p5_tmp/lab/AndroidManifest.xml" \
    && grep -q 'crt\\t%d' "$p5_tmp/crt/native.c"; then
   echo "ok   phase 5 gpu renderer/crt/thermal wiring"
 else

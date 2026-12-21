@@ -24,7 +24,7 @@ pub(crate) fn builtin_effects(name: &str) -> Option<&'static [&'static str]> {
         // SAF document pickers are foreground io performed by the host.
         "shareText" | "pickFile" | "createFile" | "saveToDownloads"
         | "pickLibraryFolder" | "rescanLibraryFolder" | "launchAtomic" => &["io"],
-        "containsText" | "fieldInt" | "fieldText" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
+        "containsText" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
         "holdWakeLock" => &["wakeLock"],
         "allocateList" | "loadImage" => &["allocate"],
         "log" | "now" => &[],
@@ -711,26 +711,6 @@ pub(crate) fn library_diags(decls: &[Decl]) -> Vec<Diag> {
             }
         }
     }
-    // SAF catalogue import (Channel 3L bundle 1.1): a state field
-    // named `catalogue` opts into scan import and must carry the
-    // exact Entry shape; anything else is E3908, never a silent
-    // host-side-only catalogue. Renaming the field opts out.
-    if info.field_ty.contains_key("catalogue") {
-        let want: [(&str, &str); 7] = [("title","String"),("kind","String"),("uri","String"),("sizeKb","Int"),("favourite","Bool"),("playCount","Int"),("resumeMs","Int")];
-        let elem = info.field_elem.get("catalogue").cloned().flatten();
-        let shape_ok = match &elem {
-            Some(e) => match info.records.get(e) {
-                Some(rfs) => rfs.len() == want.len() && want.iter().zip(rfs.iter()).all(|((n, t), rf)| rf.name == *n && rf.ty.name == *t),
-                None => false,
-            },
-            None => false,
-        };
-        if !shape_ok {
-            diags.push(Diag::new("E3908",
-                "state.catalogue opts into SAF scan import and must be List<Entry> where Entry is exactly { title: String, kind: String, uri: String, sizeKb: Int, favourite: Bool, playCount: Int, resumeMs: Int } in that order — scan imports classified metadata into that value and preserves favourite/playCount/resumeMs by URI across rescans".to_string(),
-                1, 1, "declare record Entry with those fields and catalogue: List<Entry> = [], or rename the field to opt out"));
-        }
-    }
     fn walk_ui(nodes: &[UiNode], info: &CollInfo, diags: &mut Vec<Diag>) {
         for n in nodes {
             if n.kind == "list" {
@@ -847,6 +827,500 @@ pub(crate) fn collection_effect_diags(decls: &[Decl], effects: &BTreeMap<String,
                 walk_stmts(body, effects, &mut diags),
             Decl::Screen { body, .. } | Decl::Widget { body, .. } => walk_ui(body, effects, &mut diags),
             _ => {}
+        }
+    }
+    diags
+}
+
+// ---------- 0.30.0 UI slice: parallax/scene, measured text, font
+// roles, event-into-state, sheet/dialog/switch, contrast ----------
+// Error codes: E4001 parallax/layer, E4002 measured-text args,
+// E4003 font role, E4004 scene shape, E4005 event-into-state,
+// E4006 typed seam (facade record/requires, checked in program.rs),
+// E4007 sheet/dialog/switch shape, E4008 contrast.
+
+/// Named canvas palette (same values the GPU/HWUI hosts draw) plus
+/// #RGB/#RRGGBB/#AARRGGBB. Returns (r,g,b) 0..255, alpha composited
+/// over `over` when present. None: not a colour the checker knows.
+pub(crate) fn parse_color(s: &str) -> Option<(f64, f64, f64, f64)> {
+    let named = match s {
+        "navy" => Some((10.0, 25.0, 47.0)),
+        "teal" => Some((0.0, 128.0, 128.0)),
+        "green" => Some((80.0, 220.0, 120.0)),
+        "darkgreen" => Some((60.0, 160.0, 90.0)),
+        "amber" => Some((240.0, 200.0, 60.0)),
+        "red" => Some((220.0, 80.0, 80.0)),
+        "blue" => Some((80.0, 140.0, 240.0)),
+        "purple" => Some((150.0, 100.0, 220.0)),
+        "white" => Some((255.0, 255.0, 255.0)),
+        "black" => Some((0.0, 0.0, 0.0)),
+        "gray" | "grey" => Some((140.0, 140.0, 140.0)),
+        "orange" => Some((240.0, 140.0, 60.0)),
+        "pink" => Some((240.0, 120.0, 180.0)),
+        "cyan" => Some((80.0, 220.0, 220.0)),
+        _ => None,
+    };
+    if let Some((r, g, b)) = named { return Some((r, g, b, 1.0)); }
+    let hex = s.strip_prefix('#')?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) { return None; }
+    let v = |a: &str| u8::from_str_radix(a, 16).ok().map(|n| n as f64);
+    match hex.len() {
+        3 => {
+            let d: Vec<char> = hex.chars().collect();
+            Some((v(&format!("{}{}", d[0], d[0]))?, v(&format!("{}{}", d[1], d[1]))?,
+                  v(&format!("{}{}", d[2], d[2]))?, 1.0))
+        }
+        6 => Some((v(&hex[0..2])?, v(&hex[2..4])?, v(&hex[4..6])?, 1.0)),
+        8 => Some((v(&hex[2..4])?, v(&hex[4..6])?, v(&hex[6..8])?, v(&hex[0..2])? / 255.0)),
+        _ => None,
+    }
+}
+
+/// WCAG 2.x contrast ratio of fg over bg (fg alpha composited).
+pub(crate) fn contrast_ratio(fg: &str, bg: &str) -> Option<f64> {
+    let (fr, fg_, fb, fa) = parse_color(fg)?;
+    let (br, bg_, bb, _) = parse_color(bg)?;
+    let comp = |f: f64, b: f64| f * fa + b * (1.0 - fa);
+    fn lum(r: f64, g: f64, b: f64) -> f64 {
+        let lin = |c: f64| { let c = c / 255.0;
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+    let l1 = lum(comp(fr, br), comp(fg_, bg_), comp(fb, bb));
+    let l2 = lum(br, bg_, bb);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    Some((hi + 0.05) / (lo + 0.05))
+}
+
+pub(crate) fn ui_arg<'a>(node: &'a UiNode, name: &str) -> Option<&'a Arg> {
+    node.args.iter().find(|a| a.name.as_deref() == Some(name))
+}
+pub(crate) fn ui_arg_str(node: &UiNode, name: &str) -> Option<String> {
+    ui_arg(node, name).and_then(|a| match &a.expr { Expr::Str(s) => Some(s.clone()), _ => None })
+}
+pub(crate) fn ui_arg_num(node: &UiNode, name: &str) -> Option<f64> {
+    ui_arg(node, name).and_then(|a| match &a.expr {
+        Expr::Int(n) => Some(*n as f64), Expr::Float(f) => Some(*f),
+        Expr::Dp(v) => Some(*v), _ => None,
+    })
+}
+/// `state.<field>` argument -> field name.
+pub(crate) fn ui_state_field(node: &UiNode, name: &str) -> Option<String> {
+    ui_arg(node, name).and_then(|a| match &a.expr {
+        Expr::Field(base, f) if matches!(&**base, Expr::Ident(n, _, _) if n == "state") => Some(f.clone()),
+        _ => None,
+    })
+}
+
+pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
+    let mut diags = Vec::new();
+    let states: BTreeMap<String, &Vec<Field>> = decls.iter().filter_map(|d| match d {
+        Decl::State { name, fields, .. } => Some((name.clone(), fields)), _ => None,
+    }).collect();
+    let records: BTreeMap<String, &Vec<Field>> = decls.iter().filter_map(|d| match d {
+        Decl::Record { name, fields, .. } => Some((name.clone(), fields)), _ => None,
+    }).collect();
+    let app_fields: Option<&Vec<Field>> = decls.iter().find_map(|d| match d {
+        Decl::Screen { params, .. } => params.iter()
+            .find(|p| states.contains_key(&p.ty.name))
+            .map(|p| states[p.ty.name.as_str()]),
+        _ => None,
+    }).or_else(|| states.values().next().copied());
+    let field_ty = |name: &str| app_fields.and_then(|fs| fs.iter().find(|f| f.name == name))
+        .map(|f| f.ty.name.clone());
+    let scalar = |t: &str| matches!(t, "Int" | "String" | "Bool" | "F64");
+
+    // Font roles (F3).
+    let mut fonts: BTreeSet<String> = BTreeSet::new();
+    for d in decls {
+        let Decl::Font { name, family, weight, axes, features, opsz, line, col, .. } = d else { continue };
+        if !fonts.insert(name.clone()) {
+            diags.push(Diag::new("E4003", format!("font role '{}' is declared twice — one declaration per role, so every text using it renders the same", name),
+                *line, *col, "keep one font declaration per role"));
+        }
+        if let Some(f) = family { if f.trim().is_empty() {
+            diags.push(Diag::new("E4003", format!("font '{}' family is empty", name), *line, *col,
+                "name a family the host can resolve, e.g. family = \"sans-serif\""));
+        } }
+        if let Some(w) = weight { if !(1..=1000).contains(w) {
+            diags.push(Diag::new("E4003", format!("font '{}' weight {} is outside 1..1000 (variable-font wght range)", name, w),
+                *line, *col, "use a weight like 400, 600, or 700"));
+        } }
+        if let Some(o) = opsz { if !(6.0..=144.0).contains(o) {
+            diags.push(Diag::new("E4003", format!("font '{}' opsz {} is outside 6..144 (optical-size axis range)", name, o),
+                *line, *col, "set opsz near the role's text size, e.g. opsz = 14 for body, 32 for display"));
+        } }
+        let mut seen_axes = BTreeSet::new();
+        for (tag, val) in axes {
+            if tag.len() != 4 || !tag.chars().all(|c| c.is_ascii_alphanumeric()) {
+                diags.push(Diag::new("E4003", format!("font '{}' axis tag '{}' is not a 4-character OpenType axis tag", name, tag),
+                    *line, *col, "write axes = \"wght=700,opsz=32,WONK=0\""));
+            }
+            if !seen_axes.insert(tag.clone()) {
+                diags.push(Diag::new("E4003", format!("font '{}' axis '{}' is set twice", name, tag),
+                    *line, *col, "set each axis once"));
+            }
+            if !val.is_finite() || val.abs() > 1000.0 {
+                diags.push(Diag::new("E4003", format!("font '{}' axis '{}' value {} is not a usable axis coordinate", name, tag, val),
+                    *line, *col, "use the axis's real range, e.g. wght 100..900, opsz 6..144, WONK 0..1"));
+            }
+            if tag == "wght" {
+                if let Some(w) = weight { if (*w as f64 - val).abs() > 0.5 {
+                    diags.push(Diag::new("E4003", format!("font '{}' declares weight = {} and axes wght={} — two sources for one coordinate; the host would have to guess", name, w, val),
+                        *line, *col, "keep weight = ... and drop wght from axes, or make them agree"));
+                } }
+            }
+            if tag == "opsz" {
+                if let Some(o) = opsz { if (o - val).abs() > 0.5 {
+                    diags.push(Diag::new("E4003", format!("font '{}' declares opsz = {} and axes opsz={} — two sources for one coordinate", name, o, val),
+                        *line, *col, "keep opsz = ... and drop opsz from axes, or make them agree"));
+                } }
+            }
+        }
+        for f in features {
+            if f.len() != 4 || !f.chars().all(|c| c.is_ascii_alphanumeric()) {
+                diags.push(Diag::new("E4003", format!("font '{}' feature '{}' is not a 4-character OpenType feature tag", name, f),
+                    *line, *col, "write features = \"tnum,liga\" (tabular = true adds tnum)"));
+            }
+        }
+    }
+
+    // Declared contrast pairs.
+    let mut contrast_names = BTreeSet::new();
+    for d in decls {
+        let Decl::Contrast { name, foreground, background, min_ratio, waiver, line, col } = d else { continue };
+        if !contrast_names.insert(name.clone()) {
+            diags.push(Diag::new("E4008", format!("contrast pair '{}' is declared twice", name), *line, *col,
+                "keep one contrast declaration per pair"));
+        }
+        if !(1.0..=21.0).contains(min_ratio) {
+            diags.push(Diag::new("E4008", format!("contrast '{}' min {} is outside 1..21 (WCAG ratio range; 4.5 normal text, 3.0 large text)", name, min_ratio),
+                *line, *col, "write min = 4.5, or min = 3.0 for large text"));
+        }
+        if let Some(w) = waiver { if w.trim().is_empty() {
+            diags.push(Diag::new("E4008", format!("contrast '{}' waiver is empty — a waiver must say why this pair may ship below the minimum", name),
+                *line, *col, "write waiver = \"decorative sky label, value repeated in text\" with the real reason, or fix the colours"));
+        } }
+        match contrast_ratio(foreground, background) {
+            None => diags.push(Diag::new("E4008",
+                format!("contrast '{}' colours foreground=\"{}\" background=\"{}\" are not colours the checker can measure (named palette or #RRGGBB)", name, foreground, background),
+                *line, *col, "write foreground = \"#FFFFFF\", background = \"#0A192F\"")),
+            Some(ratio) if ratio < *min_ratio && waiver.as_deref().map(|w| w.trim().is_empty()).unwrap_or(true) => {
+                diags.push(Diag::new("E4008",
+                    format!("contrast '{}' is {:.2}:1 ({} on {}), below the declared minimum {:.2}:1 — this text will be hard to read, and the compiler can measure it before it ships", name, ratio, foreground, background, min_ratio),
+                    *line, *col, "darken/lighten one colour until the pair measures at least the minimum, or declare waiver = \"reason\" if this pair is decorative"));
+            }
+            _ => {}
+        }
+    }
+
+    // Generic event-into-state: typed payload, checked landing fields.
+    let mut event_names = BTreeSet::new();
+    for d in decls {
+        let Decl::Event { name, ty, into, line, col } = d else { continue };
+        let collides = decls.iter().any(|x| match x {
+            Decl::Fun { name: n, .. } | Decl::Facade { name: n, .. } | Decl::Task { name: n, .. }
+            | Decl::Record { name: n, .. } | Decl::State { name: n, .. } | Decl::Screen { name: n, .. } => n == name,
+            _ => false,
+        }) || builtin_effects(name).is_some();
+        if !event_names.insert(name.clone()) || collides {
+            diags.push(Diag::new("E4005", format!("event '{}' is declared twice or collides with another declaration — the generated LaghuEvents.emit slot would be ambiguous", name),
+                *line, *col, "rename the event so its name names only this host event"));
+        }
+        if ty.optional || !ty.args.is_empty() {
+            diags.push(Diag::new("E4005", format!("event '{}' payload type '{}' is not a plain scalar or record", name, type_render(ty)),
+                *line, *col, "write event name: String into field, or event name: SomeRecord into prefix"));
+        } else if scalar(&ty.name) {
+            match field_ty(into) {
+                None => diags.push(Diag::new("E4005",
+                    format!("event '{}' delivers into '{}', but the app state has no such field — the pushed value would have nowhere to land", name, into),
+                    *line, *col, format!("add {}: {} to the state declaration", into, ty.name))),
+                Some(t) if t != ty.name => diags.push(Diag::new("E4005",
+                    format!("event '{}' payload is {} but state.{} is {} — the delivered value must fit the field it lands in", name, ty.name, into, t),
+                    *line, *col, format!("make {} a plain {} field", into, ty.name))),
+                _ => {}
+            }
+        } else if let Some(rfs) = records.get(&ty.name) {
+            for rf in *rfs {
+                if !scalar(&rf.ty.name) || rf.ty.optional || !rf.ty.args.is_empty() {
+                    diags.push(Diag::new("E4005",
+                        format!("event '{}' record field '{}.{}' is {} — event payloads flatten to plain Int/String/Bool/F64 state fields", name, ty.name, rf.name, rf.ty.name),
+                        *line, *col, "use plain scalar/String record fields"));
+                    continue;
+                }
+                let target = format!("{}{}", into, cap_first(&rf.name));
+                match field_ty(&target) {
+                    None => diags.push(Diag::new("E4005",
+                        format!("event '{}' ({} into {}) needs state field '{}: {}' — a record payload flattens to into<Field> fields, each checked so no part of the event is silently dropped", name, ty.name, into, target, rf.ty.name),
+                        *line, *col, format!("add {}: {} to the state declaration", target, rf.ty.name))),
+                    Some(t) if t != rf.ty.name => diags.push(Diag::new("E4005",
+                        format!("event '{}' needs state.{} to be {} but it is {}", name, target, rf.ty.name, t),
+                        *line, *col, format!("make {} a plain {} field", target, rf.ty.name))),
+                    _ => {}
+                }
+            }
+        } else {
+            diags.push(Diag::new("E4005",
+                format!("event '{}' payload type '{}' is not a plain scalar (Int/String/Bool/F64) or a declared record", name, ty.name),
+                *line, *col, "declare a record for a structured payload, e.g. record PadEvent { button: Int, axisX: F64, pressed: Bool }"));
+        }
+    }
+
+    // UI walk. Context flags: inside a canvas/scene background (draw
+    // commands), inside a list row template (item bindings), inside
+    // an overlay (sheet/dialog; nesting rejected).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Ctx { Flow, Draw, Row, Overlay }
+    fn walk(nodes: &[UiNode], ctx: Ctx, fonts: &BTreeSet<String>,
+            field_ty: &dyn Fn(&str) -> Option<String>, diags: &mut Vec<Diag>) {
+        for node in nodes {
+            let kind = node.kind.as_str();
+            // F1: parallax only on a clipped background layer.
+            if ui_arg(node, "parallax").is_some() && !matches!(kind, "scene" | "layer") {
+                diags.push(Diag::new("E4001",
+                    format!("parallax on {} — a flow child translated over its siblings overlaps them on scroll with no clip or reserved space (the Dewfall hero defect); parallax belongs to a clipped background layer only", kind),
+                    node.line, node.col,
+                    "move the moving art into scene(label = \"...\", height = 320, parallax = 0.35) { background { ... } column { ... } }, or a canvas layer(parallax = 0.35, scroll = state.scrollY) { ... }"));
+            }
+            if matches!(kind, "scene" | "layer") {
+                if let Some(p) = ui_arg_num(node, "parallax") {
+                    if !(-1.0..=1.0).contains(&p) {
+                        diags.push(Diag::new("E4001", format!("{} parallax {} is outside -1..1 (fraction of scroll the background layer lags)", kind, p),
+                            node.line, node.col, "use a fraction like parallax = 0.35"));
+                    }
+                } else if ui_arg(node, "parallax").is_some() {
+                    diags.push(Diag::new("E4001", format!("{} parallax must be a number literal in -1..1 so the clip overscan can be sized at compile time", kind),
+                        node.line, node.col, "write parallax = 0.35"));
+                }
+            }
+            // Font role on any label-bearing node (F3).
+            if matches!(kind, "button" | "switch" | "slider" | "textfield") {
+                if let Some(role) = ui_arg_str(node, "font") {
+                    if !fonts.contains(&role) {
+                        diags.push(Diag::new("E4003",
+                            format!("{} font = \"{}\" names no declared font role", kind, role),
+                            node.line, node.col, "declare the font role or use a declared one"));
+                    }
+                }
+            }
+            // Measured text + font role + inline contrast.
+            if matches!(kind, "text" | "drawText") {
+                if let Some(role) = ui_arg_str(node, "font") {
+                    if !fonts.contains(&role) {
+                        diags.push(Diag::new("E4003",
+                            format!("{} font = \"{}\" names no declared font role — per-role axes/weight/tabular/opsz come from a font declaration, not a host pin", kind, role),
+                            node.line, node.col,
+                            format!("declare font {} {{ weight = 600, axes = \"opsz=16\", tabular = true }} or use a declared role", role)));
+                    }
+                } else if ui_arg(node, "font").is_some() {
+                    diags.push(Diag::new("E4003", format!("{} font must be a quoted role name", kind),
+                        node.line, node.col, "write font = \"display\""));
+                }
+                if let Some(e) = ui_arg_str(node, "ellipsize") {
+                    if !matches!(e.as_str(), "end" | "middle" | "start" | "none") {
+                        diags.push(Diag::new("E4002", format!("{} ellipsize = \"{}\" is not a truncation mode the host can measure (end, middle, start, none)", kind, e),
+                            node.line, node.col, "use ellipsize = \"end\""));
+                    }
+                    if kind == "drawText" && e != "none" && ui_arg(node, "maxWidth").is_none() {
+                        diags.push(Diag::new("E4002",
+                            "drawText ellipsize without maxWidth — canvas text is measured against a declared bound, or it runs outside its card at some font scale".to_string(),
+                            node.line, node.col, "add maxWidth = 320 (logical canvas units) beside ellipsize = \"end\""));
+                    }
+                }
+                let wrap = matches!(ui_arg(node, "wrap").map(|a| &a.expr), Some(Expr::Bool(true)));
+                if ui_arg(node, "wrap").is_some()
+                    && !matches!(ui_arg(node, "wrap").map(|a| &a.expr), Some(Expr::Bool(_))) {
+                    diags.push(Diag::new("E4002", format!("{} wrap must be true or false", kind),
+                        node.line, node.col, "write wrap = true"));
+                }
+                if wrap && kind == "drawText" && ui_arg(node, "maxWidth").is_none() {
+                    diags.push(Diag::new("E4002",
+                        "drawText wrap = true without maxWidth — wrapping needs the measured line width".to_string(),
+                        node.line, node.col, "add maxWidth = 320 beside wrap = true"));
+                }
+                if let Some(mw) = ui_arg_num(node, "maxWidth") {
+                    if mw <= 0.0 {
+                        diags.push(Diag::new("E4002", format!("{} maxWidth {} is not a positive measured bound", kind, mw),
+                            node.line, node.col, "write maxWidth = 320"));
+                    }
+                }
+                if let Some(ml) = ui_arg(node, "maxLines") {
+                    match &ml.expr {
+                        Expr::Int(n) if *n >= 1 => {
+                            if *n > 1 && kind == "drawText" && !wrap {
+                                diags.push(Diag::new("E4002",
+                                    format!("drawText maxLines = {} without wrap = true — extra lines only exist when measured wrapping breaks the text", n),
+                                    node.line, node.col, "add wrap = true and maxWidth = ..."));
+                            }
+                        }
+                        _ => diags.push(Diag::new("E4002", format!("{} maxLines must be a positive integer", kind),
+                            node.line, node.col, "write maxLines = 2")),
+                    }
+                }
+                if let Some(fs) = ui_arg_str(node, "fontScale") {
+                    if !matches!(fs.as_str(), "system" | "none") {
+                        diags.push(Diag::new("E4002", format!("{} fontScale = \"{}\" is not honoured (system: follow the user's font scale, measured; none: fixed logical size, labelled)", kind, fs),
+                            node.line, node.col, "use fontScale = \"system\" (the default for measured canvas text)"));
+                    }
+                }
+                if let Some(al) = ui_arg_str(node, "align") {
+                    if !matches!(al.as_str(), "start" | "center" | "end") {
+                        diags.push(Diag::new("E4002", format!("{} align = \"{}\" is not start/center/end within the measured bound", kind, al),
+                            node.line, node.col, "use align = \"start\""));
+                    }
+                }
+                // Inline contrast: literal color + background pair.
+                let fg = ui_arg_str(node, "color");
+                let bg = ui_arg_str(node, "background").or_else(|| ui_arg_str(node, "bg"));
+                if let (Some(fg), Some(bg)) = (fg, bg) {
+                    let waiver = ui_arg_str(node, "contrastWaiver");
+                    if let Some(w) = &waiver { if w.trim().is_empty() {
+                        diags.push(Diag::new("E4008", "contrastWaiver is empty — a waiver must say why this pair may ship below the minimum".to_string(),
+                            node.line, node.col, "write contrastWaiver = \"decorative label, value repeated in text\""));
+                    } }
+                    let size = ui_arg_num(node, "size").unwrap_or(16.0);
+                    let min = ui_arg_num(node, "minContrast")
+                        .unwrap_or(if size >= 24.0 { 3.0 } else { 4.5 });
+                    match contrast_ratio(&fg, &bg) {
+                        None => diags.push(Diag::new("E4008",
+                            format!("{} color=\"{}\" on background=\"{}\" cannot be measured (named palette or #RRGGBB)", kind, fg, bg),
+                            node.line, node.col, "use a named colour or #RRGGBB for both")),
+                        Some(ratio) if ratio < min
+                            && waiver.as_deref().map(|w| w.trim().is_empty()).unwrap_or(true) => {
+                            diags.push(Diag::new("E4008",
+                                format!("{} text is {:.2}:1 ({} on {}), below {:.2}:1 for its size — measured at compile time so it does not ship unreadable", kind, ratio, fg, bg, min),
+                                node.line, node.col, "change one colour, or declare contrastWaiver = \"reason\" if decorative"));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            match kind {
+                "scene" => {
+                    if ctx != Ctx::Flow {
+                        diags.push(Diag::new("E4004", "scene inside a canvas, row, or overlay — a background scene layer is a flow-level container: clipped background behind foreground content".to_string(),
+                            node.line, node.col, "put scene(...) at screen flow level"));
+                    }
+                    if let Some(h) = ui_arg_num(node, "height") { if h <= 0.0 {
+                        diags.push(Diag::new("E4004", format!("scene height {} is not positive", h), node.line, node.col, "write height = 320"));
+                    } }
+                    let bg_count = node.children.iter().filter(|c| c.kind == "background").count();
+                    if bg_count != 1 || node.children.first().map(|c| c.kind.as_str()) != Some("background") {
+                        diags.push(Diag::new("E4004",
+                            "scene needs exactly one background { ... } layer as its first child — that layer is clipped behind the foreground and is the only part parallax may move".to_string(),
+                            node.line, node.col, "write scene(label = \"...\", height = 320, parallax = 0.35) { background { rect(...) } column { text(...) } }"));
+                    }
+                    if node.children.len() < 2 {
+                        diags.push(Diag::new("E4004",
+                            "scene has a background but no foreground content — use canvas(...) for a background alone".to_string(),
+                            node.line, node.col, "add foreground UI after background { ... }"));
+                    }
+                    for (i, child) in node.children.iter().enumerate() {
+                        if i == 0 && child.kind == "background" {
+                            walk(&child.children, Ctx::Draw, fonts, field_ty, diags);
+                        } else {
+                            walk(std::slice::from_ref(child), Ctx::Flow, fonts, field_ty, diags);
+                        }
+                    }
+                }
+                "background" => {
+                    diags.push(Diag::new("E4004",
+                        "background layer outside scene — the clipped background layer only exists as scene's first child".to_string(),
+                        node.line, node.col, "wrap it: scene(label = \"...\", height = 320) { background { ... } column { ... } }"));
+                    walk(&node.children, Ctx::Draw, fonts, field_ty, diags);
+                }
+                "layer" => {
+                    if ctx != Ctx::Draw {
+                        diags.push(Diag::new("E4001",
+                            "layer outside a canvas/scene background — a parallax layer is a clipped draw layer, not a flow container".to_string(),
+                            node.line, node.col, "put layer(parallax = 0.35, scroll = state.scrollY) { rect(...) } inside canvas(...) or scene background { ... }"));
+                    }
+                    for child in &node.children {
+                        if !matches!(child.kind.as_str(), "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame") {
+                            diags.push(Diag::new("E4001",
+                                format!("'{}' inside a parallax layer — layers hold draw commands only, clipped to the canvas; interactive UI stays in flow where layout reserves its space", child.kind),
+                                child.line, child.col, "draw shapes/text in the layer; put controls in the foreground column"));
+                        }
+                    }
+                    walk(&node.children, Ctx::Draw, fonts, field_ty, diags);
+                }
+                "canvas" => walk(&node.children, Ctx::Draw, fonts, field_ty, diags),
+                "sheet" | "dialog" => {
+                    if ctx == Ctx::Overlay {
+                        diags.push(Diag::new("E4007", format!("{} inside a sheet/dialog — overlays do not nest in this slice; one state-driven overlay at a time keeps dismissal and focus unambiguous", kind),
+                            node.line, node.col, "close this overlay and open the next from state"));
+                    }
+                    if ctx == Ctx::Draw || ctx == Ctx::Row {
+                        diags.push(Diag::new("E4007", format!("{} inside a canvas or list row — an overlay is screen-level UI driven by state", kind),
+                            node.line, node.col, "put sheet/dialog at screen flow level"));
+                    }
+                    match ui_state_field(node, "open") {
+                        None => diags.push(Diag::new("E4007",
+                            format!("{} has no open = state.<BoolField> — overlay visibility is a state value, so process death and dismissal stay consistent", kind),
+                            node.line, node.col, format!("write {}(label = \"...\", open = state.show{}) {{ ... }}", kind, cap_first(kind)))),
+                        Some(f) => match field_ty(&f).as_deref() {
+                            Some("Bool") => {}
+                            Some(t) => diags.push(Diag::new("E4007",
+                                format!("{} open = state.{} is {}, not Bool", kind, f, t),
+                                node.line, node.col, format!("make {} a Bool state field", f))),
+                            None => diags.push(Diag::new("E4007",
+                                format!("{} open = state.{} names no state field", kind, f),
+                                node.line, node.col, format!("add {}: Bool = false to the state declaration", f))),
+                        },
+                    }
+                    if node.children.is_empty() {
+                        diags.push(Diag::new("E4007", format!("{} is empty — an overlay with no content traps focus on nothing", kind),
+                            node.line, node.col, "add text/button content, including a way to close it"));
+                    }
+                    walk(&node.children, Ctx::Overlay, fonts, field_ty, diags);
+                }
+                "switch" if ctx != Ctx::Row => {
+                    match ui_state_field(node, "bind") {
+                        Some(f) => match field_ty(&f).as_deref() {
+                            Some("Bool") => {}
+                            Some(t) => diags.push(Diag::new("E4007",
+                                format!("switch bind = state.{} is {}, not Bool", f, t),
+                                node.line, node.col, "bind the switch to a Bool state field")),
+                            None => diags.push(Diag::new("E4007",
+                                format!("switch bind = state.{} names no state field", f),
+                                node.line, node.col, format!("add {}: Bool = false to the state declaration", f))),
+                        },
+                        None => {
+                            if ui_arg(node, "bind").is_some() {
+                                diags.push(Diag::new("E4007",
+                                    "switch bind must be state.<BoolField> at screen level (item.<BoolField> inside a list row)".to_string(),
+                                    node.line, node.col, "write switch(label = \"Enabled\", bind = state.enabled)"));
+                            } else if node.handler.is_empty() {
+                                diags.push(Diag::new("E4007",
+                                    "switch with neither bind nor handler toggles nothing — its checked state would snap back on refresh".to_string(),
+                                    node.line, node.col, "write switch(label = \"Enabled\", bind = state.enabled) (bind alone auto-toggles), or add a handler block"));
+                            }
+                        }
+                    }
+                    if let Some(a) = ui_arg(node, "size") {
+                        if let Expr::Dp(v) = a.expr { if v < 48.0 {
+                            diags.push(Diag::new("E1002", format!("this switch is {}dp — below the 48dp minimum touch target", v as i64),
+                                node.line, node.col, "make the touch target at least 48.dp"));
+                        } }
+                    }
+                }
+                "list" => {
+                    // Row template parts bind item.*; measured-text and
+                    // parallax rules still apply inside.
+                    for child in &node.children {
+                        walk(std::slice::from_ref(child), Ctx::Row, fonts, field_ty, diags);
+                    }
+                }
+                _ => walk(&node.children, ctx, fonts, field_ty, diags),
+            }
+        }
+    }
+    for d in decls {
+        if let Decl::Screen { body, .. } = d {
+            walk(body, Ctx::Flow, &fonts, &field_ty, &mut diags);
+        }
+        if let Decl::Widget { body, .. } = d {
+            walk(body, Ctx::Flow, &fonts, &field_ty, &mut diags);
         }
     }
     diags

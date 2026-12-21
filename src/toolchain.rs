@@ -97,8 +97,14 @@ pub(crate) const ERROR_CODE_FIXES: &[(&str, &str)] = &[
     ("E3904", "app identity: one app declaration; package is dotted lowercase segments; version non-empty; code a positive integer"),
     ("E3905", "tick: one foreground tick per app; sub-second (min 100ms) only with when <boolField>"),
     ("E3906", "pin each android/deps.txt line as group:artifact:version aar|jar <bytes> sha256=<64 hex> (exact size+hash of the fetched artifact; no floating versions)"),
-    ("E3907", "transient on state fields only; fun onBack(inout state: S) / fun onPause(inout state: S) exactly, or rename"),
-    ("E3908", "catalogue: List<Entry> with Entry exactly { title/kind/uri: String, sizeKb: Int, favourite: Bool, playCount/resumeMs: Int } plus the safCmd facade, or rename the field"),
+    ("E4001", "parallax only on a scene or a clipped canvas/background layer (factor -1..1); flow children cannot parallax"),
+    ("E4002", "measured drawText: ellipsize end|middle|start|none and wrap need maxWidth > 0; maxLines a positive integer (wrap for >1); fontScale system|none; align start|center|end"),
+    ("E4003", "font role: declare font <role> { family, weight 1..1000, axes \"tag=value,...\", features, tabular, opsz 6..144, italic }; reference font = \"<role>\""),
+    ("E4004", "scene(label, height, parallax) { background { draw commands } foreground... }: one background first, clipped, foreground after"),
+    ("E4005", "event <name>: <Scalar|Record> into <field>: state must carry the checked landing field(s) (record flattens to into<Field>)"),
+    ("E4006", "typed facade: record params/results flatten (scalar fields, queue width <= 8); requires <field> must name a plain state field; result lands in into<Field>"),
+    ("E4007", "sheet/dialog(label, open = state.<Bool>) { ... } (no nesting); switch needs label and bind = state.<Bool> or a handler"),
+    ("E4008", "contrast: declared/inline colour pair must meet min (default 4.5) or carry a non-empty waiver/contrastWaiver reason"),
 ];
 
 pub(crate) fn expr_summary(e: &Expr) -> String {

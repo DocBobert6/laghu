@@ -184,8 +184,8 @@ fn schema_migration_descriptor_e1404_and_lab_verdicts() {
     }
     assert!(kt.contains("state-via-descriptor-migration"));
     assert!(!kt.contains("fingerprint-mismatch-resets-all"));
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
     let src = include_str!("../examples/lab.laghu");
     for needle in ["state.rMigration = labMigration()",
                    "state.rMigrationType = labMigrationType()",
@@ -221,7 +221,7 @@ fn live_weather_and_diagnostics_generated() {
     assert!(wkt.contains("executor.execute"));
     assert!(wmanifest.contains("ACCESS_FINE_LOCATION"));
     assert!(wmanifest.contains("INTERNET"));
-    assert!(wmanifest.contains("versionCode=\"51\""));
+    assert!(wmanifest.contains("versionCode=\"52\""));
     // Diagnostics generated for weather AND hello; hello has no facade.
     assert!(wkt.contains("Run scenario"));
     assert!(wkt.contains("Simulate process death"));
@@ -442,7 +442,7 @@ fn collections_ops_filter_map_sort_rows_and_lab_verdicts() {
     for code in ["E3104", "E3105", "E3106", "E3107"] {
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 89);
+    assert_eq!(ERROR_CODE_FIXES.len(), 95);
     // Misuse shapes: sort() on records, sortBy on scalars, impure
     // filter function, mutation in draw.
     let sort_rec = "record Item { id: Int = 0, title: String = \"\", value: Int = 0 } state S { items: List<Item> = [] } screen M(state: S) { column { button(label = \"G\") { state.items.sort() } } }";
@@ -496,7 +496,7 @@ fn lab_state_section_generates_persistent_vector() {
     assert!(!kt.contains("rendering capped at 50"));
     assert!(kt.contains("LaghuListAdapter"));
     assert!(kt.contains("nativeGetItemsRow"));
-    assert!(manifest.contains("versionCode=\"51\""));
+    assert!(manifest.contains("versionCode=\"52\""));
     assert!(manifest.contains("POST_NOTIFICATIONS"));
     // Weather hourly is a persistent vector now, no 16-item cap,
     // and its wire format/fingerprint are unchanged (below).
@@ -558,7 +558,7 @@ fn rendering_retained_damage_virtualized_generated() {
     assert!(kt.contains("AccessibilityNodeInfo?"));
     assert!(kt.contains("LaghuGPU-GLES"));
     assert!(!kt.contains("RadarView"));
-    assert!(manifest.contains("versionCode=\"51\""));
+    assert!(manifest.contains("versionCode=\"52\""));
     assert!(manifest.contains("POST_NOTIFICATIONS"));
     // Weather: radar display list + virtualized hourly, fingerprint
     // and permissions unchanged.
@@ -643,8 +643,8 @@ fn effects_energy_budget_notification_generated() {
     assert!(kt.contains("energyVerdict()"));
     assert!(kt.contains("point-in-time read, not a drain claim"));
     assert!(manifest.contains("POST_NOTIFICATIONS"));
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
     // Weather: no notification surface, fingerprint/permissions hold.
     let (wc, wkt, wmanifest) = generate(&weather).unwrap();
     assert!(wc.contains("laghustate1:9aaeda4f4e286ca0"));
@@ -722,8 +722,8 @@ fn lab_verdict_fields_are_distinct_per_test() {
     // nativeSetLabResult appears only in the fallback branch.
     assert_eq!(kt.matches("getMethod(\"nativeSetLabResult\"").count(), 1);
     assert!(kt.contains("only the\n            // fallback") || kt.contains("fallback for a host test"));
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
 }
 
 
@@ -786,8 +786,8 @@ fn drain_scenarios_generated_lab_only() {
                    "nativeSetRDrainFetch"] {
         assert!(c.contains(setter), "native setter {}", setter);
     }
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
     assert!(manifest.contains("INTERNET"));
     // Weather/hello: no drain code, fields, or strings; weather
     // fingerprint and hello permission-free state held.
@@ -799,7 +799,7 @@ fn drain_scenarios_generated_lab_only() {
         assert!(!wkt.contains(needle) && !wc.contains(needle),
                 "weather carries no {}", needle);
     }
-    assert!(wm.contains("versionCode=\"51\""));
+    assert!(wm.contains("versionCode=\"52\""));
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
     let (hc, hkt, hm) = generate(&hello).unwrap();
     for needle in ["runDrainTest", "drainVerdictLabel", "RDrainIdle",
@@ -808,7 +808,7 @@ fn drain_scenarios_generated_lab_only() {
                 "hello carries no {}", needle);
     }
     assert!(!hm.contains("uses-permission"));
-    assert!(hm.contains("versionName=\"0.29.0\""));
+    assert!(hm.contains("versionName=\"0.30.0\""));
 }
 
 #[test]
@@ -918,8 +918,8 @@ fn concurrency_structured_tasks_generated() {
     assert!(kt.contains("startTaskPoller"));
     assert!(kt.contains("runTaskUiTest"));
     assert!(kt.contains("taskLifecycleVerdict"));
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
     // Hello/weather: no task runtime, no poller externals;
     // weather fingerprint and fetch path held.
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
@@ -975,8 +975,8 @@ fn memory_interop_slice() {
     assert!(!kt.contains("work.invoke(this, 1L)"));
     assert!(kt.contains("jniBatchVerdict"));
     assert!(kt.contains("nativeLabAllocStats()"));
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
     // Hello/weather: no arena/handle/extern surface at all;
     // weather fingerprint held.
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
@@ -1041,14 +1041,14 @@ fn run_all_interaction_defects_fixed() {
     assert!(kt.contains("saved=Downloads/"));
     assert!(kt.contains("\"reportSave\" -> \"nativeSetRReportSave\""));
     assert!(kt.contains("unescapePending"));
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
     // Weather/hello: no task surface, fingerprints/permissions held.
     let weather = check_source(include_str!("../examples/weather.laghu")).unwrap();
     let (wc, wkt, wm) = generate(&weather).unwrap();
     assert!(wc.contains("laghustate1:9aaeda4f4e286ca0"));
     assert!(!wkt.contains("nativeTaskActive"));
-    assert!(wm.contains("versionCode=\"51\""));
+    assert!(wm.contains("versionCode=\"52\""));
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
     let (_hc, hkt, hm) = generate(&hello).unwrap();
     assert!(!hkt.contains("nativeTaskActive"));
@@ -1060,7 +1060,7 @@ fn phase2_dev_reload_history_preview_replay_docs() {
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).unwrap();
     let (c, kt, manifest) = generate_dev(&lab, true).unwrap();
     assert!(manifest.contains("ReloadActivity") && manifest.contains(":reload"));
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     assert!(kt.contains("nativeReloadProbe") && kt.contains("pickReloadBundle"));
     assert!(kt.contains("stages=coldStart,idle,list10kLoaded,animation10s,afterGc"));
     assert!(kt.contains("forcedGc=false") && kt.contains("recordHistory"));
@@ -1110,7 +1110,7 @@ fn phase26_memory_diet_history_chain_matched() {
     // baseline breakdown, cheap wins, matched comparison app.
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).unwrap();
     let (_c, kt, manifest) = generate_dev(&lab, true).unwrap();
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     // History: inter-process file lock, fresh read, caps.
     for needle in ["raf.channel.lock()", "fullStateCapBytes=16384",
                    "fileCapBytes=262144", "serialized.length <= 16384",
@@ -1190,8 +1190,8 @@ fn native_extern_audit_declared_vs_defined() {
     ] {
         let prog = if app.starts_with("lab") { load_program_file("examples/lab.laghu").map(|(_, p)| p).unwrap() } else { check_source(src).unwrap() };
         let (c, kt, manifest) = generate_dev(&prog, dev).unwrap();
-        assert!(manifest.contains("versionCode=\"51\"")
-            && manifest.contains("versionName=\"0.29.0\""), "{} version", app);
+        assert!(manifest.contains("versionCode=\"52\"")
+            && manifest.contains("versionName=\"0.30.0\""), "{} version", app);
         let (main_kt, bridge_kt) = match kt.split_once("object LaghuBridge") {
             Some((a, b)) => (a, b),
             None => (kt.as_str(), ""),
@@ -1304,7 +1304,7 @@ fn phase3_library_surface() {
     }
     assert!(manifest.contains("Laghu Library"));
     assert!(!manifest.contains("uses-permission"), "library: SAF grant, no permissions");
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     // Host scan must never open game bytes: only cover decode
     // opens an input stream, in the adapter.
     assert_eq!(kt.matches("openInputStream").count(), 3, "cover bounds+decode + unreachable pickFile host stub; scan opens nothing");
@@ -1383,7 +1383,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     assert!(load_program_file("examples/lab.laghu").is_ok());
     // Gallery: every E-code literal in this file has a fix entry,
     // and every entry has non-empty fix text.
-    assert_eq!(ERROR_CODE_FIXES.len(), 89);
+    assert_eq!(ERROR_CODE_FIXES.len(), 95);
     for (code, fix) in ERROR_CODE_FIXES { assert!(!fix.is_empty(), "{}", code); }
     let own = include_str!("main.rs");
     let mut i = 0;
@@ -1409,15 +1409,15 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     let (c, kt, manifest) = generate(&lab).unwrap();
     assert!(kt.contains("toolchainInfo"));
     assert!(kt.contains("hostShrink=r8"), "Phase 1.4 host diet constant");
-    assert!(kt.contains("galleryCodes=89"));
+    assert!(kt.contains("galleryCodes=95"));
     assert!(kt.contains("toolchainVerdict()"));
     assert!(kt.contains("galleryVerdict()"));
     assert!(kt.contains("hotReloadVerdict()"));
     assert!(kt.contains("contextVerdict()"));
     assert!(kt.contains("hotReload devBuild="));
     assert!(c.contains("nativeSetRToolchain"));
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""));
     let (wc, _wkt, wm) = generate(&weather).unwrap();
     assert!(wc.contains("laghustate1:9aaeda4f4e286ca0"), "weather fingerprint held");
     assert!(!wm.contains("POST_NOTIFICATIONS"));
@@ -1440,7 +1440,7 @@ fn checker_depth_phase13_expression_typing() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 89);
+    assert_eq!(ERROR_CODE_FIXES.len(), 95);
     // Previously-C-failing ill-typed snippets now get E-codes.
     let base = "state S { count: Int = 0, name: String = \"x\", flag: Bool = true, ratio: F64 = 1, items: List<Int> = [] } ";
     let screen = |body: &str| format!(
@@ -1518,7 +1518,7 @@ fn facade_extension_points_phase15() {
     for needle in ["laghu_facade_labDeviceInfo(void)",
                    "laghu_facade_labVibrate(long long ms)",
                    "facade:labDeviceInfo", "facade:labVibrate",
-                   "facades=2 facadeNames=labDeviceInfo,labVibrate",
+                   "facades=3 facadeNames=labDeviceInfo,labVibrate,labPlay",
                    "nativeSetRFacade", "nativeSetRFacadeVibrate"] {
         assert!(c.contains(needle), "lab C missing {}", needle);
     }
@@ -1537,8 +1537,8 @@ fn facade_extension_points_phase15() {
     }
     assert_eq!(manifest.matches("android.permission.VIBRATE").count(), 1,
         "declared facade permission generated exactly once");
-    assert!(manifest.contains("versionCode=\"51\""));
-    assert!(manifest.contains("versionName=\"0.29.0\""), "version 0.14.0 Phase 1");
+    assert!(manifest.contains("versionCode=\"52\""));
+    assert!(manifest.contains("versionName=\"0.30.0\""), "version 0.14.0 Phase 1");
 
     // Hello/weather declare no facade: no bridge, dispatch, slot,
     // or permission is generated for them.
@@ -1580,7 +1580,7 @@ fn facade_extension_points_phase15() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 89);
+    assert_eq!(ERROR_CODE_FIXES.len(), 95);
     let base = "state S { r: String = \"\", n: Int = 0 } ";
     for (src, code) in [
         // widget context
@@ -1622,7 +1622,7 @@ fn memory_startup_size_budgets_phase16_17() {
         "nativeSetRMemoryBudget", "nativeSetRStartupBudget"] {
         assert!(kt.contains(needle), "missing {}", needle);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 89);
+    assert_eq!(ERROR_CODE_FIXES.len(), 95);
     // Weather/hello declare no memory/size caps: constants -1.
     for src in [include_str!("../examples/weather.laghu"), include_str!("../examples/hello.laghu")] {
         let prog = check_source(src).expect("checks");
@@ -1645,7 +1645,7 @@ fn phase3_memory_machinery_trim_pool_async_cover() {
         "trimCoverCache", "nativeSetRTrim"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     let lib = check_source(include_str!("../examples/library.laghu")).expect("library checks");
     let (_c2, kt2, _m2) = generate(&lib).unwrap();
     assert!(kt2.contains("loadCoverAsync"), "detail/row async cover");
@@ -1677,7 +1677,7 @@ fn phase3_tracker_form_factors() {
     assert!(!manifest.contains("INTERNET"));
     assert!(manifest.contains("LEANBACK_LAUNCHER"));
     assert!(manifest.contains("android.hardware.touchscreen"));
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).expect("lab checks");
     let (_lc, lkt, _lm) = generate(&lab).unwrap();
     assert!(lkt.contains("nativeSetRFormFactor") && lkt.contains("nativeSetRTracker"));
@@ -1705,7 +1705,7 @@ fn phase4_generics_result_modules_ime_security() {
         "focusOrderNodes", "imeA11yVerdict", "securityVerdict", "usesCleartextTraffic=false"] {
         assert!(kt.contains(needle) || manifest.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     assert!(manifest.contains("android:usesCleartextTraffic=\"false\""));
     let report = security_report(&lab);
     assert!(report.contains("exportedCount=") && report.contains("cleartext=refused"), "{}", report);
@@ -1725,7 +1725,7 @@ fn phase4_generics_result_modules_ime_security() {
             "{} expected {} got {:?}", file, code, diags.iter().map(|d| d.code).collect::<Vec<_>>());
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 89);
+    assert_eq!(ERROR_CODE_FIXES.len(), 95);
 }
 
 
@@ -1824,7 +1824,7 @@ fn phase4_consolidation_ime_vendored_generic_list_map() {
                    "external fun nativeGetLabelsCount(): Int"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     let layout = layout_report_text(&lab);
     assert!(layout.contains("Map<String,Int>") && layout.contains("hashed open-addressing"),
         "layout map line: {}", layout);
@@ -1865,7 +1865,7 @@ fn phase3_consolidation_soa_error_paths_cover() {
         "coverDecodeFailures", "coverStats"] {
         assert!(c.contains(needle) || kt.contains(needle), "missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     let layout = layout_report_text(&lab);
     assert!(layout.contains("storage=soa-columns"), "layout: {}", layout);
     let lib = check_source(include_str!("../examples/library.laghu")).expect("library checks");
@@ -1909,8 +1909,8 @@ fn depth_slice_generic_records_set_hashed_map() {
                    "external fun nativeGetNumbers(v: Long): Boolean"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"51\"")
-        && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"")
+        && manifest.contains("versionName=\"0.30.0\""));
     let layout = layout_report_text(&lab);
     assert!(layout.contains("Set<String>") && layout.contains("hashed open-addressing"),
         "layout depth lines: {}", layout);
@@ -1996,7 +1996,7 @@ fn phase5_gpu_renderer_crt_thermal() {
                    "nativeSetRGpu", "nativeSetRThermal"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     let crt = check_source(include_str!("../examples/crt.laghu")).expect("crt checks");
     let (cc, ckt, _cm) = generate(&crt).unwrap();
     assert!(cc.contains("crt\\t%d"), "crt flags encoded: {}", &cc[..cc.len().min(200)]);
@@ -2017,8 +2017,13 @@ fn phase5_gpu_renderer_crt_thermal() {
     assert!(ckt.contains("startCrtAnimation()"), "crt animation loop wired");
     // 0.25.2: no scissored partial redraw (double-buffer black),
     // float-only CRT flag math, labelled simple-shader fallback.
-    assert!(!ckt.contains("glEnable(android.opengl.GLES20.GL_SCISSOR_TEST)"),
-        "scissor partial redraw must stay off");
+    // 0.30.0: glScissor exists only as the clipped parallax-layer
+    // clip during a full redraw, disabled at endlayer — never as
+    // a partial-redraw damage scissor.
+    assert!(ckt.contains("Clipped parallax layer state (0.30.0 F1)"),
+        "layer clip scissor labelled");
+    assert!(ckt.contains("glDisable(android.opengl.GLES20.GL_SCISSOR_TEST)"),
+        "layer clip scissor disabled at endlayer");
     assert!(!ckt.contains("int f = int(uCrt"), "no int flag math in shaders");
     assert!(ckt.contains("shaderFallback = linkProgram(svs, sfs)"),
         "shader fallback wired");
@@ -2060,7 +2065,7 @@ fn task_runtime_calloc_and_nav_depth_guards() {
     let emit = include_str!("emit_c.rs");
     assert!(emit.contains("static int laghu_current_screen(void)"));
     assert!(emit.contains("return laghu_current_screen(); }"));
-    assert_eq!(env!("CARGO_PKG_VERSION"), "0.29.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "0.30.0");
 }
 
 #[test]
@@ -2072,7 +2077,7 @@ fn audit_truncation_sizing_and_malloc_guards() {
     // and node allocation is checked.
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).expect("lab checks");
     let (c, _kt, manifest) = generate(&lab).unwrap();
-    assert!(manifest.contains("versionCode=\"51\"") && manifest.contains("versionName=\"0.29.0\""));
+    assert!(manifest.contains("versionCode=\"52\"") && manifest.contains("versionName=\"0.30.0\""));
     for needle in ["laghu_str_copy", "...[truncated]", "laghu_trunc_mark",
                    "laghu_xmalloc", "laghu_xcalloc", "laghu_oom",
                    "char rLayout[32768]", "char rMap[4096]", "char rSet[2048]",
@@ -2104,7 +2109,7 @@ fn app_identity_package_version_and_manifest_fragments() {
     // Defaults unchanged.
     let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
     let (c2, kt2, m2) = generate(&plain).unwrap();
-    assert!(m2.contains("package=\"app.laghu.proto\"") && m2.contains("versionName=\"0.29.0\""));
+    assert!(m2.contains("package=\"app.laghu.proto\"") && m2.contains("versionName=\"0.30.0\""));
     assert!(kt2.contains("\npackage app.laghu.proto\n"));
     assert!(c2.contains("Java_app_laghu_proto_MainActivity_nativeSerialize"));
     // Invalid identity is E3904.
@@ -2236,9 +2241,9 @@ fn canvas_logical_height_uniform_scale_and_diag_off() {
     let prog = check_source(src).expect("canvas checks");
     let (_c, kt, _m) = generate(&prog).unwrap();
     assert!(kt.contains("logicalHeight: Double = 220.0"), "logicalHeight param missing");
-    assert!(kt.contains("budgetFrameAllocBytes, 300.0, false)"), "declared height not passed as logical height");
-    assert!(kt.contains("else minOf(surfW / 360.0, surfH / logicalHeight)"), "GPU uniform scale missing");
-    assert!(kt.contains("else minOf(width / 360.0, height / logicalHeight)"), "HWUI uniform scale missing");
+    assert!(kt.contains("budgetFrameAllocBytes, 300.0)"), "declared height not passed as logical height");
+    assert!(kt.contains("minOf(surfW / 360.0, surfH / logicalHeight)"), "GPU uniform scale missing");
+    assert!(kt.contains("minOf(width / 360.0, height / logicalHeight)"), "HWUI uniform scale missing");
     assert!(!kt.contains("y / 220.0"), "fixed 220 logical height remains");
     // Text updater invalidates fully: no ghost glyphs under partial damage.
     assert!(kt.contains(".invalidate(); viewUpdates++"), "text invalidate missing");
@@ -2453,295 +2458,6 @@ fn extframe_play_carries_laghu_resume_ms() {
 }
 
 #[test]
-fn channel3l_surf_away_captures_live_position() {
-    // Bundle 1.1 device FAIL (Robert, 2026-12-20): surf away from
-    // a playlist channel and back resumed a few seconds EARLY.
-    // Cause: tune() saved state.resumeMs, which only syncs on
-    // Poll/Pause facade delivery — stale by the time since the
-    // last poll. Facade results drain after the handler (no
-    // synchronous return, labelled ceiling), so leaving must
-    // capture the live position into a dedicated field at
-    // leave-time (queued before any pause/load command) and the
-    // next event must commit it to the left channel before any
-    // tune back reads that channel's resumeMs.
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(check_source(app).is_ok(), "channel3l checks");
-    assert!(app.contains("facade fun mediaPosition() -> Int into capturedMs"),
-        "live position must land in a dedicated capturedMs field, not resumeMs");
-    assert!(app.contains("fun captureResume(inout state: ShellState)"),
-        "leaving paths must capture the live position");
-    assert!(app.contains("fun commitPendingResume(inout state: ShellState)"),
-        "next event must commit the captured position to the left channel");
-    // tune: commit first (surf-back reads fresh resume), then
-    // capture the item being left — never save stale resumeMs.
-    let tune = app.split("fun tune(inout state: ShellState, channel: Int) {").nth(1).unwrap();
-    let commit_at = tune.find("commitPendingResume(state)").expect("tune commits pending");
-    let capture_at = tune.find("captureResume(state)").expect("tune captures leaving");
-    assert!(commit_at < capture_at, "tune must commit before capturing");
-    assert!(!app.contains("syncResume(state)"),
-        "stale syncResume save must not come back");
-}
-
-#[test]
-fn channel3l_restore_derives_item_from_playlist() {
-    // Bundle 1.2a device FAIL (Robert, 2026-12-20): after
-    // shuffle NEXT + swipe-away restart, restore opened the
-    // OTHER playlist video at the expected resume time.
-    // Cause: restoreProducer trusted the persisted currentUri
-    // snapshot, which can diverge from playlists[p].itemIndex
-    // (the readout/bag truth) — e.g. shuffle toggle resetLap
-    // moves itemIndex without loading, and the pending-resume
-    // capture was transient, so pause-then-process-death lost
-    // the commit entirely. Restore must derive the item from
-    // the playlist (channel + itemIndex), reconcile
-    // currentUri/title, and the pending capture must persist
-    // so togglePower can commit it after death.
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(check_source(app).is_ok(), "channel3l checks");
-    let restore = app.split("fun restoreProducer(inout state: ShellState) {")
-        .nth(1).unwrap().split("fun togglePower").next().unwrap();
-    assert!(restore.contains("commitPendingResume(state)"),
-        "restore must commit a persisted pending capture first");
-    assert!(restore.contains("itemAt(state, state.currentChannel, state.playlists[p].itemIndex)"),
-        "restore must derive the item from playlist itemIndex, not the currentUri snapshot");
-    for field in ["capturedMs: Int", "pendingChannel: Int",
-                  "pendingUri: String", "pendingItemIndex: Int"] {
-        assert!(app.contains(field), "pending capture field {} present", field);
-        assert!(!app.contains(&format!("transient {}", field)),
-            "pending capture field {} must persist across process death", field);
-    }
-}
-
-#[test]
-fn channel3l_resume_never_zeroed_by_stale_capture() {
-    // 1.2a device FAIL (Robert, 2026-12-20, 0.3.2 repeat):
-    // same video restored but started at the beginning.
-    // A zero/stale pending capture must never overwrite a
-    // committed resume, restore must take the later of
-    // state/playlist/catalogue positions, play must reconcile
-    // playlist resume before play|<resumeMs>, and glue load
-    // with startMs>0 must force setMediaItem(uri, startMs)
-    // rather than same-item keep-position.
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    let commit = app.split("fun commitPendingResume(inout state: ShellState) {")
-        .nth(1).unwrap().split("fun loadVideo").next().unwrap();
-    assert!(commit.contains("state.capturedMs > 0"),
-        "zero/stale capture must not zero a committed resume");
-    let restore = app.split("fun restoreProducer(inout state: ShellState) {")
-        .nth(1).unwrap().split("fun togglePower").next().unwrap();
-    assert!(restore.contains("state.catalogue[i].resumeMs > state.resumeMs"),
-        "restore resume is later of state/playlist/catalogue");
-    let glue = include_str!("../examples/channel3l/android/ExtFrameGlue.kt");
-    assert!(glue.contains("startMs > 0"),
-        "glue load with startMs>0 forces setMediaItem at startMs");
-}
-
-#[test]
-fn channel3l_pause_capture_commits_without_poll() {
-    // 1.2a device FAIL (Robert, 2026-12-20, 0.3.3): restart
-    // resume passed ONLY if Poll media was pressed before
-    // closing. Poll commits the pause capture into resumeMs
-    // in-process; without it, resume depended on a pending
-    // capture surviving swipe-kill, and backgrounding while
-    // playing captured nothing at all (host onPause only
-    // persisted state; live position stayed in the player).
-    // Fix: generic `fun onPause(inout state: S)` hook — host
-    // Activity.onPause calls it, drains the facade queue
-    // (capture result lands + persists), calls it again so
-    // the app commits the fresh capture, drains, then final
-    // persist. Pause/background then swipe-kill restores
-    // resume with no poll.
-    let src = "app \"Shell\" package \"app.example.shell\" version \"0.1.0\" code 1\nstate S { n: Int = 0 }\nfun onPause(inout state: S) { state.n = state.n + 1 }\nscreen Main(state: S) { column { text(\"x\") } }";
-    let prog = check_source(src).expect("onPause shape checks");
-    let (c, kt, _m) = generate(&prog).unwrap();
-    assert!(c.contains("nativeOnPause"),
-        "generated C must expose nativeOnPause");
-    // Host onPause sequence: handler, drain, handler, drain,
-    // before the final persist — capture commits pre-death.
-    let pause = kt.split("override fun onPause() {").nth(1).unwrap()
-        .split("private var lastPersistMs").next().unwrap();
-    let first = pause.find("nativeOnPause()").expect("onPause calls handler");
-    let drain = pause[first..].find("drainPending()").expect("onPause drains facade queue") + first;
-    let second = pause[drain..].find("nativeOnPause()").expect("onPause calls handler again to commit") + drain;
-    assert!(first < drain && drain < second,
-        "onPause must capture, drain, then commit");
-    // Plain app: no onPause surface.
-    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
-    let (_c2, kt2, _m2) = generate(&plain).unwrap();
-    assert!(!kt2.contains("nativeOnPause"),
-        "plain host must not carry onPause surface");
-    // Wrong shape is E3907, never a silent no-op.
-    let bad = "state S { n: Int = 0 }\nfun onPause(x: Int) { }\nscreen Main(state: S) { column { text(\"x\") } }";
-    assert!(codes(bad).contains(&"E3907"), "{:?}", codes(bad));
-    // App: onPause captures fresh then commits on second call.
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(check_source(app).is_ok(), "channel3l checks");
-    let hook = app.split("fun onPause(inout state: ShellState) {")
-        .nth(1).expect("channel3l declares onPause")
-        .split("fun onBack").next().unwrap();
-    assert!(hook.contains("captureResume(state)"),
-        "onPause must capture live position without poll");
-    assert!(hook.contains("commitPendingResume(state)"),
-        "onPause second call must commit the drained capture");
-}
-
-#[test]
-fn orientation_decl_locks_landscape_and_canvas_fits() {
-    // 1.2a device defect (Robert, 2026-12-20, 0.3.4 recording):
-    // landscape aperture tiny/cropped top-centre, readout pushed
-    // off. Ruling: final app landscape only like original
-    // Channel 3; portrait is not a supported layout.
-    let src = "app \"Shell\" package \"app.example.shell\" version \"0.1.0\" code 1\norientation \"sensorLandscape\"\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { canvas(label = \"tube\", height = 270) { } } }";
-    let prog = check_source(src).expect("orientation decl checks");
-    let (_c, kt, m) = generate(&prog).unwrap();
-    assert!(m.contains("android:screenOrientation=\"sensorLandscape\""),
-        "manifest must lock sensorLandscape: {}", m);
-    // Canvas view height grows in landscape so the exact 4:3
-    // aperture fills the short axis instead of letterboxing tiny.
-    assert!(kt.contains("screenWidthDp > resources.configuration.screenHeightDp"),
-        "canvas height must adapt in landscape");
-    assert!(kt.contains("canvasHdp"),
-        "canvas layout height must use the landscape-fit height");
-    // Plain app: no orientation lock.
-    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
-    let (_c2, _kt2, m2) = generate(&plain).unwrap();
-    assert!(!m2.contains("screenOrientation"),
-        "plain manifest must not lock orientation");
-    // Unknown orientation value is refused, never silently ignored.
-    let bad = "orientation \"sideways\"\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }";
-    assert!(!codes(bad).is_empty(), "bad orientation must be diagnosed");
-    // App declares the lock and ships 0.4.3/code13.
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(app.contains("orientation \"sensorLandscape\""),
-        "channel3l must declare sensorLandscape");
-    assert!(app.contains("version \"0.6.0\" code 15"),
-        "channel3l must be 0.6.0/code15");
-    assert!(check_source(app).is_ok(), "channel3l checks");
-}
-
-#[test]
-fn canvas_image_and_pad_overlay_surface() {
-    // 1.2b visual: plate image inside canvas + pad overlaid on tube.
-    let src = "state S { batch: String = \"\" }\nscreen Main(state: S) { column { canvas(label = \"room\", height = 203) { image(asset = \"bedroom-plate.webp\", x = 0, y = 0, w = 360, h = 203) } pad(label = \"tube\", height = 203, overlay = true, bind = state.batch) { } } }";
-    let prog = check_source(src).expect("image+overlay checks");
-    let (c, kt, _m) = generate(&prog).unwrap();
-    assert!(c.contains("image\\t"), "canvas commands must encode image: {}", c);
-    assert!(kt.contains("LaghuPadView") && kt.contains("topMargin"), "overlay pad must overlap canvas");
-    assert!(kt.contains("bedroom-plate") || kt.contains("image"), "host must draw asset image");
-    // 0.4.0 device FAIL: textured quad used the text-atlas alpha
-    // path (vCol.rgb, alpha from texture), so the plate's RGB
-    // never reached the screen. Image mode (uUseTex=2) must
-    // sample texture RGB; text mode (1) keeps the alpha mask.
-    assert!(kt.contains("uUseTex > 1.5") && kt.contains("t.rgb"),
-        "image quad must sample texture RGB, not text alpha mask");
-    assert!(kt.contains("flush(2, texId)"), "image draw must use RGB texture mode");
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(app.contains("bedroom-plate.webp") && app.contains("basement-den-plate.webp"), "both plates");
-    assert!(!app.contains("pad(label"), "0.6.0 rollback: no pad, host plate gestures direct");
-    // Fullscreen cover crop like original (edges/floor crop,
-    // cabinet visible), derived
-    // plate/aperture geometry transient with whole-room defaults
-    // so restored pre-1.2b aperture (300x225) cannot cover plate.
-    assert!(app.contains("cover = true"), "fullscreen cover crop");
-    assert!(app.contains("transient apertureX: Int = 113"), "aperture derived/transient");
-    assert!(app.contains("version \"0.6.0\" code 15"), "channel3l 0.6.0/code15");
-    assert!(check_source(app).is_ok(), "channel3l checks");
-}
-
-#[test]
-fn fullscreen_decl_and_room_hotspots() {
-    // 0.4.1 device: plate renders but homepage is not fullscreen
-    // (header, white margins, dev stuff below scrollable) and
-    // room hotspots (cases/console) do nothing.
-    let src = "app \"Room\" package \"app.example.room\" version \"0.1.0\" code 1\norientation \"sensorLandscape\"\nfullscreen true\nstate S { batch: String = \"\" }\nscreen Main(state: S) { column { canvas(label = \"room\", height = 203, cover = true) { } pad(label = \"room\", height = 203, overlay = true, bind = state.batch) { } } }";
-    let prog = check_source(src).expect("fullscreen decl checks");
-    let (_c, kt, _m) = generate(&prog).unwrap();
-    assert!(kt.contains("laghuFullscreen = true"), "host must know fullscreen");
-    assert!(kt.contains("WindowInsetsController") || kt.contains("SYSTEM_UI_FLAG"), "immersive bars hidden");
-    assert!(kt.contains("endXMilli="), "pad header must carry tap position");
-    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
-    let (_c2, kt2, _m2) = generate(&plain).unwrap();
-    assert!(!kt2.contains("laghuFullscreen = true"), "plain app not fullscreen");
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(app.contains("fullscreen true"), "channel3l fullscreen");
-    assert!(app.contains("version \"0.6.0\" code 15"), "channel3l 0.6.0/code15");
-    assert!(app.contains("screen Home("), "homepage screen");
-    assert!(app.contains("fun uiDispatch"), "hybrid dispatch replaces hotspotTap");
-    assert!(check_source(app).is_ok(), "channel3l checks");
-}
-
-#[test]
-fn channel3l_043_osd_off_snow_warp_and_library_crash() {
-    // 0.4.2 device: green CH shows before power; snow is binary
-    // 160x120 noise, curvature spherical barrel; tapping cases
-    // crashed in ViewGroup.hasChildWithZ (null child) during
-    // traversal after screen-change teardown (bugreport
-    // 2026-12-20 23:43:47, app.channel3l).
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(app.contains("version \"0.6.0\" code 15"), "channel3l 0.6.0/code15");
-    assert!(app.contains("channelTenthsMigrated"), "0.6.0 tenths migration flag");
-    assert!(app.contains("fun migrateChannels"), "0.5.0 state migrates x10 once");
-    let glue = include_str!("../examples/channel3l/android/ExtFrameGlue.kt");
-    assert!(glue.contains("val nw = 320"), "era snow 320 wide");
-    assert!(glue.contains("val nh = 240"), "era snow 240 high");
-    assert!(glue.contains("0.62"), "original snow gain 0.62");
-    assert!(glue.contains("roll"), "original rolling bar");
-    let prog = check_source(app).expect("channel3l checks");
-    let (_c, kt, _m) = generate(&prog).unwrap();
-    assert!(kt.contains("0.26"), "cylindrical ax coefficient");
-    assert!(kt.contains("0.20"), "cylindrical ay coefficient");
-    assert!(kt.contains("adapter = null"), "detach list adapters before teardown");
-    assert!(kt.contains("screenRebuildPending"), "screen rebuild deferred one frame");
-}
-
-
-#[test]
-fn hostui_hybrid_overlay_surface() {
-    // Hybrid switch (Robert 2026-12-21): Laghu UI screens
-    // retired; original Channel 3 UI ported into host glue
-    // overlay, Laghu remains brain via uicmd batches + ui|
-    // snapshots. Fail-side: hostui was E1304 pre-fix.
-    let src = "state S { batch: String = \"\" }\nscreen Main(state: S) { column { canvas(label = \"room\", height = 203) { } hostui(label = \"panels\", bind = state.batch) { } } }";
-    let prog = check_source(src).expect("hostui checks");
-    let (_c, kt, _m) = generate(&prog).unwrap();
-    assert!(kt.contains("HostUiView"), "host must instantiate glue overlay");
-    assert!(kt.contains("topMargin"), "hostui overlays canvas");
-    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
-    let (_c2, kt2, _m2) = generate(&plain).unwrap();
-    assert!(!kt2.contains("HostUiView"), "plain app no hostui surface");
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(app.contains("hostui(label"), "channel3l hybrid overlay");
-    assert!(!app.contains("screen Library("), "Laghu library screen retired");
-    assert!(!app.contains("screen Settings("), "Laghu settings screen retired");
-    assert!(app.contains("fun uiDispatch"), "Laghu brain dispatch");
-    assert!(app.contains("fun pushUi"), "Laghu snapshot push");
-    let ui = include_str!("../examples/channel3l/android/HostUiView.kt");
-    assert!(ui.contains("Diagnostics / Developer"), "dev section in settings");
-    assert!(ui.contains("33.1"), "decimal subchannels");
-    assert!(ui.contains("deferredTeardown"), "teardown deferred out of touch dispatch");
-    assert!(ui.contains("GAMES FOLDER"), "library rail direct port");
-    let osd = include_str!("../examples/channel3l/android/OsdPort.kt");
-    assert!(osd.contains("BarGraph") && osd.contains("selectedRow"), "Osd direct port");
-    let touch = include_str!("../examples/channel3l/android/TouchControlsPort.kt");
-    assert!(touch.contains("controlsActive"), "controls only in game rule");
-    assert!(touch.contains("REGION_CABINET_SIDE"), "cabinet-side swipe only");
-    assert!(ui.contains("Controls only in game") || ui.contains("only in game"), "game controls rule");
-    assert!(check_source(app).is_ok(), "channel3l checks");
-}
-
-#[test]
-fn field_text_dialog_transport() {
-    // 0.6.0 hybrid: host dialog text rides uicmd batches as
-    // percent-encoded text=<pct>; fieldText decodes it.
-    let src = "state S { batch: String = \"\" }\nfun onPad(inout state: S) { var t = fieldText(state.batch, \"text\") }\nscreen Main(state: S) { column { text(\"x\") } }";
-    let prog = check_source(src).expect("fieldText checks");
-    let (c, _kt, _m) = generate(&prog).unwrap();
-    assert!(c.contains("fieldText"), "C builtin emitted");
-    let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(app.contains("fieldText(state.batch"), "brain reads dialog text");
-}
-
-#[test]
 fn pinned_app_deps_txt_validation() {
     // Seam 0.2 (B): android/deps.txt pins app dependencies, one
     // per line, geckoview-deps.txt format. Valid file validates
@@ -2844,140 +2560,109 @@ fn saf_facade_surface() {
         "wrong-shape safCmd must not generate SAF native code");
 }
 
-
 #[test]
-fn saf_catalogue_import_surface() {
-    // Channel 3L bundle 1.1: when an app declares the catalogue
-    // shape alongside safCmd, scan imports classified entries
-    // (title/kind/uri/sizeKb metadata only) into Laghu state,
-    // preserving favourite/playCount/resumeMs by URI across
-    // rescans, and calls onCatalogue if declared. Apps without
-    // the catalogue field (bench) carry no import surface; a
-    // malformed catalogue shape is E3908, never silent.
-    let src = "app \"Cat\" package \"app.example.cat\" version \"0.2.0\" code 2\nfacade fun safCmd(cmd: String) -> String into safStatus effects [io]\nrecord Entry { title: String = \"\", kind: String = \"\", uri: String = \"\", sizeKb: Int = 0, favourite: Bool = false, playCount: Int = 0, resumeMs: Int = 0 }\nstate S { catalogue: List<Entry> = [], safStatus: String = \"\", seen: Int = 0 }\nfun onCatalogue(inout state: S) { state.seen = state.catalogue.count }\nscreen Main(state: S) { column { button(label = \"Scan\") { safCmd(\"scan|video=mp4,mkv;disc=chd,cue\") } text(state.safStatus) } }";
-    let prog = check_source(src).expect("catalogue shape checks");
-    let (c, kt, _m) = generate(&prog).unwrap();
-    for needle in ["nativeImportCatalogue", "catalogueNote"] {
-        assert!(kt.contains(needle), "host missing {}", needle);
-    }
-    for needle in ["catalogueImported=", "preservedByUri=true"] {
-        assert!(c.contains(needle), "C missing {}", needle);
-    }
-    assert!(c.contains("strchr(p, '\\n')") && c.contains("*q == '\\x1f'"),
-        "catalogue import C escapes must be literal, not raw bytes");
-    assert!(c.contains("Java_app_example_cat_MainActivity_nativeImportCatalogue("),
-        "C missing catalogue import JNI");
-    // Bench shape (safCmd, no catalogue): no import surface.
-    let bench = "app \"B\" package \"app.example.b\" version \"0.4.0\" code 7\nfacade fun safCmd(cmd: String) -> String into safStatus effects [io]\nstate S { safStatus: String = \"\" }\nscreen Main(state: S) { column { button(label = \"Scan\") { safCmd(\"scan|video=mp4\") } } }";
-    let prog2 = check_source(bench).expect("bench shape checks");
-    let (c2, kt2, _m2) = generate(&prog2).unwrap();
-    assert!(!kt2.contains("nativeImportCatalogue") && !c2.contains("nativeImportCatalogue"),
-        "no-catalogue app must carry no catalogue import surface");
-    // Malformed catalogue record: E3908.
-    let bad = "app \"Bad\" package \"app.example.bad\" version \"0.2.0\" code 2\nfacade fun safCmd(cmd: String) -> String into safStatus effects [io]\nrecord Entry { title: String = \"\" }\nstate S { catalogue: List<Entry> = [], safStatus: String = \"\" }\nscreen Main(state: S) { column { button(label = \"Scan\") { safCmd(\"scan|video=mp4\") } } }";
-    assert!(codes(bad).contains(&"E3908"), "{:?}", codes(bad));
+fn ui030_slice_checks_and_generates() {
+    // 0.30.0: F1 clipped parallax scene/layer, F2 measured text,
+    // F3 font roles, event-into-state, typed seams, switch +
+    // sheet/dialog, contrast with waiver.
+    let src = r##"
+app "Scene" package "app.example.scene" version "0.1.0" code 1
+font display { family = "sans-serif", weight = 700, axes = "opsz=32,WONK=0", tabular = true, opsz = 32 }
+font body { family = "sans-serif", weight = 400, opsz = 14 }
+contrast sky { foreground = "#FFFFFF", background = "#0A192F", min = 4.5 }
+contrast deco { foreground = "#8C8C8C", background = "#FFFFFF", min = 4.5, waiver = "decorative; repeated in text" }
+record PadEvent { button: Int = 0, axisX: F64 = 0.0, pressed: Bool = false }
+record PlayCommand { title: String = "", resumeMs: Int = 0 }
+record PlayResult { ok: Bool = false, message: String = "" }
+event padInput: PadEvent into pad
+event libraryChanged: String into libraryStatus
+facade fun play(cmd: PlayCommand) -> PlayResult into play requires resumeMs effects [io]
+state S {
+    scrollY: Int = 0, enabled: Bool = false,
+    showSheet: Bool = false, showDialog: Bool = false,
+    padButton: Int = 0, padAxisX: F64 = 0.0, padPressed: Bool = false,
+    libraryStatus: String = "", resumeMs: Int = 12345,
+    playOk: Bool = false, playMessage: String = ""
 }
-
-#[test]
-fn pad_pointer_stream_surface() {
-    // Channel 3L seam 0.4: pad element delivers batched multi-touch
-    // samples into a Laghu handler. The batch is written into the
-    // bound String field, the handler runs, and the host clears the
-    // field before any persist — transient pointer state is never
-    // persisted. Derived gestures are pure Laghu over the batch
-    // header via fieldInt (scaled-integer tokens, no float parse).
-    // pointerStats() is a known-template facade (exact shape only)
-    // reporting batches/samples/draws so idle cost is provable.
-    let src = "app \"Pad Bench\" package \"app.example.pad\" version \"0.4.0\" code 7\nfacade fun pointerStats() -> String into padStats effects []\nstate S { batch: String = \"\", preset: String = \"bedroom\", taps: Int = 0, padStats: String = \"\" }\nfun onPad(inout state: S) { if (fieldInt(state.batch, \"pinchMilli\") > 1150) { state.preset = \"prominent\" } if (fieldInt(state.batch, \"ended\") == 1) { if (fieldInt(state.batch, \"maxPointers\") == 1) { if (fieldInt(state.batch, \"gestureMs\") < 300) { state.taps = state.taps + 1 } } } }\nscreen Main(state: S) { column { pad(label = \"Gesture pad\", height = 180, bind = state.batch) { onPad(state) } button(label = \"Pad stats\") { pointerStats() } text(state.preset) } }";
-    let prog = check_source(src).expect("pad bench shape checks");
-    let (c, kt, manifest) = generate(&prog).unwrap();
-    assert!(!manifest.contains("uses-permission"),
-        "pad bench must carry no permission: {}", manifest);
-    for needle in ["LaghuPadView", "LaghuPadStats", "ACTION_CANCEL",
-                   "ACTION_POINTER_DOWN", "historySize",
-                   "getHistoricalX", "requestDisallowInterceptTouchEvent",
-                   "pinchMilli=", "maxPointers=", "gestureMs=",
-                   "travelMilli=", "dragDxMilli=", "hist=",
-                   "nativeSetBatch(", "LaghuPadStats.stats()"] {
-        assert!(kt.contains(needle), "generated host missing {}", needle);
+screen Main(state: S) {
+    column {
+        scene(label = "Weather scene", height = 320, parallax = 0.35) {
+            background {
+                rect(x = 0, y = 0, w = 360, h = 320, color = "navy")
+                layer(parallax = 0.2, scroll = state.scrollY) {
+                    circle(cx = 300, cy = 60, r = 24, color = "amber")
+                }
+            }
+            column {
+                text("12:30", font = "display", color = "#FFFFFF", background = "#0A192F", maxLines = 1, ellipsize = "end")
+            }
+        }
+        canvas(label = "Hero", height = 200) {
+            layer(parallax = 0.35, scroll = state.scrollY) {
+                rect(x = 0, y = 0, w = 360, h = 200, color = "navy")
+            }
+            drawText(text = "A long location name", x = 16, y = 40, size = 18, color = "#FFFFFF", background = "#0A192F", maxWidth = 320, ellipsize = "end", wrap = true, maxLines = 2, font = "display", fontScale = "system", align = "start")
+            drawText(text = "plain", x = 16, y = 80, size = 14, color = "white")
+        }
+        switch(label = "Enabled", bind = state.enabled, font = "body")
+        button(label = "Open sheet") { state.showSheet = true }
+        button(label = "Play") { play(PlayCommand(title = "Track", resumeMs = state.resumeMs)) }
+        sheet(label = "Options", open = state.showSheet) {
+            text("Sheet", font = "body")
+            button(label = "Close sheet") { state.showSheet = false }
+        }
+        dialog(label = "Confirm", open = state.showDialog, cancelable = true) {
+            text("Sure?", font = "body")
+            button(label = "OK") { state.showDialog = false }
+        }
     }
-    // Transient: batch cleared after handler, pad path never persists.
-    assert!(kt.contains("nativeSetBatch(\"\")"),
-        "host must clear the batch field after the handler");
-    // Gesture end drains facade + persists once (Channel 3L
-    // 1.2a swipe-surf): motion batches refresh only, but an
-    // ended/cancelled batch is one ordinary event, so a
-    // handler-queued facade request (media load) runs now,
-    // not at the next unrelated button.
-    assert!(kt.contains("batch.contains(\"ended=1\")"),
-        "pad gesture end must drain facade requests");
-    assert!(kt.contains("batch.contains(\"cancelled=1\")"),
-        "pad cancel must drain facade requests");
-    // Ended-batch geometry (Channel 3L 0.3.0 swipe defect):
-    // on ACTION_UP the pointer leaves the active map before
-    // geometry, so drag from active pointers is always 0 and
-    // an ended swipe can never fire. Ended drag must come
-    // from the event centroid (evDragCx/evDragCy).
-    assert!(kt.contains("evDragCx"),
-        "ended pad batch must carry event-centroid drag");
-    assert!(c.contains("laghu_builtin_fieldInt"),
-        "generated C missing fieldInt builtin");
-    // Unlabelled pad is E1001 (accessibility contract).
-    let bad = "state S { batch: String = \"\" }\nscreen Main(state: S) { column { pad(bind = state.batch) { } } }";
-    assert!(codes(bad).contains(&"E1001"), "{:?}", codes(bad));
-    // Plain app: no pad surface at all.
-    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
-    let (c2, kt2, _m2) = generate(&plain).unwrap();
-    for needle in ["LaghuPadView", "LaghuPadStats", "pinchMilli"] {
-        assert!(!kt2.contains(needle), "plain host must not carry {}", needle);
-        assert!(!c2.contains(needle), "plain C must not carry {}", needle);
-    }
-    // Wrong shape: pointerStats(Int) falls through to app glue.
-    let wrong = "facade fun pointerStats(n: Int) -> String into padStats effects []\nstate S { padStats: String = \"\" }\nscreen Main(state: S) { column { button(label = \"Go\") { pointerStats(1) } text(state.padStats) } }";
-    let prog3 = check_source(wrong).expect("wrong-shape pointerStats still checks");
-    let (_c3, kt3, _m3) = generate(&prog3).unwrap();
-    assert!(kt3.contains("appFacade(context, \"pointerStats\""),
-        "wrong-shape pointerStats must dispatch to app glue");
-    assert!(!kt3.contains("LaghuPadStats.stats()"),
-        "wrong-shape pointerStats must not use the template stats");
 }
-
-#[test]
-fn transient_field_and_onback_surface() {
-    // Channel 3L slice 1.0: shell state machine needs (a) a field
-    // that resets to its default on every launch/restore (power
-    // OFF) while sibling fields persist, and (b) a Laghu-owned
-    // Back policy at the navigation root (Back never exits).
-    // `transient` state fields serialize as an empty line and are
-    // never restored; `fun onBack(inout state: S)` is called by
-    // the host when system Back reaches the root, and its
-    // presence means Back is always consumed.
-    let src = "app \"Shell\" package \"app.example.shell\" version \"0.1.0\" code 1\nstate S { transient power: Bool = false, screen: String = \"library\", visits: Int = 0 }\nfun onBack(inout state: S) { state.screen = \"library\" }\nscreen Main(state: S) { column { button(label = \"Power\") { state.power = state.power == false } text(state.screen) } }";
-    let prog = check_source(src).expect("shell shape checks");
-    let (c, kt, manifest) = generate(&prog).unwrap();
-    assert!(!manifest.contains("uses-permission"),
-        "shell must carry no permission: {}", manifest);
-    // Transient: descriptor marks the field, serialize writes an
-    // empty line, restore never assigns it.
-    assert!(c.contains("f:power:Bool!"),
-        "descriptor must mark transient field");
-    assert!(c.contains("transient power: not persisted"),
-        "serialize must skip transient value");
-    assert!(c.contains("transient power: restore keeps default"),
-        "restore must not assign transient field");
-    // onBack: host consumes root Back through the Laghu handler.
-    assert!(kt.contains("nativeOnBack()"),
-        "host must call onBack handler at root");
-    assert!(c.contains("nativeOnBack"),
-        "generated C must expose nativeOnBack");
-    // Plain app: no onBack surface, Back exits at root as before.
-    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
-    let (_c2, kt2, _m2) = generate(&plain).unwrap();
-    assert!(!kt2.contains("nativeOnBack"),
-        "plain host must not carry onBack surface");
-    // Misuse is E3907: transient in a record, wrong onBack shape.
-    let bad_rec = "record R { transient x: Int }\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }";
-    assert!(codes(bad_rec).contains(&"E3907"), "{:?}", codes(bad_rec));
-    let bad_back = "state S { n: Int = 0 }\nfun onBack(x: Int) { }\nscreen Main(state: S) { column { text(\"x\") } }";
-    assert!(codes(bad_back).contains(&"E3907"), "{:?}", codes(bad_back));
+"##;
+    let prog = check_source(src).expect("0.30.0 slice should check");
+    let table = effect_table_text(&prog);
+    assert!(table.contains("font display"), "{}", table);
+    assert!(table.contains("contrast sky"), "{}", table);
+    assert!(table.contains("event padInput: PadEvent into pad"), "{}", table);
+    assert!(table.contains("requires=resumeMs"), "{}", table);
+    let (c, kt, _manifest) = generate(&prog).unwrap();
+    // Native display list: clipped layer + measured text; plain
+    // drawText keeps the legacy command (backwards compatible).
+    assert!(c.contains("layer\\t%g\\t%g"), "canvas layer missing");
+    assert!(c.contains("endlayer"), "endlayer missing");
+    assert!(c.contains("mtext\\t%g\\t%g\\t%g\\t%s\\t%g\\t1\\t1\\t2\\tdisplay\\t1\\t0\\t#0A192F"),
+        "measured text command missing");
+    assert!(c.contains("text\\t%g\\t%g\\t%g\\t%s\\t%s"), "legacy text changed");
+    // Typed facade queue flattens record + requires; switch toggles.
+    assert!(c.contains("facade:play"), "facade queue missing");
+    assert!(c.contains("g_state.enabled = !g_state.enabled"), "switch auto-toggle missing");
+    // Host: fonts, scene clip/scroll, sheet/dialog, events, typed seams.
+    assert!(kt.contains("object LaghuFonts"), "LaghuFonts missing");
+    assert!(kt.contains("'opsz' 32") && kt.contains("'WONK' 0") && kt.contains("'tnum'"),
+        "font axes/features missing");
+    assert!(kt.contains("fontVariationSettings") && kt.contains("fontFeatureSettings"));
+    assert!(kt.contains("sceneLayers") && kt.contains("clipToPadding = true"));
+    assert!(kt.contains("android.app.Dialog") && kt.contains("Gravity.BOTTOM"));
+    assert!(kt.contains("object LaghuEvents") && kt.contains("fun emitPadInput"));
+    assert!(kt.contains("fun emitLibraryChanged"));
+    assert!(kt.contains("data class PadEvent") && kt.contains("data class PlayCommand"));
+    assert!(kt.contains("nativeSetPadButton") && kt.contains("nativeSetPlayOk"));
+    assert!(kt.contains("laghuReqResumeMs"), "requires slot arg missing");
+    // Negative codes E4001..E4008.
+    let base = "state S { x: Int = 0, b: Bool = false }\n";
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ text(\"a\", parallax = 0.3) }} }}", base)).contains(&"E4001"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ layer(parallax = 0.3, scroll = state.x) {{ rect(x = 0, y = 0, w = 1, h = 1, color = \"red\") }} }} }}", base)).contains(&"E4001"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ canvas(label = \"c\", height = 100) {{ drawText(text = \"a\", x = 0, y = 10, size = 12, color = \"white\", ellipsize = \"end\") }} }} }}", base)).contains(&"E4002"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ canvas(label = \"c\", height = 100) {{ drawText(text = \"a\", x = 0, y = 10, size = 12, color = \"white\", maxWidth = 100, fontScale = \"big\") }} }} }}", base)).contains(&"E4002"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ text(\"a\", font = \"nope\") }} }}", base)).contains(&"E4003"));
+    assert!(codes("font bad { weight = 700, axes = \"wght=400\" }\nstate S { x: Int = 0 }\nscreen M(state: S) { column { text(\"a\") } }").contains(&"E4003"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ scene(label = \"s\", height = 100) {{ column {{ text(\"a\") }} }} }} }}", base)).contains(&"E4004"));
+    assert!(codes("record E { button: Int = 0 }\nevent pad: E into pad\nstate S { x: Int = 0 }\nscreen M(state: S) { column { text(\"a\") } }").contains(&"E4005"));
+    assert!(codes("record R { ok: Bool = false }\nfacade fun go() -> R into go effects []\nstate S { x: Int = 0 }\nscreen M(state: S) { column { button(label = \"Go\") { go() } } }").contains(&"E4006"));
+    assert!(codes("facade fun go() -> String into status requires missing effects []\nstate S { status: String = \"\" }\nscreen M(state: S) { column { button(label = \"Go\") { go() } } }").contains(&"E4006"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ sheet(label = \"s\", open = state.x) {{ text(\"a\") }} }} }}", base)).contains(&"E4007"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ switch(label = \"s\") }} }}", base)).contains(&"E4007"));
+    assert!(codes("contrast low { foreground = \"#777777\", background = \"#FFFFFF\", min = 4.5 }\nstate S { x: Int = 0 }\nscreen M(state: S) { column { text(\"a\") } }").contains(&"E4008"));
+    assert!(codes("contrast low { foreground = \"#777777\", background = \"#FFFFFF\", waiver = \"\" }\nstate S { x: Int = 0 }\nscreen M(state: S) { column { text(\"a\") } }").contains(&"E4008"));
+    assert!(codes(&format!("{}screen M(state: S) {{ column {{ text(\"a\", color = \"#777777\", background = \"#FFFFFF\") }} }}", base)).contains(&"E4008"));
+    assert!(!codes(&format!("{}screen M(state: S) {{ column {{ text(\"a\", color = \"#777777\", background = \"#FFFFFF\", contrastWaiver = \"decorative\") }} }}", base)).contains(&"E4008"));
 }

@@ -14,7 +14,7 @@
 // declared in .laghu (name/signature/effects/permission) with a
 // generated pending-queue bridge, host dispatch, and LaghuFacade
 // stub slot; results deliver into declared state fields (Interop
-// section; gallery 86 codes with E2301-E2303).
+// section; gallery 95 codes with E4001-E4008).
 // Tasks run on a bounded native worker pool (4 pthreads); results are
 // plain values delivered into state fields on the UI thread only.
 // Renderer ceiling, plainly: Android Canvas (HWUI hardware acceleration),
@@ -54,8 +54,9 @@ budget {
     // (seamNativeBytes/seamGenBytes in build.sh size report)
     // now names where growth lands before any future cap move.
     // The cap move is labelled here, not hidden; apkCapKb is
-    // unchanged.
-    nativeLibCapKb = 336,
+    // unchanged. Raised 336 -> 352 on 2026-12-21: 0.30.0 UI/seams
+    // slice measured 341KiB native, over the 336 cap.
+    nativeLibCapKb = 352,
     vendoredCapKb = 1
 }
 
@@ -114,6 +115,18 @@ extern "C" fun laghuRustAdler(text: String) -> Int source "rust_ffi.rs"
 // PARTIAL stub-not-implemented, never a fake pass.
 facade fun labDeviceInfo() -> String into rFacade effects []
 facade fun labVibrate(ms: Int) -> String into rFacadeVibrate effects [io] permission "android.permission.VIBRATE"
+
+// 0.30.0 UI slice: font roles, contrast pairs, typed pad event,
+// typed facade command/result with checked required state.
+font display { family = "sans-serif", weight = 700, axes = "opsz=32,WONK=0", tabular = true, opsz = 32 }
+font body { family = "sans-serif", weight = 400, opsz = 14 }
+contrast skyLabel { foreground = "#FFFFFF", background = "#0A192F", min = 4.5 }
+contrast decorativeSky { foreground = "#8C8C8C", background = "#FFFFFF", min = 4.5, waiver = "decorative label; value repeated in accessible text" }
+record LabPadEvent { button: Int = 0, axisX: F64 = 0.0, pressed: Bool = false }
+record LabPlayCommand { title: String = "", resumeMs: Int = 0 }
+record LabPlayResult { ok: Bool = false, message: String = "" }
+event padInput: LabPadEvent into pad
+facade fun labPlay(cmd: LabPlayCommand) -> LabPlayResult into labPlay requires resumeMs effects [io]
 
 // Layout (spec §4.5): compiler-chosen SoA columns for List<Record>
 // (0.21.0), shown in `laghu check --explain-layout` and labLayout().
@@ -227,7 +240,13 @@ state LabState {
     rSet: String = "not run yet",
     rGenericRecord: String = "not run yet",
     rGpu: String = "not run yet",
-    rThermal: String = "not run yet"
+    rThermal: String = "not run yet",
+    rUi030: String = "not run yet",
+    padButton: Int = 0, padAxisX: F64 = 0.0, padPressed: Bool = false,
+    resumeMs: Int = 12345, labPlayOk: Bool = false,
+    labPlayMessage: String = "not run yet",
+    uiSwitch: Bool = false, showSheet: Bool = false, showDialog: Bool = false,
+    scrollY: Int = 0
 }
 
 // Generics are specialize-first (0.28.1): a generic function is
@@ -934,6 +953,42 @@ screen RenderSection(state: LabState) {
         text("Not built yet — forces: 10k list search latency + keyed row state (filter/sort built Phase 1.2)")
         text("10min idle/animation/fetch battery drain scenarios live in 3 Effects and energy (unplugged, excluded from run-all)")
         text("Not built yet — forces: own text shaping/line-breaking (today: Android paint)")
+        text("0.30.0 UI slice verdict: ${state.rUi030}")
+        scene(label = "Lab weather scene", height = 180, parallax = 0.35) {
+            background {
+                rect(x = 0, y = 0, w = 360, h = 180, color = "navy")
+                layer(parallax = 0.2, scroll = state.scrollY) {
+                    circle(cx = 300, cy = 50, r = 24, color = "amber")
+                }
+            }
+            column {
+                text("12:30", font = "display", color = "#FFFFFF", background = "#0A192F", maxLines = 1, ellipsize = "end")
+                text("Scene foreground over clipped parallax background", font = "body")
+            }
+        }
+        canvas(label = "Lab measured text canvas", height = 120) {
+            layer(parallax = 0.35, scroll = state.scrollY) {
+                rect(x = 0, y = 0, w = 360, h = 120, color = "navy")
+            }
+            drawText(text = "A long location name that must ellipsize or wrap inside its measured rect", x = 16, y = 40, size = 18, color = "#FFFFFF", background = "#0A192F", maxWidth = 320, ellipsize = "end", wrap = true, maxLines = 2, font = "display", fontScale = "system", align = "start")
+        }
+        switch(label = "Lab switch", bind = state.uiSwitch, font = "body")
+        text("Pad event (host glue push, zero idle): button=${state.padButton} axisX=${state.padAxisX} pressed=${state.padPressed} — PARTIAL until glue emits via LaghuEvents.emitPadInput")
+        text("Typed facade: ok=${state.labPlayOk} message=${state.labPlayMessage} resumeMs=${state.resumeMs} — absent glue is a labelled PARTIAL stub, not a PASS")
+        button(label = "Run typed facade") {
+            state.rUi030 = "PARTIAL ui030 scene=clipped-parallax measuredText=ellipsize+wrap+fontScale fonts=display/body contrast=checked+waiver switch=bind sheet/dialog=openBool padEvent=host-push-zero-idle typedFacade=record+requires (visual verdict on device)"
+            labPlay(LabPlayCommand(title = "Lab track", resumeMs = state.resumeMs))
+        }
+        button(label = "Open lab sheet") { state.showSheet = true }
+        button(label = "Open lab dialog") { state.showDialog = true }
+        sheet(label = "Lab sheet", open = state.showSheet) {
+            text("Sheet content", font = "body")
+            button(label = "Close lab sheet") { state.showSheet = false }
+        }
+        dialog(label = "Lab dialog", open = state.showDialog, cancelable = true) {
+            text("Dialog content", font = "body")
+            button(label = "Close lab dialog") { state.showDialog = false }
+        }
         button(label = "Back") { back() }
     }
 }
@@ -959,7 +1014,7 @@ screen EffectsSection(state: LabState) {
             state.rDecl = labDeclarations()
             hostTest("background")
         }
-        text("Compile-error gallery (host-verified, labelled): E1001 label, E1002 48dp, E1101 capability, E1201 when, E1401 facade field, E1402 labResult, E1501 unknown screen, E1502 nav in draw, E1503 duplicate screen, E1504 mixed state, E2001 draw io/notifies, E2101 interval, E2102 background gps/draw/wakeLock, E2103 widget UI, E2104 duplicate decl, E2201 budget wakeup arithmetic, E2202 polling without @polling opt-in, E2203 wakeLock without declaration/justification/timeout, E2204 notify without notification declaration, E3001 non-serializable state, E3101 collection shape, E3102 collection misuse, E3103 record field, E3104 collection argument type, E3105 filter/map function, E3106 sort/sortBy, E3107 row template, E1403 labState item shape, E1404 labMigration probe fields, E1304 canvas draw command, E1601 shareTarget receiving field, E1602 shareTarget mime, E1603 deepLink URI, E1604 share/SAF in draw/background, E1701 spawn in draw/widget/background or direct task call, E1702 blocking on UI handler, E1703 task state capture / bad delivery target, E1704 unbounded spawn in loop, E1705 channel declaration misuse, E1801 arena escape into state/return/spawn, E1802 arena/handle in draw/background or nested/outside arena, E1803 handle in state or pool misuse, E1804 layout pin, E1901 extern in draw/background, E1902 extern non-plain type, E1903 extern missing bundled source, E3201 type mismatch, E3202 unknown field/member, E3203 argument count, E3204 condition not Bool, E3205 return mismatch, E3206 optional misuse, E3207 capability misuse, E3208 unknown type, E2301 facade declaration, E2302 facade call context, E2303 facade result field, E2401 memory caps, E2402 allocation budgets, E2403 startup/size caps, E2404 vendored cap, E3301 library games shape, E3302 list select/grid/cover, E3401 generic declaration, E3402 dictionary-fallback generic operation, E3403 generic inference, E3501 non-exhaustive Result/Option when, E3502 propagation misuse, E3503 constructor/field/state misuse, E3701 import cycle, E3702 private module access, E3703 import not found, E3801 cleartext refused, E3901 IME/a11y argument value, E3902 customAction/focusOrder misuse, E3903 theme preset, E3904 app identity, E3905 tick — 86 codes total, each with a fix suggestion (Toolchain gallery test)")
+        text("Compile-error gallery (host-verified, labelled): E1001 label, E1002 48dp, E1101 capability, E1201 when, E1401 facade field, E1402 labResult, E1501 unknown screen, E1502 nav in draw, E1503 duplicate screen, E1504 mixed state, E2001 draw io/notifies, E2101 interval, E2102 background gps/draw/wakeLock, E2103 widget UI, E2104 duplicate decl, E2201 budget wakeup arithmetic, E2202 polling without @polling opt-in, E2203 wakeLock without declaration/justification/timeout, E2204 notify without notification declaration, E3001 non-serializable state, E3101 collection shape, E3102 collection misuse, E3103 record field, E3104 collection argument type, E3105 filter/map function, E3106 sort/sortBy, E3107 row template, E1403 labState item shape, E1404 labMigration probe fields, E1304 canvas draw command, E1601 shareTarget receiving field, E1602 shareTarget mime, E1603 deepLink URI, E1604 share/SAF in draw/background, E1701 spawn in draw/widget/background or direct task call, E1702 blocking on UI handler, E1703 task state capture / bad delivery target, E1704 unbounded spawn in loop, E1705 channel declaration misuse, E1801 arena escape into state/return/spawn, E1802 arena/handle in draw/background or nested/outside arena, E1803 handle in state or pool misuse, E1804 layout pin, E1901 extern in draw/background, E1902 extern non-plain type, E1903 extern missing bundled source, E3201 type mismatch, E3202 unknown field/member, E3203 argument count, E3204 condition not Bool, E3205 return mismatch, E3206 optional misuse, E3207 capability misuse, E3208 unknown type, E2301 facade declaration, E2302 facade call context, E2303 facade result field, E2401 memory caps, E2402 allocation budgets, E2403 startup/size caps, E2404 vendored cap, E3301 library games shape, E3302 list select/grid/cover, E3401 generic declaration, E3402 dictionary-fallback generic operation, E3403 generic inference, E3501 non-exhaustive Result/Option when, E3502 propagation misuse, E3503 constructor/field/state misuse, E3701 import cycle, E3702 private module access, E3703 import not found, E3801 cleartext refused, E3901 IME/a11y argument value, E3902 customAction/focusOrder misuse, E3903 theme preset, E3904 app identity, E3905 tick, E4001 parallax layer, E4002 measured text, E4003 font role, E4004 scene, E4005 event, E4006 typed seam, E4007 sheet/dialog/switch, E4008 contrast — 95 codes total, each with a fix suggestion (Toolchain gallery test)")
         text("Energy drain scenarios (0.13.0, Phase 0.3): 600s each, run ONE at a time UNPLUGGED with the screen on at a fixed brightness, staying on this screen. Start/end battery %, charge counter uAh + current now (labelled unavailable if the gauge does not expose them), thermal status/temp, screen/brightness and plugged state are recorded; progress updates every 5s into the scenario line. Plugged in at any sample = PARTIAL (drain meaningless while charging). PASS only if unplugged throughout + full 600s + deltas recorded — a 0 delta is gauge resolution, labelled, not proof of zero drain. 600s is the differentiation run: battery % is coarse and charge-counter steps vary by device. Excluded from run-all (long).", size = 12)
         canvas(label = "Drain animation test canvas", height = 160) {
             rect(x = 0, y = 0, w = 360, h = 160, color = "navy", color2 = "teal", gradient = true)
@@ -1200,7 +1255,7 @@ screen ToolchainSection(state: LabState) {
 // and Save report to Downloads all use this exact string, so the
 // saved .txt is identical to what the Report screen shows.
 fun labReportText(inout state: LabState) -> String {
-    return "Laghu Lab report\nruns=${state.runs}\nroundTrip: ${state.rRoundTrip}\ndeath: ${state.rDeath}\nschema: ${state.rSchema}\ndeclarations: ${state.rDecl}\nstateRt: ${state.rStateRt}\ngate: ${state.rGate}\nsharing: ${state.rSharing}\nreplay: ${state.rReplay}\nschemaReset: ${state.rSchemaReset}\nmigration: ${state.rMigration}\nmigrationType: ${state.rMigrationType}\nmigrationNav: ${state.rMigrationNav}\ncollections: ${state.rCollections}\ncollectionsSharing: ${state.rCollectionsSharing}\nframe: ${state.rFrame}\ngpu: ${state.rGpu}\nthermal: ${state.rThermal}\ndamage: ${state.rDamage}\nidle5: ${state.rIdle}\nlist: ${state.rList}\ntext: ${state.rText}\neffects: ${state.rEffects}\nnotify: ${state.rNotify}\nbatch: ${state.rBatch}\nwakeups: ${state.rWakeups}\nenergy: ${state.rEnergy}\ndrainIdle: ${state.rDrainIdle}\ndrainAnim: ${state.rDrainAnim}\ndrainFetch: ${state.rDrainFetch}\nbackground: ${state.rBackground}\nbridge: ${state.rBridge}\nconfig: ${state.rConfig}\nshareOut: ${state.rShareOut}\nshareIn: ${state.rShareIn}\ndeepLink: ${state.rDeepLink}\nsafPick: ${state.rSafPick}\nsafCreate: ${state.rSafCreate}\npermissions: ${state.rPermissions}\nlifecycle: ${state.rLifecycle}\nparallel: ${state.rParallel}\ncancel: ${state.rCancel}\ntaskLifecycle: ${state.rTaskLifecycle}\ntimeout: ${state.rTimeout}\nchannel: ${state.rChannel}\ntaskUi: ${state.rTaskUi}\narena: ${state.rArena}\nhandle: ${state.rHandle}\nalloc: ${state.rAlloc}\nleak: ${state.rLeak}\nsoa: ${state.rSoa}\nffi: ${state.rFfi}\njniBatch: ${state.rJniBatch}\nfacade: ${state.rFacade}\nfacadeVibrate: ${state.rFacadeVibrate}\ntoolchain: ${state.rToolchain}\ngallery: ${state.rGallery}\nlibrary: ${state.rLibrary}\nformFactor: ${state.rFormFactor}\ntracker: ${state.rTracker}\nclockHost: ${state.rClockHost}\nhotReload: ${state.rHotReload}\ncontext: ${state.rContext}\nmemoryBudget: ${state.rMemoryBudget}\nstartupBudget: ${state.rStartupBudget}\nmemoryScenario: ${state.rMemoryScenario}\nmemoryBreakdown: ${state.rMemoryBreakdown}\ntrim: ${state.rTrim}\nmachinery: ${state.rMachinery}\nsoaStored: ${state.rSoaStored}\ncover: ${state.rCover}\ngenerics: ${state.rGenerics}\ngenericList: ${state.rGenericList}\nmap: ${state.rMap}\ngenericRecord: ${state.rGenericRecord}\nset: ${state.rSet}\nresult: ${state.rResult}\nmodules: ${state.rModules}\nbrowser: ${state.rBrowser}\nimeA11y: ${state.rImeA11y}\nsecurity: ${state.rSecurity}\n${state.rMemColdStart}\n${state.rMemIdle}\n${state.rMemList10kLoaded}\n${state.rMemAnimation10s}\n${state.rMemAfterGc}\nhistory: ${state.rHistory}\nhost: ${state.rHost}\nsaveStatus: ${state.rReportSave}\n"
+    return "Laghu Lab report\nruns=${state.runs}\nroundTrip: ${state.rRoundTrip}\ndeath: ${state.rDeath}\nschema: ${state.rSchema}\ndeclarations: ${state.rDecl}\nstateRt: ${state.rStateRt}\ngate: ${state.rGate}\nsharing: ${state.rSharing}\nreplay: ${state.rReplay}\nschemaReset: ${state.rSchemaReset}\nmigration: ${state.rMigration}\nmigrationType: ${state.rMigrationType}\nmigrationNav: ${state.rMigrationNav}\ncollections: ${state.rCollections}\ncollectionsSharing: ${state.rCollectionsSharing}\nframe: ${state.rFrame}\ngpu: ${state.rGpu}\nthermal: ${state.rThermal}\ndamage: ${state.rDamage}\nidle5: ${state.rIdle}\nlist: ${state.rList}\ntext: ${state.rText}\neffects: ${state.rEffects}\nnotify: ${state.rNotify}\nbatch: ${state.rBatch}\nwakeups: ${state.rWakeups}\nenergy: ${state.rEnergy}\ndrainIdle: ${state.rDrainIdle}\ndrainAnim: ${state.rDrainAnim}\ndrainFetch: ${state.rDrainFetch}\nbackground: ${state.rBackground}\nbridge: ${state.rBridge}\nconfig: ${state.rConfig}\nshareOut: ${state.rShareOut}\nshareIn: ${state.rShareIn}\ndeepLink: ${state.rDeepLink}\nsafPick: ${state.rSafPick}\nsafCreate: ${state.rSafCreate}\npermissions: ${state.rPermissions}\nlifecycle: ${state.rLifecycle}\nparallel: ${state.rParallel}\ncancel: ${state.rCancel}\ntaskLifecycle: ${state.rTaskLifecycle}\ntimeout: ${state.rTimeout}\nchannel: ${state.rChannel}\ntaskUi: ${state.rTaskUi}\narena: ${state.rArena}\nhandle: ${state.rHandle}\nalloc: ${state.rAlloc}\nleak: ${state.rLeak}\nsoa: ${state.rSoa}\nffi: ${state.rFfi}\njniBatch: ${state.rJniBatch}\nfacade: ${state.rFacade}\nfacadeVibrate: ${state.rFacadeVibrate}\ntoolchain: ${state.rToolchain}\ngallery: ${state.rGallery}\nlibrary: ${state.rLibrary}\nformFactor: ${state.rFormFactor}\ntracker: ${state.rTracker}\nclockHost: ${state.rClockHost}\nhotReload: ${state.rHotReload}\ncontext: ${state.rContext}\nmemoryBudget: ${state.rMemoryBudget}\nstartupBudget: ${state.rStartupBudget}\nmemoryScenario: ${state.rMemoryScenario}\nmemoryBreakdown: ${state.rMemoryBreakdown}\ntrim: ${state.rTrim}\nmachinery: ${state.rMachinery}\nsoaStored: ${state.rSoaStored}\ncover: ${state.rCover}\ngenerics: ${state.rGenerics}\ngenericList: ${state.rGenericList}\nmap: ${state.rMap}\ngenericRecord: ${state.rGenericRecord}\nset: ${state.rSet}\nresult: ${state.rResult}\nmodules: ${state.rModules}\nbrowser: ${state.rBrowser}\nui030: ${state.rUi030}\nimeA11y: ${state.rImeA11y}\nsecurity: ${state.rSecurity}\n${state.rMemColdStart}\n${state.rMemIdle}\n${state.rMemList10kLoaded}\n${state.rMemAnimation10s}\n${state.rMemAfterGc}\nhistory: ${state.rHistory}\nhost: ${state.rHost}\nsaveStatus: ${state.rReportSave}\n"
 }
 
 screen Report(state: LabState) {

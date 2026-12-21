@@ -59,10 +59,7 @@ pub(crate) enum ParamKind { Normal, Inout, Cap }
 pub(crate) struct Param { pub(crate) kind: ParamKind, pub(crate) name: String, pub(crate) ty: TypeExpr }
 
 #[derive(Clone, Debug)]
-// `transient` state fields (Channel 3L slice 1.0) reset to their
-// default on every launch/restore: serialized as an empty line,
-// never restored. Record fields are never transient (E3907).
-pub(crate) struct Field { pub(crate) name: String, pub(crate) ty: TypeExpr, pub(crate) default: Option<Expr>, pub(crate) transient: bool }
+pub(crate) struct Field { pub(crate) name: String, pub(crate) ty: TypeExpr, pub(crate) default: Option<Expr> }
 
 #[derive(Clone, Debug)]
 pub(crate) enum Decl {
@@ -78,12 +75,6 @@ pub(crate) enum Decl {
     Module { #[allow(dead_code)] name: String, #[allow(dead_code)] line: usize, #[allow(dead_code)] col: usize },
     // Phase 4.5: cleartext HTTP refused (E3801) unless declared with reason.
     AllowCleartext { reason: String, line: usize, col: usize },
-    // `orientation "sensorLandscape"` — manifest screenOrientation
-    // lock declared in source (Channel 3L landscape-only ruling).
-    Orientation { value: String, line: usize, col: usize },
-    // `fullscreen true` — immersive edge-to-edge host, no root
-    // padding/diag surface, canvas fills the screen (Channel 3L room).
-    Fullscreen { line: usize, col: usize },
     Screen { name: String, params: Vec<Param>, body: Vec<UiNode>, line: usize, col: usize },
     // `background refresh every 3h { ... }` — declared, constrained,
     // budgeted background work (spec §5.4/§7.5, pillar 2 energy contracts).
@@ -153,8 +144,39 @@ pub(crate) enum Decl {
     // the result into the declared `into` state field (E2303 checks it
     // exists and matches), then persist+refresh. No synchronous return
     // and no arbitrary Kotlin in source in this slice (ceilings).
-    Facade { name: String, params: Vec<Param>, ret: Option<TypeExpr>, into: Option<String>, declared_effects: Vec<String>, permission: Option<String>, line: usize, col: usize },
+    Facade { name: String, params: Vec<Param>, ret: Option<TypeExpr>, into: Option<String>, declared_effects: Vec<String>, permission: Option<String>, requires: Vec<String>, line: usize, col: usize },
+    // `font display { family = "sans-serif", weight = 700,
+    // axes = "opsz=32,WONK=0", features = "tnum", tabular = true,
+    // opsz = 32 }` — per-role font declaration (0.30.0 F3). Roles are
+    // referenced by name from text(font = "display") and
+    // drawText(font = "display"); the host applies family/weight,
+    // variable-font axes (fontVariationSettings), OpenType features
+    // (fontFeatureSettings, tabular adds 'tnum') and opsz per role
+    // instead of one pinned host-side setting. Unknown role, bad
+    // axis/feature tag, out-of-range weight/opsz: E4003.
+    Font { name: String, family: Option<String>, weight: Option<i64>, axes: Vec<(String, f64)>, features: Vec<String>, tabular: bool, opsz: Option<f64>, italic: bool, line: usize, col: usize },
+    // `contrast skyLabel { foreground = "#FFFFFF",
+    // background = "#0A192F", min = 4.5 }` — declared colour pair
+    // checked at compile time with WCAG relative-luminance ratio
+    // (0.30.0). Below min is E4008 unless `waiver = "reason"` is
+    // declared (non-empty; the waiver is the auditable exception,
+    // same shape as allowCleartext). Inline color+background args
+    // on text/drawText are checked the same way with an optional
+    // contrastWaiver = "reason" argument.
+    Contrast { name: String, foreground: String, background: String, min_ratio: f64, waiver: Option<String>, line: usize, col: usize },
+    // `event padInput: PadEvent into pad` /
+    // `event libraryChanged: String into libraryStatus` — generic
+    // declared event-into-state (0.30.0): host glue pushes a typed
+    // value through the generated LaghuEvents.emit<Name>(...) slot;
+    // the host writes the checked state field(s) (a record payload
+    // flattens to into<Field> state fields, each existence+type
+    // checked, E4005), then persist+refresh exactly once. No
+    // polling, no timer, no idle frames: nothing runs until an
+    // event is emitted. Ceiling: an event emitted with no live
+    // activity is dropped (emit returns false), never queued —
+    // producers re-emit current state on attach.
+    Event { name: String, ty: TypeExpr, into: String, line: usize, col: usize },
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum DeclFieldValue { Int(i64), Minutes(i64), Str(String) }
+pub(crate) enum DeclFieldValue { Int(i64), Minutes(i64), Str(String), Float(f64), Bool(bool) }

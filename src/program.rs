@@ -9,37 +9,14 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
     let allow_cleartext = decls.iter().any(|d| matches!(d, Decl::AllowCleartext { reason, .. } if !reason.trim().is_empty()));
     let mut theme_seen = false;
     let mut app_seen = false;
-    let state_names: BTreeSet<&str> = decls.iter().filter_map(|d| match d {
-        Decl::State { name, .. } => Some(name.as_str()), _ => None,
-    }).collect();
     for d in decls {
         match d {
-            Decl::Orientation { value, line, col }
-                if !matches!(value.as_str(), "sensorLandscape" | "landscape" | "sensorPortrait" | "portrait") => {
-                diags.push(Diag::new("E3907",
-                    format!("orientation \"{value}\" is not a supported lock — use sensorLandscape, landscape, sensorPortrait, or portrait"),
-                    *line, *col, "write orientation \"sensorLandscape\" for a landscape-only app"));
-            }
             Decl::AllowCleartext { reason, line, col } if reason.trim().is_empty() => {
                 diags.push(Diag::new("E3801",
                     "allowCleartext needs a reason — cleartext HTTP is refused by default, and the exception must say why in the source".to_string(),
                     *line, *col, "write allowCleartext \"local dev server only\" with the real reason"));
             }
             Decl::Fun { name, type_params, specialize, params, ret, line, col, .. } => {
-                // onBack convention (slice 1.0): exactly
-                // fun onBack(inout state: S), Unit. Anything else
-                // named onBack would silently not be the Back
-                // handler, so it is a compile error, not a no-op.
-                if name == "onBack" || name == "onPause" {
-                    let ok = ret.is_none() && params.len() == 1
-                        && params[0].kind == ParamKind::Inout
-                        && state_names.contains(params[0].ty.name.as_str());
-                    if !ok {
-                        diags.push(Diag::new("E3907",
-                            format!("{name} must be fun {name}(inout state: S) with no return type: onBack is called when system Back reaches the navigation root (declaring it means Back is always consumed, never exits); onPause is called by Activity.onPause, facade queue drained between two calls, before the final persist"),
-                            *line, *col, format!("write fun {name}(inout state: S) {{ ... }}, or rename the function")));
-                    }
-                }
                 let mut seen = BTreeSet::new();
                 for tp in type_params {
                     if !seen.insert(tp.clone()) {
@@ -436,7 +413,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                     diags.push(Diag::new("E1302", format!("extern '{}' is declared twice", name), *line, *col, "rename one of them"));
                 }
             }
-            Decl::Facade { name, params, ret, into, declared_effects, permission, line, col } => {
+            Decl::Facade { name, params, ret, into, declared_effects, permission, requires: _, line, col } => {
                 if facades.insert(name.clone(), (params.clone(), ret.clone(), into.clone(), declared_effects.clone(), permission.clone(), *line, *col)).is_some() {
                     diags.push(Diag::new("E2301", format!("facade '{}' is declared twice — the generated dispatch table would have two host slots for one name", name), *line, *col, "rename one of them; one facade declaration per host intrinsic"));
                 }
@@ -445,7 +422,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             | Decl::Budget { .. } | Decl::Notification { .. } | Decl::WakeLock { .. }
             | Decl::ShareTarget { .. } | Decl::DeepLink { .. } | Decl::Channel { .. }
             | Decl::Pool { .. } | Decl::Import { .. } | Decl::Module { .. } | Decl::AllowCleartext { .. }
-            | Decl::Theme { .. } | Decl::Orientation { .. } | Decl::Fullscreen { .. } => {}
+            | Decl::Theme { .. } | Decl::Font { .. } | Decl::Contrast { .. } | Decl::Event { .. } => {}
         }
     }
 
@@ -524,6 +501,9 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
     // Expression typing (Phase 1.3): E3201-E3208 + unknown names.
     diags.extend(type_diags(&decls));
     diags.extend(phase4_diags(&decls));
+    // 0.30.0 UI slice: parallax/scene, measured text, font roles,
+    // event-into-state, sheet/dialog/switch, contrast (E4001-E4008).
+    diags.extend(ui030_diags(&decls));
 
     // Facade extension points (Phase 1.5): a host intrinsic declared in
     // .laghu — name/signature/effects/permission — with a generated
@@ -545,7 +525,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             _ => None,
         }).or_else(|| states.values().next().copied());
         for d in &decls {
-            let Decl::Facade { name, params, ret, into, declared_effects, permission, line, col } = d else { continue };
+            let Decl::Facade { name, params, ret, into, declared_effects, permission, requires, line, col } = d else { continue };
             if funs.contains_key(name) || tasks.contains_key(name) || externs.contains_key(name)
                 || records.contains_key(name) || states.contains_key(name) || enums.contains_key(name)
                 || builtin_effects(name).is_some()
@@ -596,21 +576,74 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                             format!("facade '{}' parameter '{}' is declared twice — the generated host slot signature would not compile", name, prm.name),
                             prm.ty.line, prm.ty.col, "rename one parameter"));
                     }
+                    let is_record = records.contains_key(&prm.ty.name);
                     if prm.kind != ParamKind::Normal || prm.ty.optional || !prm.ty.args.is_empty()
-                        || !matches!(prm.ty.name.as_str(), "Int" | "String" | "Bool" | "F64") {
+                        || !(matches!(prm.ty.name.as_str(), "Int" | "String" | "Bool" | "F64") || is_record) {
                         diags.push(Diag::new("E2301",
-                            format!("facade '{}' parameter '{}' has type '{}' — the pending-queue bridge carries plain Int/String/Bool/F64 values only; state, capabilities, lists, records, and optionals have no queue representation", name, prm.name, prm.ty.name),
-                            prm.ty.line, prm.ty.col, "pass plain values; keep state/capabilities on the Laghu side of the crossing"));
+                            format!("facade '{}' parameter '{}' has type '{}' — the pending-queue bridge carries plain Int/String/Bool/F64 values or a typed record of them (0.30.0, flattened in declared order); state, capabilities, lists, and optionals have no queue representation", name, prm.name, prm.ty.name),
+                            prm.ty.line, prm.ty.col, "pass plain values or a declared record; keep state/capabilities on the Laghu side of the crossing"));
+                    }
+                    if is_record {
+                        for rf in records[prm.ty.name.as_str()] {
+                            if rf.ty.optional || !rf.ty.args.is_empty()
+                                || !matches!(rf.ty.name.as_str(), "Int" | "String" | "Bool" | "F64") {
+                                diags.push(Diag::new("E4006",
+                                    format!("facade '{}' typed record parameter '{}.{}' is {} — typed seam records flatten to plain Int/String/Bool/F64 queue fields, so a required field can never be silently omitted or mistyped (the PLAY-without-resumeMs defect)", name, prm.ty.name, rf.name, rf.ty.name),
+                                    rf.ty.line, rf.ty.col, "use plain scalar/String record fields"));
+                            }
+                        }
+                    }
+                }
+            }
+            {
+                // Typed seams (0.30.0): flattened queue width is the
+                // real bound; required state is checked by name+type.
+                let flat: usize = params.iter().map(|prm| records.get(&prm.ty.name)
+                    .map(|rfs| rfs.len()).unwrap_or(1)).sum();
+                if flat > 8 {
+                    diags.push(Diag::new("E4006",
+                        format!("facade '{}' flattens to {} queue fields — the pending-queue bridge carries at most 8 typed fields in this slice", name, flat),
+                        *line, *col, "split the command record, or carry the rest in a requires state field"));
+                }
+                let mut seen_req = BTreeSet::new();
+                for req in requires {
+                    if !seen_req.insert(req.clone()) {
+                        diags.push(Diag::new("E4006",
+                            format!("facade '{}' requires state.{} twice", name, req), *line, *col,
+                            "list each required state field once"));
+                    }
+                    match app_fields.and_then(|fs| fs.iter().find(|f| &f.name == req)) {
+                        None => diags.push(Diag::new("E4006",
+                            format!("facade '{}' requires state.{}, but the app state has no such field — a command's required state is checked at compile time, not discovered missing on device", name, req),
+                            *line, *col, format!("add {} to the state declaration (plain Int/String/Bool/F64), or drop the requires clause", req))),
+                        Some(f) if f.ty.optional || !f.ty.args.is_empty()
+                            || !matches!(f.ty.name.as_str(), "Int" | "String" | "Bool" | "F64") => {
+                            diags.push(Diag::new("E4006",
+                                format!("facade '{}' requires state.{} of type {} — required state crosses as a plain Int/String/Bool/F64 value beside the typed command", name, req, type_render(&f.ty)),
+                                *line, *col, "require a plain scalar/String state field"));
+                        }
+                        _ => {}
                     }
                 }
             }
             let ret_name = ret.as_ref().map(|r| r.name.as_str());
             if let Some(r) = ret {
                 if r.optional || !r.args.is_empty()
-                    || !matches!(r.name.as_str(), "Int" | "String" | "Bool" | "F64" | "Unit") {
+                    || !(matches!(r.name.as_str(), "Int" | "String" | "Bool" | "F64" | "Unit")
+                         || records.contains_key(&r.name)) {
                     diags.push(Diag::new("E2301",
-                        format!("facade '{}' returns '{}' — a facade result is delivered into a state field by the generated host, and only String/Int/Bool/F64 fields have a generated setter in this slice (Unit means no result)", name, r.name),
-                        r.line, r.col, "return String, Int, Bool, F64, or declare no return type for a fire-and-forget facade"));
+                        format!("facade '{}' returns '{}' — a facade result is delivered into state by the generated host: a String/Int/Bool/F64 into its field, or a typed record (0.30.0) flattened into into<Field> fields (Unit means no result)", name, r.name),
+                        r.line, r.col, "return String, Int, Bool, F64, a declared record, or declare no return type for a fire-and-forget facade"));
+                }
+                if let Some(rfs) = records.get(&r.name) {
+                    for rf in *rfs {
+                        if rf.ty.optional || !rf.ty.args.is_empty()
+                            || !matches!(rf.ty.name.as_str(), "Int" | "String" | "Bool" | "F64") {
+                            diags.push(Diag::new("E4006",
+                                format!("facade '{}' typed result record field '{}.{}' is {} — result records flatten to plain state fields", name, r.name, rf.name, rf.ty.name),
+                                rf.ty.line, rf.ty.col, "use plain scalar/String record fields"));
+                        }
+                    }
                 }
             }
             // Result delivery field (E2303): a value-returning facade
@@ -625,6 +658,22 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                     diags.push(Diag::new("E2303",
                         format!("facade '{}' returns a value but names no delivery field — the call queues the host request and returns a placeholder, so without into <field> the real result would have nowhere to land", name),
                         *line, *col, "add into <field> naming a state field of the return type, e.g. into rFacade"));
+                }
+                (Some(want), Some(field)) if records.contains_key(want) => {
+                    for rf in records[want] {
+                        let target = format!("{}{}", field, cap_first(&rf.name));
+                        match app_fields.and_then(|fs| fs.iter().find(|f| f.name == target)) {
+                            None => diags.push(Diag::new("E4006",
+                                format!("facade '{}' typed result {} into {} needs state field '{}: {}' — every result field lands in a checked field, none is dropped", name, want, field, target, rf.ty.name),
+                                *line, *col, format!("add {}: {} to the state declaration", target, rf.ty.name))),
+                            Some(f) if f.ty.name != rf.ty.name || f.ty.optional || !f.ty.args.is_empty() => {
+                                diags.push(Diag::new("E4006",
+                                    format!("facade '{}' result field {}.{} is {} but state.{} is {}", name, want, rf.name, rf.ty.name, target, type_render(&f.ty)),
+                                    *line, *col, format!("make {} a plain {} field", target, rf.ty.name)));
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 (Some(want), Some(field)) => {
                     match app_fields.and_then(|fs| fs.iter().find(|f| &f.name == field)) {

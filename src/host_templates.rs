@@ -116,24 +116,59 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
     out.push_str("    // result lands in the declared into field, then persist+refresh.\n");
     out.push_str("    private fun handleFacadeRequest(parts: List<String>) {\n");
     out.push_str("        when (parts[0].removePrefix(\"facade:\")) {\n");
-    for (name, params, ret, into, _effects, permission) in &gen.facades {
+    for (name, params, ret, into, _effects, permission, requires) in &gen.facades {
         let ret_cat = ret.as_ref().map(cat_of_type).unwrap_or(Cat::Unit);
+        let ret_record = ret.as_ref().filter(|r| gen.record_fields(&r.name).is_some());
         let _ = writeln!(out, "            \"{}\" -> {{", name);
+        // Typed seams (0.30.0): queue fields flatten in declared
+        // order (record fields, then requires state values carried
+        // by the command); dispatch rebuilds the typed record for
+        // the host slot. Scalar-only facades parse as before.
         let mut call_args = vec!["this".to_string()];
-        for (i, prm) in params.iter().enumerate() {
-            let idx = i + 1;
-            let parse = match cat_of_type(&prm.ty) {
+        let mut idx = 0usize;
+        let parse_field = |out: &mut String, var: &str, cat: Cat, idx: &mut usize| {
+            *idx += 1;
+            let parse = match cat {
                 Cat::Str => format!("parts.getOrElse({}) {{ \"\" }}", idx),
                 Cat::Bool => format!("parts.getOrElse({}) {{ \"false\" }} == \"true\"", idx),
                 Cat::Float => format!("parts.getOrElse({}) {{ \"0\" }}.toDoubleOrNull() ?: 0.0", idx),
                 _ => format!("parts.getOrElse({}) {{ \"0\" }}.toLongOrNull() ?: 0L", idx),
             };
-            let _ = writeln!(out, "                val {} = {}", prm.name, parse);
+            let _ = writeln!(out, "                val {} = {}", var, parse);
+        };
+        for prm in params {
+            if let Some(rfs) = gen.record_fields(&prm.ty.name).cloned() {
+                let mut field_args = Vec::new();
+                for rf in &rfs {
+                    let var = format!("{}_{}", prm.name, rf.name);
+                    parse_field(&mut out, &var, cat_of_type(&rf.ty), &mut idx);
+                    field_args.push(format!("{} = {}", rf.name, var));
+                }
+                let _ = writeln!(out, "                val {} = {}({})",
+                    prm.name, prm.ty.name, field_args.join(", "));
+            } else {
+                parse_field(&mut out, &prm.name, cat_of_type(&prm.ty), &mut idx);
+            }
             call_args.push(prm.name.clone());
         }
+        for req in requires {
+            let var = format!("laghuReq{}", cap_first(req));
+            parse_field(&mut out, &var, gen.field_cat(req), &mut idx);
+            call_args.push(var);
+        }
         let call = format!("LaghuFacade.{}({})", name, call_args.join(", "));
-        let deliver = |out: &mut String, indent: &str, value: &str| {
-            if let Some(field) = into {
+        // Delivery: scalar into its field; typed record result
+        // flattened into into<Field> checked fields (0.30.0).
+        let deliver = |out: &mut String, indent: &str, value: &str, gen: &Gen| {
+            if let (Some(field), Some(r)) = (into, ret_record) {
+                let _ = writeln!(out, "{}val laghuResult = {}", indent, value);
+                if let Some(rfs) = gen.record_fields(&r.name) {
+                    for rf in rfs {
+                        let _ = writeln!(out, "{}nativeSet{}{}(laghuResult.{})",
+                            indent, cap_first(field), cap_first(&rf.name), rf.name);
+                    }
+                }
+            } else if let Some(field) = into {
                 let _ = writeln!(out, "{}nativeSet{}({})", indent, cap_first(field), value);
             } else if ret_cat == Cat::Unit {
                 let _ = writeln!(out, "{}{}", indent, value);
@@ -141,22 +176,36 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
         };
         if let Some(perm) = permission {
             let _ = writeln!(out, "                if (checkSelfPermission(\"{}\") != PackageManager.PERMISSION_GRANTED) {{", perm);
-            let denied = match ret_cat {
-                Cat::Str => format!("\"PARTIAL facade {} permission={} granted=false (declared in .laghu, generated into manifest; runtime grant not requested by the facade bridge in this slice)\"", name, perm),
-                Cat::Bool => "false".to_string(),
-                Cat::Unit => "// permission not granted: facade slot not run (labelled in the declaration)".to_string(),
-                _ => "0L".to_string(),
+            let denied = if let Some(r) = ret_record {
+                let rfs = gen.record_fields(&r.name).cloned().unwrap_or_default();
+                let parts: Vec<String> = rfs.iter().map(|rf| {
+                    let v = match cat_of_type(&rf.ty) {
+                        Cat::Str => format!("\"PARTIAL facade {} permission={} granted=false\"", name, perm),
+                        Cat::Bool => "false".into(),
+                        Cat::Float => "0.0".into(),
+                        _ => "0L".into(),
+                    };
+                    format!("{} = {}", rf.name, v)
+                }).collect();
+                format!("{}({})", r.name, parts.join(", "))
+            } else {
+                match ret_cat {
+                    Cat::Str => format!("\"PARTIAL facade {} permission={} granted=false (declared in .laghu, generated into manifest; runtime grant not requested by the facade bridge in this slice)\"", name, perm),
+                    Cat::Bool => "false".to_string(),
+                    Cat::Unit => "// permission not granted: facade slot not run (labelled in the declaration)".to_string(),
+                    _ => "0L".to_string(),
+                }
             };
-            if ret_cat == Cat::Unit {
+            if ret_cat == Cat::Unit && ret_record.is_none() {
                 let _ = writeln!(out, "                    {}", denied);
             } else {
-                deliver(&mut out, "                    ", &denied);
+                deliver(&mut out, "                    ", &denied, gen);
             }
             out.push_str("                } else {\n");
-            deliver(&mut out, "                    ", &call);
+            deliver(&mut out, "                    ", &call, gen);
             out.push_str("                }\n");
         } else {
-            deliver(&mut out, "                ", &call);
+            deliver(&mut out, "                ", &call, gen);
         }
         if into.is_some() {
             out.push_str("                persist(); refresh()\n");
@@ -167,7 +216,7 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
     out.push_str("        }\n    }\n\n");
     out.push_str("    // LaghuFacade: the generated host implementation slot, one\n");
     out.push_str("    // function per declared facade. Known template names\n");
-    out.push_str("    // (extStats, safCmd, safProgress, pointerStats, labDeviceInfo, labVibrate,\n");
+    out.push_str("    // (extStats, safCmd, safProgress, labDeviceInfo, labVibrate,\n");
     out.push_str("    // browser*) run the\n");
     out.push_str("    // host template implementation; every other name\n");
     out.push_str("    // dispatches to app glue (LaghuAppFacade) and\n");
@@ -177,14 +226,25 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
     if gen.facades.iter().any(|f| f.0.starts_with("browser")) {
         out.push_str(BROWSER_FACADE_STATE);
     }
-    for (name, params, ret, _into, _effects, _permission) in &gen.facades {
+    for (name, params, ret, _into, _effects, _permission, requires) in &gen.facades {
         let ret_cat = ret.as_ref().map(cat_of_type).unwrap_or(Cat::Unit);
         let mut sig = vec!["context: Context".to_string()];
         for prm in params {
-            sig.push(format!("{}: {}", prm.name, kotlin_type(cat_of_type(&prm.ty))));
+            let ty = if gen.record_fields(&prm.ty.name).is_some() {
+                prm.ty.name.clone()
+            } else { kotlin_type(cat_of_type(&prm.ty)).to_string() };
+            sig.push(format!("{}: {}", prm.name, ty));
         }
-        let _ = writeln!(out, "        fun {}({}): {} {{", name, sig.join(", "), kotlin_type(ret_cat));
-        let demo_device_info = name == "labDeviceInfo" && params.is_empty() && ret_cat == Cat::Str;
+        for req in requires {
+            sig.push(format!("laghuReq{}: {}", cap_first(req),
+                kotlin_type(gen.field_cat(req))));
+        }
+        let ret_ty = match ret.as_ref().filter(|r| gen.record_fields(&r.name).is_some()) {
+            Some(r) => r.name.clone(),
+            None => kotlin_type(ret_cat).to_string(),
+        };
+        let _ = writeln!(out, "        fun {}({}): {} {{", name, sig.join(", "), ret_ty);
+        let demo_device_info = name == "labDeviceInfo" && params.is_empty() && requires.is_empty() && ret_cat == Cat::Str;
         let demo_vibrate = name == "labVibrate" && params.len() == 1
             && cat_of_type(&params[0].ty) == Cat::Int && ret_cat == Cat::Str;
         if name == "extStats" && params.is_empty() && ret_cat == Cat::Str {
@@ -192,11 +252,6 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
             // canvas measurements (frames, timestamp, drawMs ring,
             // aperture). No canvas in the app reads canvas=none.
             out.push_str("            return LaghuExtFrames.stats()\n");
-        } else if name == "pointerStats" && params.is_empty() && ret_cat == Cat::Str {
-            // Pointer pad stats (seam 0.4): batches/samples/draws
-            // counters; draws move only on touch, so two polls
-            // apart with no touch prove idle cost.
-            out.push_str("            return LaghuPadStats.stats()\n");
         } else if name == "safCmd" && params.len() == 1
             && cat_of_type(&params[0].ty) == Cat::Str && ret_cat == Cat::Str {
             // SAF byte streaming (seam 0.3): the command string is
@@ -239,16 +294,45 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
             // fake pass. The glue reads/writes the persisted state
             // value; afterEvent persists before draining so it sees
             // current state.
-            let arg_list = params.iter().map(|prm| prm.name.clone()).collect::<Vec<_>>().join(", ");
-            let types = params.iter().map(|prm| match cat_of_type(&prm.ty) {
-                Cat::Str => "String::class.java",
-                Cat::Bool => "java.lang.Boolean.TYPE",
-                Cat::Float => "java.lang.Double.TYPE",
-                _ => "java.lang.Long.TYPE",
-            }).collect::<Vec<_>>().join(", ");
+            let mut arg_parts: Vec<String> = params.iter().map(|prm| prm.name.clone()).collect();
+            let mut type_parts: Vec<String> = params.iter().map(|prm|
+                if gen.record_fields(&prm.ty.name).is_some() {
+                    format!("{}::class.java", prm.ty.name)
+                } else {
+                    match cat_of_type(&prm.ty) {
+                        Cat::Str => "String::class.java".to_string(),
+                        Cat::Bool => "java.lang.Boolean.TYPE".to_string(),
+                        Cat::Float => "java.lang.Double.TYPE".to_string(),
+                        _ => "java.lang.Long.TYPE".to_string(),
+                    }
+                }).collect();
+            for req in requires {
+                arg_parts.push(format!("laghuReq{}", cap_first(req)));
+                type_parts.push(match gen.field_cat(req) {
+                    Cat::Str => "String::class.java".to_string(),
+                    Cat::Bool => "java.lang.Boolean.TYPE".to_string(),
+                    Cat::Float => "java.lang.Double.TYPE".to_string(),
+                    _ => "java.lang.Long.TYPE".to_string(),
+                });
+            }
+            let arg_list = arg_parts.join(", ");
+            let types = type_parts.join(", ");
             let _ = writeln!(out, "            val appResult = appFacade(context, \"{}\", arrayOf({}), arrayOf({}))",
                 name, arg_list, types);
-            match ret_cat {
+            if let Some(r) = ret.as_ref().filter(|r| gen.record_fields(&r.name).is_some()) {
+                let rfs = gen.record_fields(&r.name).cloned().unwrap_or_default();
+                let parts: Vec<String> = rfs.iter().map(|rf| {
+                    let v = match cat_of_type(&rf.ty) {
+                        Cat::Str => format!("\"PARTIAL facade {} stub-not-implemented (no LaghuAppFacade.{} in app glue)\"", name, name),
+                        Cat::Bool => "false".into(),
+                        Cat::Float => "0.0".into(),
+                        _ => "0L".into(),
+                    };
+                    format!("{} = {}", rf.name, v)
+                }).collect();
+                let _ = writeln!(out, "            return (appResult as? {}) ?: {}({})",
+                    r.name, r.name, parts.join(", "));
+            } else { match ret_cat {
                 Cat::Str => {
                     let _ = writeln!(out, "            return (appResult as? String) ?: \"PARTIAL facade {} stub-not-implemented (no LaghuAppFacade.{} in app glue)\"", name, name);
                 }
@@ -256,7 +340,7 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
                 Cat::Unit => out.push_str("            // app facade ran for effect, or stub-not-implemented facade slot\n"),
                 Cat::Float => out.push_str("            return (appResult as? Number)?.toDouble() ?: 0.0 // stub-not-implemented facade slot\n"),
                 _ => out.push_str("            return (appResult as? Number)?.toLong() ?: 0L // stub-not-implemented facade slot\n"),
-            }
+            } }
         }
         out.push_str("        }\n");
     }
@@ -496,7 +580,7 @@ pub(crate) const PING_HOST: &str = r#"
                 val conn = URL("https://api.open-meteo.com/v1/forecast?latitude=38.68201&longitude=-84.58994&current=temperature_2m")
                     .openConnection() as HttpURLConnection
                 conn.connectTimeout = 10000; conn.readTimeout = 10000
-                conn.setRequestProperty("User-Agent", "LaghuPrototype/0.29.0")
+                conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.0")
                 try {
                     val code = conn.responseCode
                     val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -676,7 +760,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
             conn.readTimeout = 8000
             conn.useCaches = false
             conn.setRequestProperty("Cache-Control", "no-cache")
-            conn.setRequestProperty("User-Agent", "LaghuPrototype/0.29.0 drainFetch")
+            conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.0 drainFetch")
             try {
                 val code = conn.responseCode
                 val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -1582,8 +1666,6 @@ pub(crate) const SAF_HOST: &str = r#"
                     .append(inClass.size).append('/')
                     .append(inClass.sumOf { it.sizeBytes })
             }
-            var catalogueNote = ""
-            // __SAF_CATALOGUE_IMPORT__
             val ms = (System.nanoTime() - t0) / 1_000_000
             safSetStatus("PASS saf scan files=" + entries.size + " dirs=" + dirs +
                 " classified=" + classified.size +
@@ -1597,7 +1679,6 @@ pub(crate) const SAF_HOST: &str = r#"
                 " contentBytesRead=0" +
                 (if (safContentBytesRead != 0L)
                     " contentCounterMismatch=" + safContentBytesRead else "") +
-                catalogueNote +
                 " ms=" + ms)
         } catch (e: SecurityException) {
             safSetStatus("PARTIAL saf revokedGrant=true entriesUnchanged=true error=" +
@@ -2026,35 +2107,6 @@ pub(crate) const SAF_HOST: &str = r#"
             safSetStatus("FAIL saf revoke grantReleased=false error=" + safErr(e))
         }
     }
-"#;
-
-// SAF catalogue import (Channel 3L bundle 1.1), spliced into
-// safScan only when the app declares the catalogue shape
-// (checker E3908). Classified entries only, sorted by name,
-// metadata lines title/kind/uri/sizeKb — content bytes are never
-// opened (scan stays contentBytesRead=0). Native import preserves
-// favourite/playCount/resumeMs by URI; onCatalogue (if the app
-// declares it) rebuilds derived state. Status stays poll-only.
-pub(crate) const SAF_CATALOGUE_IMPORT: &str = r#"
-            try {
-                fun cleanCat(s: String): String =
-                    s.replace('\u001F', ' ').replace('\n', ' ').replace('\t', ' ')
-                val lines = StringBuilder()
-                for (e in classified.sortedBy { it.name.lowercase(Locale.US) }) {
-                    lines.append(cleanCat(e.name)).append('\u001F')
-                        .append(e.className).append('\u001F')
-                        .append(e.uriString).append('\u001F')
-                        .append(e.sizeBytes / 1024L).append('\n')
-                }
-                catalogueNote = " " + nativeImportCatalogue(lines.toString())
-                try { javaClass.getMethod("nativeOnCatalogue").invoke(this) }
-                catch (e: NoSuchMethodException) {
-                    catalogueNote += " onCatalogue=undeclared(labelled)"
-                }
-            } catch (e: Throwable) {
-                catalogueNote = " catalogueImported=0 catalogueImportError=" + safErr(e) +
-                    " entriesUnchanged=true (tap Scan again)"
-            }
 "#;
 
 pub(crate) const SAF_STUB: &str = r#"
@@ -2673,7 +2725,6 @@ pub(crate) const HOST_BODY: &str = r#"
     private var diagToggleButton: Button? = null
     private var diagPanelContainer: LinearLayout? = null
     private var builtScreen = -1
-    private var screenRebuildPending = false
     private var screenBuilds = 0
     private val updaters = mutableListOf<() -> Unit>()
     private var viewUpdates = 0L
@@ -2685,6 +2736,10 @@ pub(crate) const HOST_BODY: &str = r#"
     private var viewChecks = 0L
     private var lastRefreshViewUpdates = 0L
     private val canvasViews = mutableListOf<View>()
+    // Scene parallax layers (0.30.0 F1): (background view, factor,
+    // max shift px). Scroll translates the clipped background only;
+    // no refresh and no idle frames are involved.
+    private val sceneLayers = mutableListOf<Triple<View, Double, Int>>()
     private val virtualLists = mutableListOf<AbsListView>()
     private val listAdapters = mutableListOf<BaseAdapter>()
     private var listBinds = 0L
@@ -2807,7 +2862,7 @@ pub(crate) const HOST_BODY: &str = r#"
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ensureNativeLoaded(this)
-__TIME_INIT__        Choreographer.getInstance().postFrameCallback {
+__EVENT_REGISTER____TIME_INIT__        Choreographer.getInstance().postFrameCallback {
             if (firstFrameUptimeMs < 0) {
                 firstFrameUptimeMs = android.os.SystemClock.uptimeMillis()
                 captureColdStartSample()
@@ -3346,7 +3401,7 @@ __DRAIN_DISPATCH__        }
         val loadError = reloadLoadError.ifEmpty {
             try { File(filesDir, "laghu-reload/load-error.txt").readText().trim() } catch (e: Exception) { "" }
         }
-        val pass = devReload && inReload && reloadBundleLoaded && probe != "base-0.29.0" &&
+        val pass = devReload && inReload && reloadBundleLoaded && probe != "base-0.30.0" &&
             !probe.startsWith("unavailable") && preHash.isNotEmpty()
         return (if (pass) "PASS" else "PARTIAL") + " hotReload devBuild=" + devReload +
             " process=" + proc + " probe=" + probe +
@@ -3921,7 +3976,7 @@ __DRAIN_HOST__
         try { trimMemoryNow("onTrimMemory level=" + level) } catch (e: Throwable) { }
     }
     override fun onDestroy() {
-        lifecycleDestroys++; saveDiagCounters()
+        __EVENT_DETACH__lifecycleDestroys++; saveDiagCounters()
         cancelTasksOnDestroy()
         destroyed = true
         requestGen++
@@ -3950,7 +4005,7 @@ __TICK_STOP__        stopCrtAnimation()
         for (v in canvasViews) (v as? android.opengl.GLSurfaceView)?.onPause()
         super.onPause()
         try { trimMemoryNow("background") } catch (e: Throwable) { }
-__ON_PAUSE_HOOK__        LaghuStateStore.write(this, nativeSerialize()); saves++
+        LaghuStateStore.write(this, nativeSerialize()); saves++
     }
 
     private var lastPersistMs = 0L
@@ -3988,8 +4043,7 @@ __RELOAD_HOST__
     // leaves the app. Registered via OnBackInvokedCallback (API 33+,
     // predictive back) with onBackPressed as the older-path fallback.
     private fun handleBack(): Boolean {
-        if (nativeBack()) { persist(); refresh(); return true }
-__ON_BACK__        return false
+        return if (nativeBack()) { persist(); refresh(); true } else false
     }
 
     @Deprecated("Deprecated in Java")
@@ -4020,12 +4074,7 @@ __ON_BACK__        return false
     // tick; persist at most once a second, and always on pause.
     private fun afterTick() { afterEventInternal(true) }
 
-    // Drain the host-bridge/facade queue once. Shared by
-    // afterEventInternal and the onPause hook sequence
-    // (capture -> drain -> commit -> drain -> persist), so a
-    // facade result queued on background lands and commits
-    // before process death, no poll needed.
-    private fun drainPending() {
+    private fun afterEventInternal(throttlePersist: Boolean) {
         val pending = timedCrossing { nativePendingRequest() }
         if (pending.isNotEmpty()) {
             // Persist before draining facade requests: an app facade
@@ -4064,10 +4113,6 @@ __FACADE_DISPATCH__
                 }
             }
         }
-    }
-
-    private fun afterEventInternal(throttlePersist: Boolean) {
-        drainPending()
         if (!throttlePersist ||
             android.os.SystemClock.uptimeMillis() - lastPersistMs >= 1000L) persist()
         refresh()
@@ -4082,6 +4127,7 @@ __LIBRARY_HOST__
 __SAF_HOST__
 __TASK_HOST__
 __FACADE_HOST__
+__EVENT_HOST__
 
     // One permission callback for every generated request: location
     // capability (41, weather facade) and notifications at use (42).
@@ -4450,34 +4496,13 @@ __BG_SCENARIO_STEP__
     // diagnostics toggle/panel persist across refreshes. Scroll position
     // and text-field focus survive state changes now.
     private fun buildRoot() {
-        if (laghuFullscreen) {
-            // Immersive edge-to-edge (fullscreen true): bars hidden,
-            // swipe reveals transiently; no root padding/diag.
-            if (Build.VERSION.SDK_INT >= 30) {
-                window.setDecorFitsSystemWindows(false)
-                window.insetsController?.let {
-                    it.hide(android.view.WindowInsets.Type.systemBars())
-                    it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = (android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-            }
-            window.statusBarColor = 0xFF000000.toInt()
-            window.navigationBarColor = 0xFF000000.toInt()
-        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (laghuFullscreen) setBackgroundColor(0xFF000000.toInt())
             // Form factors (Phase 3.4): compact 16dp, medium 32dp,
             // expanded/TV/car 64dp side padding (overscan-safe).
             val w = resources.configuration.screenWidthDp
             val side = when { w < 600 -> dp(16); w < 840 -> dp(32); else -> dp(64) }
-            if (laghuFullscreen) setPadding(0, 0, 0, 0) else setPadding(side, dp(16), side, dp(16))
+            setPadding(side, dp(16), side, dp(16))
         }
         __THEME_ROOT__rootView = root
         val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -4488,7 +4513,6 @@ __BG_SCENARIO_STEP__
             contentDescription = "Diagnostics summary"
         }
         diagLineView = diag
-        if (laghuFullscreen) diag.visibility = android.view.View.GONE
         root.addView(diag)
         val toggle = Button(this).apply {
             text = "Diagnostics"; contentDescription = "Diagnostics"; minHeight = dp(48)
@@ -4502,18 +4526,21 @@ __BG_SCENARIO_STEP__
             refresh()
         }
         diagToggleButton = toggle
-        if (laghuFullscreen) toggle.visibility = android.view.View.GONE
         root.addView(toggle)
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         diagPanelContainer = panel
-        if (laghuFullscreen) panel.visibility = android.view.View.GONE
         root.addView(panel)
         root.viewTreeObserver.addOnDrawListener { draws++ }
         // targetSdk 36 keeps edge-to-edge enforcement (since 35): pad the root scroll view by
         // the system-bar insets so content clears status/navigation bars.
         val scroll = ScrollView(this).apply { addView(root) }
+        scroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            for ((layer, factor, shift) in sceneLayers) {
+                layer.translationY =
+                    (scrollY * factor).coerceIn(-shift.toDouble(), shift.toDouble()).toFloat()
+            }
+        }
         scroll.setOnApplyWindowInsetsListener { v, insets ->
-            if (laghuFullscreen) { v.setPadding(0, 0, 0, 0); return@setOnApplyWindowInsetsListener insets }
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -4536,20 +4563,11 @@ __BG_SCENARIO_STEP__
         val screenContainer = screenContainer ?: return
         val current = nativeCurrentScreen()
         val updatesBefore = viewUpdates
-        if (current != builtScreen && builtScreen != -1 && !screenRebuildPending) {
-            // 0.4.2 crash: screen-change teardown during touch
-            // dispatch/traversal left a null child for
-            // ViewGroup.hasChildWithZ (bugreport 23:43:47).
-            // Defer rebuild one frame; detach list adapters first.
-            screenRebuildPending = true
-            screenContainer.post { screenRebuildPending = false; builtScreen = -1; refresh() }
-            return
-        }
         if (current != builtScreen) {
-            for (lv in virtualLists) lv.adapter = null
             screenContainer.removeAllViews()
             updaters.clear()
             canvasViews.clear()
+            sceneLayers.clear()
             virtualLists.clear()
             listAdapters.clear()
 __UI_BODY__            builtScreen = current
@@ -4627,7 +4645,7 @@ pub(crate) const BRIDGE_WEATHER: &str = r#"
         if (offline) throw IOException("Simulated offline (diagnostics scenario)")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 10000; conn.readTimeout = 10000
-        conn.setRequestProperty("User-Agent", "LaghuPrototype/0.29.0")
+        conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.0")
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

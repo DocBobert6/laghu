@@ -406,6 +406,146 @@ static long long laghu_builtin_labJniWork(long long start, long long count) {{
 "#)
 }
 
+
+/// Canvas display-list emission (0.30.0): recursive so a clipped
+/// parallax `layer` emits layer/endlayer markers around its draw
+/// commands, and measured drawText (maxWidth/ellipsize/wrap/
+/// maxLines/font/fontScale/align/background) emits the `mtext`
+/// command the hosts measure with Paint (ellipsize/wrap/clip,
+/// system font scale by default, font role applied). Plain
+/// drawText keeps the legacy `text` command byte-for-byte, so
+/// existing apps' display lists are unchanged.
+pub(crate) fn emit_canvas_cmds(gen: &Gen, ctx: &CCtx, cmds: &[UiNode], out: &mut String) {
+    for cmd in cmds {
+        let arg = |n: &str| cmd.args.iter().find(|a| a.name.as_deref() == Some(n));
+        let num = |n: &str, d: &str| -> String {
+            match arg(n) {
+                Some(a) => format!("(double)({})", ctx.expr(&a.expr)),
+                None => d.to_string(),
+            }
+        };
+        let col = |n: &str, d: &str| -> String {
+            match arg(n) {
+                Some(a) => match &a.expr {
+                    Expr::Str(s) => format!("\"{}\"", c_escape(&strip_templates(s))),
+                    e => ctx.expr(e),
+                },
+                None => format!("\"{}\"", d),
+            }
+        };
+        let flag = |n: &str| -> String {
+            match arg(n) {
+                Some(a) => format!("({}) ? 1 : 0", ctx.expr(&a.expr)),
+                None => "0".into(),
+            }
+        };
+        match cmd.kind.as_str() {
+            "layer" => {
+                // Clipped parallax background layer (F1): host
+                // translates children by -scroll*parallax inside a
+                // clip of the canvas bounds; flow layout never moves.
+                let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"layer\\t%g\\t%g\\n\", {}, {});",
+                    num("parallax", "0"), num("scroll", "0"));
+                emit_canvas_cmds(gen, ctx, &cmd.children, out);
+                out.push_str("        off += snprintf(buf + off, sizeof(buf) - off, \"endlayer\\n\");\n");
+            }
+            "rect" => {
+                let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"rect\\t%g\\t%g\\t%g\\t%g\\t%s\\t%s\\t%d\\t%d\\n\", {}, {}, {}, {}, {}, {}, {}, {});",
+                    num("x", "0"), num("y", "0"), num("w", "0"), num("h", "0"),
+                    col("color", "teal"), col("color2", "navy"), flag("gradient"), flag("stroke"));
+            }
+            "circle" => {
+                let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"circle\\t%g\\t%g\\t%g\\t%s\\t%s\\t%d\\t%d\\n\", {}, {}, {}, {}, {}, {}, {});",
+                    num("cx", "0"), num("cy", "0"), num("r", "0"),
+                    col("color", "teal"), col("color2", "navy"), flag("gradient"), flag("stroke"));
+            }
+            "line" => {
+                let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"line\\t%g\\t%g\\t%g\\t%g\\t%s\\t%g\\n\", {}, {}, {}, {}, {}, {});",
+                    num("x1", "0"), num("y1", "0"), num("x2", "0"), num("y2", "0"),
+                    col("color", "white"), num("width", "2"));
+            }
+            "drawText" => {
+                let measured = ["maxWidth", "ellipsize", "wrap", "maxLines", "font",
+                                "fontScale", "align", "background", "bg"]
+                    .iter().any(|n| arg(n).is_some());
+                let text_arg = arg("text");
+                let template = matches!(text_arg.map(|a| &a.expr),
+                    Some(Expr::Str(t)) if t.contains("${"));
+                if template {
+                    out.push_str("        { char laghu_txt[512];\n");
+                    ctx.string_into("laghu_txt", "sizeof(laghu_txt)",
+                        &text_arg.unwrap().expr, out, "          ");
+                }
+                let text_expr = if template { "laghu_txt".to_string() }
+                    else { match text_arg {
+                        Some(a) => ctx.expr(&a.expr),
+                        None => "\"\"".into(),
+                    } };
+                if measured {
+                    let ellipsize = match arg("ellipsize").map(|a| &a.expr) {
+                        Some(Expr::Str(v)) => match v.as_str() {
+                            "end" => 1, "middle" => 2, "start" => 3, _ => 0,
+                        },
+                        _ => 0,
+                    };
+                    let wrap = matches!(arg("wrap").map(|a| &a.expr), Some(Expr::Bool(true)));
+                    let max_lines = match arg("maxLines").map(|a| &a.expr) {
+                        Some(Expr::Int(n)) => *n, _ => if wrap { 0 } else { 1 },
+                    };
+                    let font = match arg("font").map(|a| &a.expr) {
+                        Some(Expr::Str(v)) => v.clone(), _ => "-".into(),
+                    };
+                    // Measured canvas text follows the system font
+                    // scale by default (F2); fontScale = "none" is
+                    // the labelled fixed-size exception.
+                    let font_scale = match arg("fontScale").map(|a| &a.expr) {
+                        Some(Expr::Str(v)) if v == "none" => 0, _ => 1,
+                    };
+                    let align = match arg("align").map(|a| &a.expr) {
+                        Some(Expr::Str(v)) => match v.as_str() {
+                            "center" => 1, "end" => 2, _ => 0,
+                        },
+                        _ => 0,
+                    };
+                    let bg = match arg("background").or_else(|| arg("bg")).map(|a| &a.expr) {
+                        Some(Expr::Str(v)) => v.clone(), _ => "-".into(),
+                    };
+                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"mtext\\t%g\\t%g\\t%g\\t%s\\t%g\\t{}\\t{}\\t{}\\t{}\\t{}\\t{}\\t{}\\t%s\\n\", {}, {}, {}, {}, {}, {});",
+                        ellipsize, if wrap { 1 } else { 0 }, max_lines,
+                        font, font_scale, align, bg,
+                        num("x", "0"), num("y", "0"), num("size", "16"),
+                        col("color", "white"), num("maxWidth", "0"), text_expr);
+                } else {
+                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"text\\t%g\\t%g\\t%g\\t%s\\t%s\\n\", {}, {}, {}, {}, {});",
+                        num("x", "0"), num("y", "0"), num("size", "16"), col("color", "white"), text_expr);
+                }
+                if template { out.push_str("        }\n"); }
+            }
+            "crt" => {
+                let raw = |n: &str| -> String {
+                    match arg(n) {
+                        Some(a) => format!("({})", ctx.expr(&a.expr)),
+                        None => "0".into(),
+                    }
+                };
+                let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"crt\\t%d\\n\", ({} ? 1 : 0) + ({} ? 2 : 0) + ({} ? 4 : 0) + ({} ? 8 : 0));",
+                    raw("scanlines"), raw("aperture"), raw("vignette"), raw("curvature"));
+            }
+            "extFrame" => {
+                let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"extframe\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%d\\n\", {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {});",
+                    num("slot", "0"), num("producer", "0"),
+                    num("x", "0"), num("y", "0"), num("w", "0"), num("h", "0"),
+                    num("frameW", "640"), num("frameH", "480"),
+                    num("crop", "0"), num("scanlines", "0"),
+                    num("curvature", "0"), num("vignette", "0"),
+                    flag("continuous"));
+            }
+            _ => {}
+        }
+    }
+    let _ = gen;
+}
+
 pub(crate) fn canvas_c(gen: &Gen) -> String {
     if !gen.has_canvas() { return String::new(); }
     let mut out = String::new();
@@ -420,110 +560,7 @@ pub(crate) fn canvas_c(gen: &Gen) -> String {
             out.push_str("        off += snprintf(buf + off, sizeof(buf) - off, \"circle\\t180\\t110\\t70\\tgreen\\tgreen\\t0\\t1\\n\");\n");
             out.push_str("        off += snprintf(buf + off, sizeof(buf) - off, \"circle\\t180\\t110\\t40\\tgreen\\tgreen\\t0\\t1\\n\");\n");
         }
-        for cmd in &node.children {
-            let arg = |n: &str| cmd.args.iter().find(|a| a.name.as_deref() == Some(n));
-            let num = |n: &str, d: &str| -> String {
-                match arg(n) {
-                    Some(a) => format!("(double)({})", ctx.expr(&a.expr)),
-                    None => d.to_string(),
-                }
-            };
-            let col = |n: &str, d: &str| -> String {
-                match arg(n) {
-                    Some(a) => match &a.expr {
-                        Expr::Str(s) => format!("\"{}\"", c_escape(&strip_templates(s))),
-                        e => ctx.expr(e),
-                    },
-                    None => format!("\"{}\"", d),
-                }
-            };
-            let flag = |n: &str| -> String {
-                match arg(n) {
-                    Some(a) => format!("({}) ? 1 : 0", ctx.expr(&a.expr)),
-                    None => "0".into(),
-                }
-            };
-            match cmd.kind.as_str() {
-                "rect" => {
-                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"rect\\t%g\\t%g\\t%g\\t%g\\t%s\\t%s\\t%d\\t%d\\n\", {}, {}, {}, {}, {}, {}, {}, {});",
-                        num("x", "0"), num("y", "0"), num("w", "0"), num("h", "0"),
-                        col("color", "teal"), col("color2", "navy"), flag("gradient"), flag("stroke"));
-                }
-                "circle" => {
-                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"circle\\t%g\\t%g\\t%g\\t%s\\t%s\\t%d\\t%d\\n\", {}, {}, {}, {}, {}, {}, {});",
-                        num("cx", "0"), num("cy", "0"), num("r", "0"),
-                        col("color", "teal"), col("color2", "navy"), flag("gradient"), flag("stroke"));
-                }
-                "line" => {
-                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"line\\t%g\\t%g\\t%g\\t%g\\t%s\\t%g\\n\", {}, {}, {}, {}, {}, {});",
-                        num("x1", "0"), num("y1", "0"), num("x2", "0"), num("y2", "0"),
-                        col("color", "white"), num("width", "2"));
-                }
-                "drawText" => {
-                    // Materialize template text first; plain text passes through.
-                    let text_expr = match arg("text") {
-                        Some(a) => {
-                            if let Expr::Str(s) = &a.expr {
-                                if s.contains("${") {
-                                    out.push_str("        { char laghu_txt[512];\n");
-                                    ctx.string_into("laghu_txt", "sizeof(laghu_txt)", &a.expr, &mut out, "          ");
-                                    let _ = writeln!(out, "          off += snprintf(buf + off, sizeof(buf) - off, \"text\\t%g\\t%g\\t%g\\t%s\\t%s\\n\", {}, {}, {}, {}, laghu_txt); }}",
-                                        num("x", "0"), num("y", "0"), num("size", "16"), col("color", "white"));
-                                    continue;
-                                }
-                            }
-                            ctx.expr(&a.expr)
-                        }
-                        None => "\"\"".into(),
-                    };
-                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"text\\t%g\\t%g\\t%g\\t%s\\t%s\\n\", {}, {}, {}, {}, {});",
-                        num("x", "0"), num("y", "0"), num("size", "16"), col("color", "white"), text_expr);
-                }
-                "crt" => {
-                    // 0.25.4 toggle no-op fix: flag() returns
-                    // "(expr) ? 1 : 0"; wrapping it again as
-                    // "({} ? 2 : 0)" parsed as expr?1:(0?2:0), so
-                    // every toggle contributed 1 (a count, not bits)
-                    // and shader bits never matched the toggles.
-                    // Emit raw expressions with explicit bit weights.
-                    let raw = |n: &str| -> String {
-                        match arg(n) {
-                            Some(a) => format!("({})", ctx.expr(&a.expr)),
-                            None => "0".into(),
-                        }
-                    };
-                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"crt\\t%d\\n\", ({} ? 1 : 0) + ({} ? 2 : 0) + ({} ? 4 : 0) + ({} ? 8 : 0));",
-                        raw("scanlines"), raw("aperture"), raw("vignette"), raw("curvature"));
-                }
-                "image" => {
-                    // Canvas image (1.2b): flat app asset drawn as a
-                    // textured quad; asset name is a plain string
-                    // value (state may select the plate), geometry
-                    // logical canvas coordinates.
-                    let asset = match arg("asset") {
-                        Some(a) => ctx.expr(&a.expr),
-                        None => "\"\"".into(),
-                    };
-                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"image\\t%g\\t%g\\t%g\\t%g\\t%s\\n\", {}, {}, {}, {}, {});",
-                        num("x", "0"), num("y", "0"), num("w", "0"), num("h", "0"), asset);
-                }
-                "extFrame" => {
-                    // External-frame slot (seam 0.1): plain values
-                    // only; the host owns the OES texture, the
-                    // SurfaceTexture and the producer glue. Params
-                    // are clamped host-side (crop 0..0.9, picture
-                    // parameters 0..1).
-                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"extframe\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%g\\t%d\\n\", {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {});",
-                        num("slot", "0"), num("producer", "0"),
-                        num("x", "0"), num("y", "0"), num("w", "0"), num("h", "0"),
-                        num("frameW", "640"), num("frameH", "480"),
-                        num("crop", "0"), num("scanlines", "0"),
-                        num("curvature", "0"), num("vignette", "0"),
-                        flag("continuous"));
-                }
-                _ => {}
-            }
-        }
+        emit_canvas_cmds(gen, &ctx, &node.children, &mut out);
         out.push_str("        (void)off;\n    } break;\n");
     }
     out.push_str("    default: break;\n    }\n    return buf;\n}\n");
@@ -1005,28 +1042,54 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
         // placeholder return is replaced in state when the host slot
         // delivers into the declared field. Apps with no facade
         // declaration (hello, weather) generate none of this.
-        for (name, params, ret, into, _effects, _permission) in &gen.facades {
-            let ps: Vec<String> = params.iter()
-                .map(|prm| format!("{} {}", c_type(cat_of_type(&prm.ty)), prm.name)).collect();
+        for (name, params, ret, into, _effects, _permission, requires) in &gen.facades {
+            // Typed seams (0.30.0): a record parameter flattens to
+            // its fields in declared order (call site expands the
+            // record value once); requires state fields append as
+            // extra typed queue fields after the declared params.
+            // Scalar-only facades generate exactly the old shape.
+            let mut flat: Vec<(String, Cat)> = Vec::new();
+            for prm in params {
+                if let Some(rfs) = gen.record_fields(&prm.ty.name) {
+                    for rf in rfs {
+                        flat.push((format!("{}_{}", prm.name, rf.name), cat_of_type(&rf.ty)));
+                    }
+                } else {
+                    flat.push((prm.name.clone(), cat_of_type(&prm.ty)));
+                }
+            }
+            for req in requires {
+                flat.push((format!("laghu_req_{}", req), gen.field_cat(req)));
+            }
+            let ps: Vec<String> = flat.iter()
+                .map(|(n, c)| format!("{} {}", c_type(*c), n)).collect();
             let ret_cat = ret.as_ref().map(cat_of_type).unwrap_or(Cat::Unit);
+            let ret_record = ret.as_ref().filter(|r| gen.record_fields(&r.name).is_some());
+            if let Some(r) = ret_record {
+                let _ = writeln!(out, "typedef struct {} {};", r.name, r.name);
+            }
+            let ret_c = match ret_record {
+                Some(r) => format!("{}*", r.name),
+                None => c_type(ret_cat).to_string(),
+            };
             let _ = writeln!(out, "// facade {} -> {} (host slot LaghuFacade.{})",
                 name, into.as_deref().unwrap_or("no delivery field"), name);
             let _ = writeln!(out, "static {} laghu_facade_{}({}) {{",
-                c_type(ret_cat), name, if ps.is_empty() { "void".into() } else { ps.join(", ") });
+                ret_c, name, if ps.is_empty() { "void".into() } else { ps.join(", ") });
             let _ = writeln!(out, "    laghu_pending_put_escaped(\"facade:{}\");", name);
-            for prm in params {
+            for (pname, pcat) in &flat {
                 out.push_str("    laghu_pending_putc('\\t');\n");
-                match cat_of_type(&prm.ty) {
-                    Cat::Str => { let _ = writeln!(out, "    laghu_pending_put_escaped({} ? {} : \"\");", prm.name, prm.name); }
-                    Cat::Bool => { let _ = writeln!(out, "    laghu_pending_put_escaped({} ? \"true\" : \"false\");", prm.name); }
+                match pcat {
+                    Cat::Str => { let _ = writeln!(out, "    laghu_pending_put_escaped({} ? {} : \"\");", pname, pname); }
+                    Cat::Bool => { let _ = writeln!(out, "    laghu_pending_put_escaped({} ? \"true\" : \"false\");", pname); }
                     Cat::Float => {
                         out.push_str("    { char laghu_facade_buf[64];\n");
-                        let _ = writeln!(out, "      snprintf(laghu_facade_buf, sizeof(laghu_facade_buf), \"%g\", {});", prm.name);
+                        let _ = writeln!(out, "      snprintf(laghu_facade_buf, sizeof(laghu_facade_buf), \"%g\", {});", pname);
                         out.push_str("      laghu_pending_put_escaped(laghu_facade_buf); }\n");
                     }
                     _ => {
                         out.push_str("    { char laghu_facade_buf[64];\n");
-                        let _ = writeln!(out, "      snprintf(laghu_facade_buf, sizeof(laghu_facade_buf), \"%lld\", (long long){});", prm.name);
+                        let _ = writeln!(out, "      snprintf(laghu_facade_buf, sizeof(laghu_facade_buf), \"%lld\", (long long){});", pname);
                         out.push_str("      laghu_pending_put_escaped(laghu_facade_buf); }\n");
                     }
                 }
@@ -1035,7 +1098,7 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
             match ret_cat {
                 Cat::Str => out.push_str("    return \"\"; /* placeholder: host delivers into the into field */\n"),
                 Cat::Unit => {}
-                Cat::Float => out.push_str("    return 0; /* placeholder: host delivers into the into field */\n"),
+                Cat::Other => out.push_str("    return NULL; /* placeholder: host delivers typed result fields into state */\n"),
                 _ => out.push_str("    return 0; /* placeholder: host delivers into the into field */\n"),
             }
             out.push_str("}\n");
@@ -1080,8 +1143,6 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
     out.push_str("static long long laghu_builtin_epochLocalDay(long long epochMs) { int ok = 0; long long v = laghu_time_call(\"epochLocalDay\", \"(J)J\", epochMs, 0, 0, 1, &ok); if (ok) return v; time_t t = (time_t)(epochMs / 1000); struct tm tmv; localtime_r(&t, &tmv); return laghu_civil_days(tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday); }\n");
     out.push_str("static long long laghu_builtin_epochLocalMinute(long long epochMs) { int ok = 0; long long v = laghu_time_call(\"epochLocalMinute\", \"(J)J\", epochMs, 0, 0, 1, &ok); if (ok) return v; time_t t = (time_t)(epochMs / 1000); struct tm tmv; localtime_r(&t, &tmv); return tmv.tm_hour * 60 + tmv.tm_min; }\n");
     out.push_str("static int laghu_builtin_containsText(const char* hay, const char* needle) { if (!needle || !needle[0]) return 1; if (!hay) return 0; size_t nl = strlen(needle); for (const char* h = hay; *h; h++) { size_t i = 0; while (i < nl && h[i] && tolower((unsigned char)h[i]) == tolower((unsigned char)needle[i])) i++; if (i == nl) return 1; } return 0; }\n");
-    out.push_str("static const char* laghu_builtin_fieldText(const char* text, const char* key) { static _Thread_local char buf[512]; buf[0] = 0; if (!text || !key || !key[0]) return buf; size_t kl = strlen(key); for (const char* p = text; *p; p++) { if ((p == text || p[-1] == ' ' || p[-1] == '\\n') && strncmp(p, key, kl) == 0 && p[kl] == '=') { const char* v = p + kl + 1; size_t o = 0; while (v[o] && v[o] != ' ' && v[o] != '\\n' && o < sizeof(buf) - 1) { buf[o] = v[o]; o++; } buf[o] = 0; size_t r = 0, w = 0; while (buf[r]) { if (buf[r] == '%' && isxdigit((unsigned char)buf[r+1]) && isxdigit((unsigned char)buf[r+2])) { char hx[3] = {buf[r+1], buf[r+2], 0}; buf[w++] = (char)strtol(hx, NULL, 16); r += 3; } else { buf[w++] = buf[r++]; } } buf[w] = 0; return buf; } } return buf; }\n");
-    out.push_str("static long long laghu_builtin_fieldInt(const char* text, const char* key) { if (!text || !key || !key[0]) return 0; size_t kl = strlen(key); for (const char* p = text; *p; p++) { if ((p == text || p[-1] == ' ' || p[-1] == '\\n') && strncmp(p, key, kl) == 0 && p[kl] == '=') return strtoll(p + kl + 1, NULL, 10); } return 0; }\n");
     // createFile content parameter (0.12.1): the Laghu string is the
     // exact file content the host writes via SAF (previously a
     // host-generated payload). saveToDownloads(name, mime, content)
@@ -1569,7 +1630,7 @@ static void laghu_unescape_inplace(char* s) {
     let _ = writeln!(out, "static const char* laghu_builtin_labSchema(void) {{ return DYN_STATE_SCHEMA; }}");
     let facade_decls = if gen.has_facades() {
         format!(" facades={} facadeNames={}", gen.facades.len(),
-            gen.facades.iter().map(|(n, _, _, _, _, _)| n.as_str()).collect::<Vec<_>>().join(","))
+            gen.facades.iter().map(|(n, _, _, _, _, _, _)| n.as_str()).collect::<Vec<_>>().join(","))
     } else { String::new() };
     let library_decls = if gen.uses_intrinsic("pickLibraryFolder") || gen.uses_intrinsic("launchAtomic") {
         " library=declared atomicLaunch=explicit-component coverCacheMb=16 extensions=gba,gb,gbc,zip,7z romBytesRead=0"
@@ -1603,7 +1664,7 @@ static void laghu_unescape_inplace(char* s) {
     let field_names: Vec<String> = gen.fields.iter()
         .map(|f| format!("\"{}\"", c_escape(&f.name))).collect();
     let field_types: Vec<String> = gen.fields.iter()
-        .map(|f| format!("\"{}{}\"", c_escape(&schema_type_render(gen, &f.ty)), if f.transient { "!" } else { "" })).collect();
+        .map(|f| format!("\"{}\"", c_escape(&schema_type_render(gen, &f.ty)))).collect();
     let screen_names: Vec<String> = gen.screens.iter()
         .map(|(n, _, _)| format!("\"{}\"", c_escape(n))).collect();
     let _ = writeln!(out, "static const char* laghu_schema_field_names[] = {{ {} }};",
@@ -1763,6 +1824,14 @@ static void laghu_unescape_inplace(char* s) {
         let _ = writeln!(out, "JNIEXPORT void JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)env; (void)thiz; LAGHU_JNI_GUARD;", jni(&format!("nativeEvent{}", i)));
         let caps: BTreeSet<String> = gen.screens.iter().flat_map(|(_, ps, _)| ps.iter()).filter(|p| p.kind == ParamKind::Cap).map(|p| p.name.clone()).collect();
         let mut ctx = CCtx { gen, state_var: None, locals: HashMap::new(), caps, in_task: false, spawn_seq: 0, record_locals: HashMap::new(), ret_record: None, phase4: Default::default() };
+        if btn.kind == "switch" && btn.handler.is_empty() {
+            // Declared switch primitive (0.30.0): bind alone
+            // auto-toggles the Bool state field; a handler, when
+            // present, owns the transition as before.
+            if let Some(f) = ui_state_field(btn, "bind") {
+                let _ = writeln!(out, "    g_state.{} = !g_state.{};", f, f);
+            }
+        }
         ctx.stmts(&btn.handler, &mut out, "    ");
         out.push_str("}\n");
     }
@@ -1834,14 +1903,6 @@ static void laghu_unescape_inplace(char* s) {
             let _ = writeln!(out, "JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeMarkLibraryPlayed(JNIEnv* env, jobject thiz, jstring uri, jlong epochDay) {{ (void)thiz; LAGHU_JNI_GUARD; static char laghu_mp[256]; const char* s = (*env)->GetStringUTFChars(env, uri, NULL); int found = 0; if (s) {{ for (int i = 0; i < g_state.games.len; i++) {{ {elem}* g = {pv}_get(&g_state.games, i); if (!strcmp(laghu_str_cstr(g->uri), s)) {{ {elem}* c = {rf}_clone(g); c->lastPlayedDay = (long long)epochDay; c->playCount = g->playCount + 1; {pv}_set(&g_state.games, i, c); found = 1; break; }} }} (*env)->ReleaseStringUTFChars(env, uri, s); }} snprintf(laghu_mp, sizeof(laghu_mp), \"markedPlayed=%s epochDay=%lld\", found ? \"true\" : \"false\", (long long)epochDay); return (*env)->NewStringUTF(env, laghu_mp); }}", elem = elem, pv = pv, rf = rf);
         }
     }
-    // SAF catalogue import (Channel 3L bundle 1.1): scan lines
-    // title\x1fkind\x1furi\x1fsizeKb, classified metadata only.
-    // favourite/playCount/resumeMs preserved by URI across
-    // rescans; kind strings interned like library systems.
-    if let Some(elem) = gen.catalogue_elem() {
-        let pv = pv_fn(&elem); let rf = rec_fn(&elem);
-        let _ = writeln!(out, "JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeImportCatalogue(JNIEnv* env, jobject thiz, jstring cat) {{ (void)thiz; LAGHU_JNI_GUARD; static char laghu_imp[512]; const char* s = (*env)->GetStringUTFChars(env, cat, NULL); if (!s) {{ snprintf(laghu_imp, sizeof(laghu_imp), \"FAIL catalogueImport null catalogue\"); return (*env)->NewStringUTF(env, laghu_imp); }} char* buf = (char*)laghu_xmalloc(strlen(s) + 1); strcpy(buf, s); (*env)->ReleaseStringUTFChars(env, cat, s); int cap = 16, n = 0; {elem}** items = ({elem}**)laghu_xmalloc(sizeof({elem}*) * (size_t)cap); LaghuStr* interned[64]; int n_interned = 0; long long shared_kinds = 0; char* p = buf; while (*p) {{ char* line_end = strchr(p, '\\n'); if (line_end) *line_end = 0; if (p[0]) {{ char* f[4]; int nf = 0; char* q = p; f[nf++] = q; while (*q && nf < 4) {{ if (*q == '\\x1f') {{ *q = 0; f[nf++] = q + 1; }} q++; }} if (nf == 4) {{ long long fav = 0, plays = 0, resume = 0; for (int i = 0; i < g_state.catalogue.len; i++) {{ {elem}* old = {pv}_get(&g_state.catalogue, i); if (!strcmp(laghu_str_cstr(old->uri), f[2])) {{ fav = old->favourite; plays = old->playCount; resume = old->resumeMs; break; }} }} {elem}* rec = {rf}_new(f[0], f[1], f[2], strtoll(f[3], NULL, 10), (int)fav, plays, resume); LaghuStr* kd = NULL; for (int i = 0; i < n_interned; i++) if (!strcmp(laghu_str_cstr(interned[i]), f[1])) {{ kd = interned[i]; break; }} if (!kd && n_interned < 64) {{ kd = laghu_str_retain(rec->kind); interned[n_interned++] = kd; }} if (kd && kd != rec->kind) {{ laghu_str_release(rec->kind); rec->kind = laghu_str_retain(kd); shared_kinds++; }} if (n == cap) {{ cap *= 2; items = ({elem}**)laghu_xrealloc(items, sizeof({elem}*) * (size_t)cap); }} items[n++] = rec; }} }} if (!line_end) break; p = line_end + 1; }} {pv}_release(&g_state.catalogue); g_state.catalogue = {pv}_bulk(items, n); for (int i = 0; i < n_interned; i++) laghu_str_release(interned[i]); free(buf); snprintf(laghu_imp, sizeof(laghu_imp), \"catalogueImported=%d internedKinds=%d sharedKindStrings=%lld preservedByUri=true contentBytesRead=0\", n, n_interned, shared_kinds); return (*env)->NewStringUTF(env, laghu_imp); }}", elem = elem, pv = pv, rf = rf);
-    }
     if gen.uses_intrinsic("labEffectTable") {
         out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeLabEffectTable(JNIEnv* env, jobject thiz) { (void)thiz; LAGHU_JNI_GUARD; return (*env)->NewStringUTF(env, laghu_builtin_labEffectTable()); }\n");
     }
@@ -1894,12 +1955,6 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    laghu_buf_puts(&b, DYN_STATE_SCHEMA); laghu_buf_putc(&b, '\\n');\n");
     out.push_str("    laghu_buf_puts(&b, LAGHU_SCHEMA_DESCRIPTOR); laghu_buf_putc(&b, '\\n');\n");
     for f in &gen.fields {
-        if f.transient {
-            // Transient field (slice 1.0): empty value line keeps
-            // descriptor order aligned; value never persisted.
-            let _ = writeln!(out, "    /* transient {}: not persisted */ laghu_buf_putc(&b, '\\n');", f.name);
-            continue;
-        }
         match cat_of_type(&f.ty) {
             // 0.24.0: plain String fields are escaped like record
             // string fields. Raw newline-delimited strings let a
@@ -1964,7 +2019,7 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    if (out_len) *out_len = b.len;\n    return b.buf;\n}\n");
     out.push_str("static int laghu_serialize_into(char* buf, size_t cap) {\n    size_t n = 0; char* all = laghu_serialize_alloc(&n);\n    size_t c = cap > 0 ? (n < cap - 1 ? n : cap - 1) : 0;\n    if (c) memcpy(buf, all, c);\n    if (cap) buf[c] = 0;\n    free(all);\n    return (int)n;\n}\n");
     if gen.dev_reload {
-        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.29.0\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
+        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.30.0\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
     }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeSerialize(JNIEnv* env, jobject thiz) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    char* buf = laghu_serialize_alloc(NULL);\n    jstring r = (*env)->NewStringUTF(env, buf);\n    free(buf);\n    return r;\n}\n");
     out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_current_screen(); }\n");
@@ -1984,11 +2039,6 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("static void laghu_restore_field(int laghu_field_idx, char* line) {\n    switch (laghu_field_idx) {\n");
     for (fi, f) in gen.fields.iter().enumerate() {
         let _ = writeln!(out, "    case {}: {{", fi);
-        if f.transient {
-            let _ = writeln!(out, "        /* transient {}: restore keeps default */ (void)line; break;", f.name);
-            out.push_str("    }\n");
-            continue;
-        }
         match cat_of_type(&f.ty) {
             Cat::Str => { let _ = writeln!(out, "        laghu_unescape_inplace(line); laghu_str_copy(g_state.{}, sizeof(g_state.{}), line);", f.name, f.name); }
             Cat::Int => { let _ = writeln!(out, "        g_state.{} = strtoll(line, NULL, 10);", f.name); }

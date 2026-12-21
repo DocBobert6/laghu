@@ -17,7 +17,7 @@ Declarations, any order: `app "Name" package "app.example.name" version "1.0.0" 
 `record Name { ... }`, `enum Name { A, B }`, `fun`, `draw fun`,
 `task`, `screen Name(state: S) { ... }`, `background name every 3h { ... }`,
 `widget Name label "Picker label" { text(...) ... }` (multiple widgets allowed, label optional), `notification name { channel = "x", name = "Y" }`, `tick every 1s { onTick(state) }` (foreground only: runs while resumed, stops on pause, never wakes the device; one per app, E3905; sub-second `tick every 100ms when <boolField> { ... }` runs fast only while that Bool state field is true, else 1s heartbeat),
-`shareTarget { mime = "text/plain", field = "sharedText" }`, `transient` state field prefix (resets to default on launch/restore, empty wire line, descriptor `!` marker; record fields E3907), `fun onBack(inout state: S)` (Laghu-owned root Back policy: declared = Back always consumed, never exits; wrong shape E3907), `fun onPause(inout state: S)` (background hook: Activity.onPause calls it, drains facade queue, calls again to commit, drains, persists; wrong shape E3907), `orientation "sensorLandscape"` (manifest screenOrientation lock; landscape/sensorPortrait/portrait also; other values E3907; canvas view height fits landscape short axis), `fullscreen true` (immersive edge-to-edge, bars hidden, no root padding/diag, canvas fills short axis; pad header endXMilli/endYMilli for tap hotspots),
+`shareTarget { mime = "text/plain", field = "sharedText" }`,
 `deepLink "scheme://host/path" -> Screen`, `channel name capacity 16`,
 `pool name capacity 64`, `wakeLock { justification = "...", timeout = 10m }`,
 `allowCleartext "reason"`, `theme = "material"`, `facade fun ...`, `extern "C" fun ... source "f.c"`.
@@ -133,33 +133,8 @@ own GLES pipeline), `engineView(label = "...", height = 520)`
 `imagePlaceholder(label = "...")`,
 `slider(label = "...", bind = state.<F64>, min = 0, max = 1)`
 (SeekBar bound to an F64 field; drag writes + refreshes live,
-persist on stop; label required E1001). `pad(label = "...", height = 200,
-bind = state.<String>) { handler }` (batched multi-touch stream:
-one batch per MotionEvent incl. historical samples hist=1; host
-writes batch into bound field, runs handler, clears field before
-any persist — transient pointer state never persisted, motion
-batches never write state file, gesture end (ended=1/cancelled=1)
-drains facade + persists once; header tokens batch=/phase=/pointers=/
-maxPointers=/samples=/hist=/pinchMilli=/spanMilli=/dragDxMilli=/
-dragDyMilli=/travelMilli=/gestureMs=/ended=/cancelled=/t= in
-milli-units, sample lines s id=/phase=down|move|up|cancel/x=/y=/
-p=/sz=/t=/hist= normalised 0..1000; host geometry summary only,
-no thresholds; ended drag measured to lifting pointer final
-position, dragDy normalised to pad height; derived gestures pure Laghu via fieldInt(text, key) -> Int
-(first key=<int> token) and fieldText(text, key) -> String
-(percent-decoded string token, 511-byte bound, read once per
-statement); cancel clears all pointers;
-label E1001, gesture actions need button alternatives; overlay = true = transparent pad pulled up over preceding canvas;
-facade pointerStats() -> String exact shape reports batches/
-samples/draws/activePointers — draws move only on touch, idle
-proof; ceilings: scaled-int encoding not typed samples,
-pressure/size device-reported, pad facade requests drain at
-gesture end). `hostui(label = "...", bind = state.batch) { handler }` overlays glue `<package>.HostUiView` Canvas panels over preceding canvas; view sends command batches into bound field, Laghu pushes snapshots via facade; absent glue labelled plain view. Canvas draw commands
-also include `image(asset = "plate.webp", x = 0, y = 0, w = 360,
-h = 203)` (flat app asset textured quad, asset string may come
-from state, texture RGB sampled; decode failure draws nothing) and
-`canvas(..., cover = true)` cover-scales the logical box
-(edges crop, never stretched). Also `extFrame(slot = 0, producer = state.producer,
+persist on stop; label required E1001). Canvas draw commands
+also include `extFrame(slot = 0, producer = state.producer,
 x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480,
 crop = state.crop, scanlines = state.scan, curvature =
 state.curv, vignette = state.vig, continuous = state.continuous)`:
@@ -241,7 +216,7 @@ by vendoredCapKb. Facade:
 exist and match return type String/Int/Bool/F64/Unit (E2303);
 result delivers into the field, call returns a placeholder (no
 synchronous return). Known template names extStats/safCmd/
-safProgress/pointerStats/labDeviceInfo/labVibrate/browser* run the host
+safProgress/labDeviceInfo/labVibrate/browser* run the host
 template; every other facade name
 dispatches to app glue: object `LaghuAppFacade` in the app
 package (custom `android/*.kt`) with typed
@@ -270,13 +245,7 @@ scan/hash fails labelled revokedGrant with the re-grant path),
 `status`. The persistable tree grant is the capability — no
 storage permission. Long ops run on the host executor; status
 and progress (0..100, -1 idle/unknown) are poll-only, no push
-events. Catalogue import: declaring `catalogue: List<Entry>`
-(Entry exactly {title/kind/uri: String, sizeKb: Int,
-favourite: Bool, playCount/resumeMs: Int}, E3908 otherwise)
-makes scan import classified metadata into Laghu state,
-preserving favourite/playCount/resumeMs by URI, calling
-onCatalogue(inout state) if declared; no catalogue field =
-host-side only. File bytes never enter Laghu state; only scalar
+events. File bytes never enter Laghu state; only scalar
 status/progress fields. Pinned app dependencies:
 `android/deps.txt` beside the .laghu file, one per line
 `group:artifact:version aar|jar <bytes> sha256=<64 hex>` (# comments
@@ -404,3 +373,21 @@ facade delivery into fields, dictionary-fallback generics,
 exact Set/Map shapes above, one background/Int-channel per
 app, no exact alarms, no background GPS. Android-only: no
 cross-platform, server, launcher, or accessibility-service use.
+
+## 0.30.0 UI and seams
+
+scene(label,height,parallax){ background{ layer(parallax,scroll){...} }
+column{...} } clipped background only; parallax on flow = E4001.
+drawText(...,maxWidth,ellipsize="end",wrap=true,maxLines,font="display",
+fontScale="system") measured/clipped; text(...,font,maxLines,ellipsize).
+font display { family="sans-serif", weight=700, axes="opsz=32,WONK=0",
+features="tnum", tabular=true, opsz=32 } per role (E4003).
+event padInput: PadEvent into pad (typed record fields padButton etc,
+host LaghuEvents.emitPadInput, zero idle, no activity = false dropped).
+facade fun play(cmd: PlayCommand) -> PlayResult into play requires resumeMs
+effects [io] typed record seam, required state captured (E4006).
+switch(label,bind=state.enabled); sheet/dialog(label,open=state.show){...}.
+contrast name { foreground="#FFFFFF", background="#0A192F", min=4.5,
+waiver="reason" } WCAG floor, waiver labelled (E4008).
+deps.txt roots resolve transitives into pinned deps.lock (sha256);
+build.sh --check-signing a.apk b.apk proves install-over identity.
