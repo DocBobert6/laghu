@@ -145,8 +145,10 @@ dragDyMilli=/travelMilli=/gestureMs=/ended=/cancelled=/t= in
 milli-units, sample lines s id=/phase=down|move|up|cancel/x=/y=/
 p=/sz=/t=/hist= normalised 0..1000; host geometry summary only,
 no thresholds; ended drag measured to lifting pointer final
-position, dragDy normalised to pad height; derived gestures pure Laghu via fieldInt(text,
-key) -> Int first key=<int> token; cancel clears all pointers;
+position, dragDy normalised to pad height; derived gestures pure Laghu via fieldInt(text, key) -> Int
+(first key=<int> token) and fieldText(text, key) -> String
+(percent-decoded string token, 511-byte bound, read once per
+statement); cancel clears all pointers;
 label E1001, gesture actions need button alternatives; overlay = true = transparent pad pulled up over preceding canvas;
 facade pointerStats() -> String exact shape reports batches/
 samples/draws/activePointers — draws move only on touch, idle

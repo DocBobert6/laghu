@@ -162,41 +162,39 @@ class ExtFrameGlue : LaghuExtFrameProducer {
             // immediately (the old per-cell drawRect loop was
             // ~8.5k rects/frame and could leave the previous
             // producer's frame up while it ground through).
-            // Era snow matching original BedroomRenderer uMode=2:
-            // 320x240 cells, fine+coarse hash mix 0.35, faint
-            // colour speckle, gain 0.62, slow rolling bar. The
-            // ~380ms burst is the same snow (original timing),
-            // not binary noise; CH OSD is Laghu drawText.
             val nw = 320
             val nh = 240
             val bmp = android.graphics.Bitmap.createBitmap(nw, nh, android.graphics.Bitmap.Config.ARGB_8888)
             val pixels = IntArray(nw * nh)
-            val coarse = FloatArray((nw / 2) * (nh / 2))
             val startMs = System.currentTimeMillis()
             while (patternRunning) {
                 val t0 = System.nanoTime()
                 var canvas: Canvas? = null
                 try {
-                    val tSec = (System.currentTimeMillis() - startMs) / 1000.0
-                    for (i in coarse.indices) coarse[i] = rnd.nextFloat()
+                    val burst = System.currentTimeMillis() - startMs < 380L
+                    // Era snow (original BedroomRenderer uMode=2
+                    // adapted): fine grain mixed 0.35 with coarse
+                    // blocks, gain 0.62, slow rolling bar.
+                    val rollY = ((System.currentTimeMillis() / 28L) % nh).toInt()
                     for (y in 0 until nh) {
-                        val rollPhase = (y.toDouble() / nh - tSec * 0.07) % 1.0
-                        val rollDist = kotlin.math.abs((if (rollPhase < 0) rollPhase + 1.0 else rollPhase) - 0.5)
-                        val roll = 0.82 + 0.30 * maxOf(0.0, minOf(1.0, (0.25 - rollDist) / 0.25))
+                        val bar = if (kotlin.math.abs(y - rollY) < 14) 26 else 0
                         for (x in 0 until nw) {
-                            val n = rnd.nextFloat()
-                            val n2 = coarse[(y / 2) * (nw / 2) + (x / 2)]
-                            val snow = (n * 0.65 + n2 * 0.35) * 0.62 * roll
-                            val r = (snow * (0.92 + 0.16 * rnd.nextFloat()) * 255).toInt().coerceIn(0, 255)
-                            val g = (snow * 255).toInt().coerceIn(0, 255)
-                            val b = (snow * (0.92 + 0.16 * rnd.nextFloat()) * 255).toInt().coerceIn(0, 255)
-                            pixels[y * nw + x] = Color.rgb(r, g, b)
+                            val fine = rnd.nextInt(256)
+                            val coarse = ((x / 4 + y / 4 * 80) * 1103515245 +
+                                (System.currentTimeMillis() / 90L).toInt() * 12345) ushr 16 and 0xFF
+                            var v = ((fine * 0.65f + coarse * 0.35f) * 0.62f).toInt() + bar
+                            if (burst) v = if (rnd.nextBoolean()) 235 else 15
+                            if (rnd.nextInt(400) == 0) v = 255
+                            v = v.coerceIn(0, 255)
+                            pixels[y * nw + x] = Color.rgb(v, v, v)
                         }
                     }
                     bmp.setPixels(pixels, 0, nw, 0, 0, nw, nh)
                     canvas = surface.lockCanvas(null)
                     if (canvas != null) {
                         canvas.drawBitmap(bmp, null, android.graphics.Rect(0, 0, canvas.width, canvas.height), paint)
+                        // No burst text: green OSD is host-drawn
+                        // (GreenOsdView), never baked into snow.
                     }
                 } catch (e: Throwable) {
                     if (patternRunning) {
@@ -214,7 +212,7 @@ class ExtFrameGlue : LaghuExtFrameProducer {
                     }
                 }
                 val elapsedMs = (System.nanoTime() - t0) / 1000000L
-                val sleepMs = 16L - elapsedMs
+                val sleepMs = 33L - elapsedMs
                 if (sleepMs > 0) {
                     try {
                         Thread.sleep(sleepMs)
@@ -243,7 +241,12 @@ class ExtFrameGlue : LaghuExtFrameProducer {
 // PARTIAL stub.
 object LaghuAppFacade {
     fun mediaCmd(context: Context, cmd: String): String {
-        if (cmd.startsWith("ui|")) { HybridUi.update(cmd); return "ui snapshot received" }
+        // Hybrid face (0.6.0): Laghu pushes ui| snapshots
+        // through mediaCmd; route to the ported original UI.
+        if (cmd.startsWith("ui|")) {
+            HybridUi.update(cmd)
+            return "ui snapshot delivered"
+        }
         return Media3Controller.command(context, cmd)
     }
 
@@ -414,6 +417,28 @@ object Media3Controller {
                     } else {
                         player?.seekTo(ms)
                         positionSnapshotMs = ms
+                    }
+                }
+                "seekrel" -> {
+                    // Relative skip (0.6.0 video OSD): Laghu
+                    // captures resume first (cmd 46), glue only
+                    // moves the player.
+                    val delta = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                    val pending = pendingLoad
+                    if (pending != null) {
+                        val pp = pending.split("|").toMutableList()
+                        if (pp.size >= 4) {
+                            val cur = pp[2].toLongOrNull() ?: 0L
+                            pp[2] = (cur + delta).coerceAtLeast(0L).toString()
+                            pendingLoad = pp.joinToString("|")
+                        }
+                    } else {
+                        player?.let { p ->
+                            val target = (p.currentPosition + delta)
+                                .coerceAtLeast(0L)
+                            p.seekTo(target)
+                            positionSnapshotMs = target
+                        }
                     }
                 }
                 "status" -> Unit

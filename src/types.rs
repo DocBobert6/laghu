@@ -449,6 +449,7 @@ pub(crate) fn intrinsic_sig(name: &str) -> Option<(&'static [&'static str], &'st
         "launchAtomic" => (&["String", "String"], "String"),
         "containsText" => (&["String", "String"], "Bool"),
         "fieldInt" => (&["String", "String"], "Int"),
+        "fieldText" => (&["String", "String"], "String"),
         "currentLocation" => (&["Cap:Location"], "String"),
         "notify" => (&["String", "String"], "String"),
         "createFile" | "saveToDownloads" => (&["String", "String", "String"], "String"),

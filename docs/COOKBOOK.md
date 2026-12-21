@@ -1612,7 +1612,13 @@ active set by then), so `ended=1` carries the full swipe
 displacement; dragDy is normalised to pad height, dragDx
 and travel to pad width. Derived gestures are pure Laghu over the header via
 the `fieldInt(text, key) -> Int` intrinsic (first `key=<int>`
-token, 0 when absent; pure, no effects):
+token, 0 when absent; pure, no effects). Its string sibling
+`fieldText(text, key) -> String` reads the first `key=<value>`
+token (value ends at space/newline, empty when absent) and
+percent-decodes it, so a host overlay can send dialog text
+(`text=My%20Playlist`) through the same batch field; the
+result is a bounded 511-byte buffer, so read it once per
+statement and assign it before the next `fieldText` call:
 
 ```laghu
 state S {

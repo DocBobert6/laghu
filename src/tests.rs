@@ -2614,8 +2614,8 @@ fn orientation_decl_locks_landscape_and_canvas_fits() {
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("orientation \"sensorLandscape\""),
         "channel3l must declare sensorLandscape");
-    assert!(app.contains("version \"0.5.0\" code 14"),
-        "channel3l must be 0.4.3/code13");
+    assert!(app.contains("version \"0.6.0\" code 15"),
+        "channel3l must be 0.6.0/code15");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 
@@ -2637,14 +2637,14 @@ fn canvas_image_and_pad_overlay_surface() {
     assert!(kt.contains("flush(2, texId)"), "image draw must use RGB texture mode");
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("bedroom-plate.webp") && app.contains("basement-den-plate.webp"), "both plates");
-    assert!(app.contains("overlay = true"), "pad overlaid on tube");
+    assert!(!app.contains("pad(label"), "0.6.0 rollback: no pad, host plate gestures direct");
     // Fullscreen cover crop like original (edges/floor crop,
     // cabinet visible), derived
     // plate/aperture geometry transient with whole-room defaults
     // so restored pre-1.2b aperture (300x225) cannot cover plate.
     assert!(app.contains("cover = true"), "fullscreen cover crop");
     assert!(app.contains("transient apertureX: Int = 113"), "aperture derived/transient");
-    assert!(app.contains("version \"0.5.0\" code 14"), "channel3l 0.5.0/code14");
+    assert!(app.contains("version \"0.6.0\" code 15"), "channel3l 0.6.0/code15");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 
@@ -2664,9 +2664,9 @@ fn fullscreen_decl_and_room_hotspots() {
     assert!(!kt2.contains("laghuFullscreen = true"), "plain app not fullscreen");
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("fullscreen true"), "channel3l fullscreen");
-    assert!(app.contains("version \"0.5.0\" code 14"), "channel3l 0.5.0/code14");
+    assert!(app.contains("version \"0.6.0\" code 15"), "channel3l 0.6.0/code15");
     assert!(app.contains("screen Home("), "homepage screen");
-    assert!(app.contains("hotspotTap(state"), "room hotspot policy");
+    assert!(app.contains("fun uiDispatch"), "hybrid dispatch replaces hotspotTap");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 
@@ -2678,8 +2678,9 @@ fn channel3l_043_osd_off_snow_warp_and_library_crash() {
     // traversal after screen-change teardown (bugreport
     // 2026-12-20 23:43:47, app.channel3l).
     let app = include_str!("../examples/channel3l/channel3l.laghu");
-    assert!(app.contains("version \"0.5.0\" code 14"), "channel3l 0.5.0/code14");
-    assert!(app.contains("if (state.power == false) { state.osdShort = \"\" }"), "CH OSD hidden when OFF");
+    assert!(app.contains("version \"0.6.0\" code 15"), "channel3l 0.6.0/code15");
+    assert!(app.contains("channelTenthsMigrated"), "0.6.0 tenths migration flag");
+    assert!(app.contains("fun migrateChannels"), "0.5.0 state migrates x10 once");
     let glue = include_str!("../examples/channel3l/android/ExtFrameGlue.kt");
     assert!(glue.contains("val nw = 320"), "era snow 320 wide");
     assert!(glue.contains("val nh = 240"), "era snow 240 high");
@@ -2716,9 +2717,28 @@ fn hostui_hybrid_overlay_surface() {
     assert!(app.contains("fun pushUi"), "Laghu snapshot push");
     let ui = include_str!("../examples/channel3l/android/HostUiView.kt");
     assert!(ui.contains("Diagnostics / Developer"), "dev section in settings");
-    assert!(ui.contains("Subchannels CH"), "decimal subchannels");
+    assert!(ui.contains("33.1"), "decimal subchannels");
+    assert!(ui.contains("deferredTeardown"), "teardown deferred out of touch dispatch");
+    assert!(ui.contains("GAMES FOLDER"), "library rail direct port");
+    let osd = include_str!("../examples/channel3l/android/OsdPort.kt");
+    assert!(osd.contains("BarGraph") && osd.contains("selectedRow"), "Osd direct port");
+    let touch = include_str!("../examples/channel3l/android/TouchControlsPort.kt");
+    assert!(touch.contains("controlsActive"), "controls only in game rule");
+    assert!(touch.contains("REGION_CABINET_SIDE"), "cabinet-side swipe only");
     assert!(ui.contains("Controls only in game") || ui.contains("only in game"), "game controls rule");
     assert!(check_source(app).is_ok(), "channel3l checks");
+}
+
+#[test]
+fn field_text_dialog_transport() {
+    // 0.6.0 hybrid: host dialog text rides uicmd batches as
+    // percent-encoded text=<pct>; fieldText decodes it.
+    let src = "state S { batch: String = \"\" }\nfun onPad(inout state: S) { var t = fieldText(state.batch, \"text\") }\nscreen Main(state: S) { column { text(\"x\") } }";
+    let prog = check_source(src).expect("fieldText checks");
+    let (c, _kt, _m) = generate(&prog).unwrap();
+    assert!(c.contains("fieldText"), "C builtin emitted");
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(app.contains("fieldText(state.batch"), "brain reads dialog text");
 }
 
 #[test]
