@@ -4449,13 +4449,34 @@ __BG_SCENARIO_STEP__
     // diagnostics toggle/panel persist across refreshes. Scroll position
     // and text-field focus survive state changes now.
     private fun buildRoot() {
+        if (laghuFullscreen) {
+            // Immersive edge-to-edge (fullscreen true): bars hidden,
+            // swipe reveals transiently; no root padding/diag.
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let {
+                    it.hide(android.view.WindowInsets.Type.systemBars())
+                    it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+            }
+            window.statusBarColor = 0xFF000000.toInt()
+            window.navigationBarColor = 0xFF000000.toInt()
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            if (laghuFullscreen) setBackgroundColor(0xFF000000.toInt())
             // Form factors (Phase 3.4): compact 16dp, medium 32dp,
             // expanded/TV/car 64dp side padding (overscan-safe).
             val w = resources.configuration.screenWidthDp
             val side = when { w < 600 -> dp(16); w < 840 -> dp(32); else -> dp(64) }
-            setPadding(side, dp(16), side, dp(16))
+            if (laghuFullscreen) setPadding(0, 0, 0, 0) else setPadding(side, dp(16), side, dp(16))
         }
         __THEME_ROOT__rootView = root
         val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -4466,6 +4487,7 @@ __BG_SCENARIO_STEP__
             contentDescription = "Diagnostics summary"
         }
         diagLineView = diag
+        if (laghuFullscreen) diag.visibility = android.view.View.GONE
         root.addView(diag)
         val toggle = Button(this).apply {
             text = "Diagnostics"; contentDescription = "Diagnostics"; minHeight = dp(48)
@@ -4479,15 +4501,18 @@ __BG_SCENARIO_STEP__
             refresh()
         }
         diagToggleButton = toggle
+        if (laghuFullscreen) toggle.visibility = android.view.View.GONE
         root.addView(toggle)
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         diagPanelContainer = panel
+        if (laghuFullscreen) panel.visibility = android.view.View.GONE
         root.addView(panel)
         root.viewTreeObserver.addOnDrawListener { draws++ }
         // targetSdk 36 keeps edge-to-edge enforcement (since 35): pad the root scroll view by
         // the system-bar insets so content clears status/navigation bars.
         val scroll = ScrollView(this).apply { addView(root) }
         scroll.setOnApplyWindowInsetsListener { v, insets ->
+            if (laghuFullscreen) { v.setPadding(0, 0, 0, 0); return@setOnApplyWindowInsetsListener insets }
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)

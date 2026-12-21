@@ -1396,6 +1396,13 @@ Orientation can be locked in source: `orientation
 "sensorLandscape"` (also `landscape`, `sensorPortrait`,
 `portrait`) writes `android:screenOrientation` on the main
 activity; any other value is E3907, never silently ignored.
+`fullscreen true` makes the host immersive edge-to-edge:
+system bars hidden (swipe reveals transiently), no root
+padding, no diagnostics surface, and the canvas fills the
+short axis exactly — a room/plate homepage with no header
+or scroll chrome. Pad batches also carry `endXMilli=` /
+`endYMilli=` (0..1000 of the pad) so Laghu policy can
+hit-test tap hotspots.
 A canvas view also fits landscape: when the screen is wider
 than tall its height grows to the short axis (minus title/
 readout room), so the uniform logical scale fills it instead

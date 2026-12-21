@@ -81,6 +81,9 @@ pub(crate) enum Decl {
     // `orientation "sensorLandscape"` — manifest screenOrientation
     // lock declared in source (Channel 3L landscape-only ruling).
     Orientation { value: String, line: usize, col: usize },
+    // `fullscreen true` — immersive edge-to-edge host, no root
+    // padding/diag surface, canvas fills the screen (Channel 3L room).
+    Fullscreen { line: usize, col: usize },
     Screen { name: String, params: Vec<Param>, body: Vec<UiNode>, line: usize, col: usize },
     // `background refresh every 3h { ... }` — declared, constrained,
     // budgeted background work (spec §5.4/§7.5, pillar 2 energy contracts).

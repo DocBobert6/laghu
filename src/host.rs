@@ -287,7 +287,12 @@ impl<'a> KGen<'a> {
                         // Overlay pad (1.2b): transparent, pulled up
                         // over the preceding canvas by its own height
                         // so gestures land on the tube itself.
-                        let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp({})); {}Lp.topMargin = -dp({}); {}.elevation = dp(4).toFloat(); {}.addView({}, {}Lp)", indent, v, height, v, height, v, parent, v, v);
+                        if self.canvas_idx > 0 {
+                            let ci = self.canvas_idx - 1;
+                            let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp(canvasHdp{})); {}Lp.topMargin = -dp(canvasHdp{}); {}.elevation = dp(4).toFloat(); {}.addView({}, {}Lp)", indent, v, ci, v, ci, v, parent, v, v);
+                        } else {
+                            let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp({})); {}Lp.topMargin = -dp({}); {}.elevation = dp(4).toFloat(); {}.addView({}, {}Lp)", indent, v, height, v, height, v, parent, v, v);
+                        }
                     } else {
                         let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
                     }
@@ -496,7 +501,8 @@ impl<'a> KGen<'a> {
                     // short axis (minus title/readout room); the
                     // uniform scale then fills it, exact aspect
                     // kept, controls below reachable by scroll.
-                    let _ = writeln!(out, "{}val canvasHdp{} = if (resources.configuration.screenWidthDp > resources.configuration.screenHeightDp) maxOf({}, resources.configuration.screenHeightDp - 72) else {}", indent, idx, height, height);
+                    let reserve = if self.gen.fullscreen { 0 } else { 72 };
+                    let _ = writeln!(out, "{}val canvasHdp{} = if (resources.configuration.screenWidthDp > resources.configuration.screenHeightDp) maxOf({}, resources.configuration.screenHeightDp - {}) else {}", indent, idx, height, reserve, height);
                     let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(canvasHdp{})))", indent, parent, v, idx);
                     let _ = writeln!(out, "{}canvasViews.add({})", indent, v);
                     // Retained + damage: only a changed display list
@@ -762,6 +768,8 @@ class LaghuPadView(context: Context, private val padLabel: String,
             " dragDxMilli=" + (if (width > 0) (dragDx / width * 1000f).toInt() else 0) +
             " dragDyMilli=" + (if (height > 0) (dragDy / height * 1000f).toInt() else 0) +
             " travelMilli=" + milli(travelPx, width) +
+            " endXMilli=" + milli(evDragCx, width) +
+            " endYMilli=" + milli(evDragCy, height) +
             " gestureMs=" + (ev.eventTime - gestureStartMs) +
             " ended=" + (if (ended) 1 else 0) +
             " cancelled=" + (if (action == android.view.MotionEvent.ACTION_CANCEL) 1 else 0) +
@@ -2185,6 +2193,7 @@ import org.json.JSONObject
             let _ = writeln!(out, "    private val {} = {}", name, v);
         }
     }
+    let _ = writeln!(out, "    private val laghuFullscreen = {}", gen.fullscreen);
     let _ = writeln!(out, "    private val notificationDeclared = {}", gen.notification.is_some());
     let _ = writeln!(out, "    private val notificationChannelId = \"{}\"",
         c_escape(gen.notification.as_ref().map(|(_, c, _)| c.as_str()).unwrap_or("")));

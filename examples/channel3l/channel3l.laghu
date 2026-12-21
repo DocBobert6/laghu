@@ -33,10 +33,11 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.4.1" code 11
+app "Channel 3L" package "app.channel3l" version "0.4.2" code 12
 // Landscape only, like original Channel 3 (Robert ruling
 // 2026-12-20): portrait is not a supported layout.
 orientation "sensorLandscape"
+fullscreen true
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -1355,6 +1356,86 @@ fun setZoomProminent(inout state: ShellState, prominent: Bool) {
 // vertical swipe surfs (up = CH +, down = CH -, original
 // 64dp/1.8x rule in milli-units), tap pauses immediately,
 // horizontal drag is framing pan state. No double-tap.
+
+// Room hotspots (original PlateLayout regions, both rooms):
+// cases = library, console lid = settings, TV screen =
+// power/pause, lamp = room toggle (original room choice is
+// in settings; lamp shortcut labelled). Tap milli coords of
+// the pad map through the cover-cropped logical canvas
+// (360x203, ~20:9 view: visible logical y 21..182) into
+// plate coordinates via plateX/Y/W/H, so prominent zoom
+// hit-testing follows the plate. Menu shortcuts inert while
+// a game stub is loaded (original menuShortcutsEnabled).
+fun inRect(px: Int, py: Int, x0: Int, y0: Int, x1: Int, y1: Int) -> Bool {
+    if (px < x0) { return false }
+    if (px > x1) { return false }
+    if (py < y0) { return false }
+    if (py > y1) { return false }
+    return true
+}
+fun hotspotTap(inout state: ShellState) {
+    var lx = fieldInt(state.batch, "endXMilli") * 360 / 1000
+    var ly = 21 + fieldInt(state.batch, "endYMilli") * 161 / 1000
+    var nativeW = 2096
+    var nativeH = 1184
+    if (state.room == 1) { nativeW = 2048
+    nativeH = 1152 }
+    var px = (lx - state.plateX) * nativeW / state.plateW
+    var py = (ly - state.plateY) * nativeH / state.plateH
+    state.gestureNote = "tap plate x=${px} y=${py} room=${state.roomName} (diagnostic)"
+    var onScreen = false
+    var onConsole = false
+    var onCases = false
+    var onLamp = false
+    if (state.room == 1) {
+        onScreen = inRect(px, py, 784, 177, 1248, 525)
+        onConsole = inRect(px, py, 845, 648, 1130, 728)
+        onCases = inRect(px, py, 1130, 645, 1265, 725)
+        if (inRect(px, py, 920, 740, 1420, 860)) { onCases = true }
+        if (inRect(px, py, 760, 900, 1240, 1030)) { onCases = true }
+        if (inRect(px, py, 250, 990, 430, 1060)) { onCases = true }
+        if (inRect(px, py, 340, 490, 500, 545)) { onCases = true }
+        onLamp = inRect(px, py, 300, 200, 560, 640)
+    } else {
+        onScreen = inRect(px, py, 660, 120, 1380, 660)
+        onConsole = inRect(px, py, 840, 750, 1200, 840)
+        onCases = inRect(px, py, 1280, 750, 1530, 910)
+        if (inRect(px, py, 900, 920, 1260, 1090)) { onCases = true }
+        if (inRect(px, py, 1280, 920, 1530, 1090)) { onCases = true }
+        if (inRect(px, py, 30, 920, 380, 1184)) { onCases = true }
+        if (inRect(px, py, 0, 470, 480, 670)) { onCases = true }
+        onLamp = inRect(px, py, 380, 260, 560, 760)
+    }
+    if (onScreen) {
+        if (state.power == false) { togglePower(state)
+        return }
+        if (state.gameLoaded) { state.status = "Game stub loaded: tap does nothing (original); close game to surf"
+        return }
+        if (state.currentKind == "video") { playPause(state)
+        return }
+        togglePower(state)
+        return
+    }
+    if (state.gameLoaded) {
+        state.status = "Close the game first (room shortcuts inert in game, original)"
+        return
+    }
+    if (onCases) {
+        if (state.power == false) { togglePower(state) }
+        go(state, "library")
+        return
+    }
+    if (onConsole) {
+        if (state.power == false) { togglePower(state) }
+        go(state, "settings")
+        return
+    }
+    if (onLamp) {
+        toggleRoom(state)
+        return
+    }
+    state.status = "Room: tap cases for library, console for settings, TV for power/pause, lamp for room; swipe TV to surf"
+}
 fun onPad(inout state: ShellState) {
     if (fieldInt(state.batch, "cancelled") == 1) {
         state.status = "Gesture cancelled: nothing stuck (labelled)"
@@ -1390,11 +1471,7 @@ fun onPad(inout state: ShellState) {
     }
     if (ms < 300) {
         if (travel < 40) {
-            if (state.power == false) {
-                togglePower(state)
-                return
-            }
-            playPause(state)
+            hotspotTap(state)
             return
         }
     }
@@ -1407,11 +1484,17 @@ fun onPad(inout state: ShellState) {
 }
 fun go(inout state: ShellState, name: String) {
     if (state.power == false) {
+        if (name != "home") {
         state.status = "OFF: blank glass, tap Power"
         return
+        }
     }
     state.screen = name
     state.visits = state.visits + 1
+    if (name == "library") { navigate(Library) }
+    if (name == "channels") { navigate(Channels) }
+    if (name == "settings") { navigate(Settings) }
+    if (name == "home") { navigate(Home) }
     if (name == "settings") {
         state.status = "Settings: preset ${state.presetName}, room ${state.roomName}"
     }
@@ -1510,7 +1593,7 @@ fun togglePower(inout state: ShellState) {
         return
     }
     state.power = true
-    state.screen = "library"
+    state.screen = "home"
     validateSettings(state)
     rebuildVisible(state)
     rebuildItems(state)
@@ -1545,37 +1628,46 @@ fun onBack(inout state: ShellState) {
         state.status = "OFF: Back consumed, never exits; tap Power"
         return
     }
-    if (state.screen != "library") {
-        state.screen = "library"
-        state.status = "Library: ${state.catalogue.count} catalogue entries, ${state.visible.count} shown"
+    if (state.screen != "home") {
+        state.screen = "home"
+        navigate(Home)
+        state.status = "Home: ${state.osdText}"
         return
     }
     if (state.gameLoaded) {
         state.status = "Back consumed, never exits; game stub still loaded (close game to surf)"
         return
     }
-    state.status = "Back at library consumed: never exits (pause menu is Phase 2)"
+    state.status = "Back at home consumed: never exits (pause menu is Phase 2)"
 }
-screen Shell(state: ShellState) {
+screen Home(state: ShellState) {
     column {
-        text("Channel 3L 0.4.1", size = 24)
-        canvas(label = "Channel 3L room plate with tube aperture, exact 4:3", height = 203) {
+        canvas(label = "Channel 3L room plate with tube aperture, exact 4:3", height = 203, cover = true) {
             image(asset = state.plateAsset, x = state.plateX, y = state.plateY, w = state.plateW, h = state.plateH)
             extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = state.apertureY, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
             drawText(text = state.osdShort, x = state.apertureX + 4, y = state.apertureY + 13, size = 11, color = "green")
         }
-        pad(label = "Tube gesture pad: swipe up or down to surf, tap to pause, pinch bedroom or prominent", height = 203, overlay = true, bind = state.batch) { onPad(state) }
+        pad(label = "Room: tap cases library, console settings, TV power or pause, lamp room; swipe surf, pinch zoom", height = 203, overlay = true, bind = state.batch) { onPad(state) }
+    }
+}
+screen Library(state: ShellState) {
+    column {
+        canvas(label = "Channel 3L room plate with tube aperture, exact 4:3", height = 203, cover = true) {
+            image(asset = state.plateAsset, x = state.plateX, y = state.plateY, w = state.plateW, h = state.plateH)
+            extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = state.apertureY, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
+            drawText(text = state.osdShort, x = state.apertureX + 4, y = state.apertureY + 13, size = 11, color = "green")
+        }
+        pad(label = "Room: tap cases library, console settings, TV power or pause, lamp room; swipe surf, pinch zoom", height = 203, overlay = true, bind = state.batch) { onPad(state) }
         text(state.osdText, size = 16)
-        text(state.gestureNote, size = 13)
-        text("Power: ${state.power} Screen: ${state.screen} OSD: ${state.osdColour} Room: ${state.roomName} Zoom prominent: ${state.zoomProminent}", size = 12)
         text(state.status, size = 14)
         row {
-            button(label = "Power") { togglePower(state) }
+            button(label = "Home") { go(state, "home") }
             button(label = "Library") { go(state, "library") }
             button(label = "Channels") { go(state, "channels") }
             button(label = "Settings") { go(state, "settings") }
         }
         row {
+            button(label = "Power") { togglePower(state) }
             button(label = "Prev item") { advance(state, -1, false) }
             button(label = "Play/Pause") { playPause(state) }
             button(label = "Next item") { advance(state, 1, false) }
@@ -1585,7 +1677,7 @@ screen Shell(state: ShellState) {
             button(label = "Close game") { closeGame(state) }
             button(label = "Tune selected playlist") { tuneSelectedPlaylist(state) }
         }
-        text("Library shelf", size = 18)
+        text("Library shelf (OSD panel over room)", size = 18)
         row {
             button(label = "Grant folder") { grantFolder(state) }
             button(label = "Scan folder") { scanFolder(state) }
@@ -1613,6 +1705,35 @@ screen Shell(state: ShellState) {
             button(label = "Play selected") { playSelected(state) }
             button(label = "Toggle favourite") { toggleFavourite(state) }
             button(label = "Add to playlist") { addSelectedToPlaylist(state) }
+        }
+            }
+}
+screen Channels(state: ShellState) {
+    column {
+        canvas(label = "Channel 3L room plate with tube aperture, exact 4:3", height = 203, cover = true) {
+            image(asset = state.plateAsset, x = state.plateX, y = state.plateY, w = state.plateW, h = state.plateH)
+            extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = state.apertureY, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
+            drawText(text = state.osdShort, x = state.apertureX + 4, y = state.apertureY + 13, size = 11, color = "green")
+        }
+        pad(label = "Room: tap cases library, console settings, TV power or pause, lamp room; swipe surf, pinch zoom", height = 203, overlay = true, bind = state.batch) { onPad(state) }
+        text(state.osdText, size = 16)
+        text(state.status, size = 14)
+        row {
+            button(label = "Home") { go(state, "home") }
+            button(label = "Library") { go(state, "library") }
+            button(label = "Channels") { go(state, "channels") }
+            button(label = "Settings") { go(state, "settings") }
+        }
+        row {
+            button(label = "Power") { togglePower(state) }
+            button(label = "Prev item") { advance(state, -1, false) }
+            button(label = "Play/Pause") { playPause(state) }
+            button(label = "Next item") { advance(state, 1, false) }
+            button(label = "Poll media") { pollMedia(state) }
+        }
+        row {
+            button(label = "Close game") { closeGame(state) }
+            button(label = "Tune selected playlist") { tuneSelectedPlaylist(state) }
         }
         text("Channels / playlists (swipe tube to surf; no CH buttons)", size = 18)
         textfield(hint = "Playlist name", bind = state.playlistName)
@@ -1647,6 +1768,35 @@ screen Shell(state: ShellState) {
         }
         text("Now: CH ${state.currentChannel} ${state.currentTitle} (${state.currentKind}) resumeMs=${state.resumeMs} playIntent=${state.playIntent} gameLoaded=${state.gameLoaded}", size = 12)
         text("Media: ${state.mediaStatus}", size = 12)
+            }
+}
+screen Settings(state: ShellState) {
+    column {
+        canvas(label = "Channel 3L room plate with tube aperture, exact 4:3", height = 203, cover = true) {
+            image(asset = state.plateAsset, x = state.plateX, y = state.plateY, w = state.plateW, h = state.plateH)
+            extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = state.apertureY, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
+            drawText(text = state.osdShort, x = state.apertureX + 4, y = state.apertureY + 13, size = 11, color = "green")
+        }
+        pad(label = "Room: tap cases library, console settings, TV power or pause, lamp room; swipe surf, pinch zoom", height = 203, overlay = true, bind = state.batch) { onPad(state) }
+        text(state.osdText, size = 16)
+        text(state.status, size = 14)
+        row {
+            button(label = "Home") { go(state, "home") }
+            button(label = "Library") { go(state, "library") }
+            button(label = "Channels") { go(state, "channels") }
+            button(label = "Settings") { go(state, "settings") }
+        }
+        row {
+            button(label = "Power") { togglePower(state) }
+            button(label = "Prev item") { advance(state, -1, false) }
+            button(label = "Play/Pause") { playPause(state) }
+            button(label = "Next item") { advance(state, 1, false) }
+            button(label = "Poll media") { pollMedia(state) }
+        }
+        row {
+            button(label = "Close game") { closeGame(state) }
+            button(label = "Tune selected playlist") { tuneSelectedPlaylist(state) }
+        }
         text("Settings / OSD (preset table defaults; Composite default)", size = 18)
         text("Preset: ${state.presetName} Signal: ${state.signal} Room: ${state.roomName}", size = 14)
         row {
@@ -1657,6 +1807,10 @@ screen Shell(state: ShellState) {
         slider(label = "Curvature", bind = state.curv, min = 0, max = 1)
         slider(label = "Vignette", bind = state.vig, min = 0, max = 1)
         slider(label = "Crop overscan", bind = state.overscan, min = 0, max = 1)
+                text("Diagnostics / Developer", size = 18)
+        text("Channel 3L 0.4.2", size = 14)
+        text(state.gestureNote, size = 13)
+        text("Power: ${state.power} Screen: ${state.screen} OSD: ${state.osdColour} Room: ${state.roomName} Zoom prominent: ${state.zoomProminent}", size = 12)
         text("Picture state: mask=${state.mask} bloom=${state.bloom} chroma=${state.chroma} sharpness=${state.sharpness} gamma=${state.gamma} saturation=${state.saturation} black=${state.blackLevel} glow=${state.glow} glass=${state.glass} (Phase 2 renderer floats, labelled)", size = 12)
         text("Framing pan milli x=${state.frameXMilli} y=${state.frameYMilli} (drag tube pad sideways; per-file Phase 3)", size = 12)
         text(state.restoreNote, size = 12)

@@ -445,7 +445,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             | Decl::Budget { .. } | Decl::Notification { .. } | Decl::WakeLock { .. }
             | Decl::ShareTarget { .. } | Decl::DeepLink { .. } | Decl::Channel { .. }
             | Decl::Pool { .. } | Decl::Import { .. } | Decl::Module { .. } | Decl::AllowCleartext { .. }
-            | Decl::Theme { .. } | Decl::Orientation { .. } => {}
+            | Decl::Theme { .. } | Decl::Orientation { .. } | Decl::Fullscreen { .. } => {}
         }
     }
 

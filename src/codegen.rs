@@ -61,6 +61,7 @@ pub(crate) struct Gen<'a> {
     // bridge, dispatch, slot, or permission is generated for them.
     pub(crate) facades: Vec<(String, Vec<Param>, Option<TypeExpr>, Option<String>, Vec<String>, Option<String>)>,
     pub(crate) generic_modes: BTreeMap<String, GenericMode>, // specialize-first (0.28.2)
+    pub(crate) fullscreen: bool,
     pub(crate) dev_reload: bool, // Phase 2.1 dev-flag hot reload surface
 }
 
@@ -185,7 +186,7 @@ impl<'a> Gen<'a> {
                     screen_name: name.clone(), screen_params: params.clone(),
                     screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widgets, tick,
                     budget, notification, wake_lock, share_target, deep_link, tasks, channel, pool, externs, facades,
-                    generic_modes: generic_modes(&prog.decls), dev_reload,
+                    generic_modes: generic_modes(&prog.decls), fullscreen: prog.decls.iter().any(|d| matches!(d, Decl::Fullscreen { .. })), dev_reload,
                 });
             }
         }

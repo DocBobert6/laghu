@@ -2610,12 +2610,12 @@ fn orientation_decl_locks_landscape_and_canvas_fits() {
     // Unknown orientation value is refused, never silently ignored.
     let bad = "orientation \"sideways\"\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }";
     assert!(!codes(bad).is_empty(), "bad orientation must be diagnosed");
-    // App declares the lock and ships 0.4.1/code11.
+    // App declares the lock and ships 0.4.2/code12.
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("orientation \"sensorLandscape\""),
         "channel3l must declare sensorLandscape");
-    assert!(app.contains("version \"0.4.1\" code 11"),
-        "channel3l must be 0.4.1/code11");
+    assert!(app.contains("version \"0.4.2\" code 12"),
+        "channel3l must be 0.4.2/code12");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 
@@ -2638,12 +2638,35 @@ fn canvas_image_and_pad_overlay_surface() {
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("bedroom-plate.webp") && app.contains("basement-den-plate.webp"), "both plates");
     assert!(app.contains("overlay = true"), "pad overlaid on tube");
-    // Whole room visible: letterbox (no cover crop), derived
+    // Fullscreen cover crop like original (edges/floor crop,
+    // cabinet visible), derived
     // plate/aperture geometry transient with whole-room defaults
     // so restored pre-1.2b aperture (300x225) cannot cover plate.
-    assert!(!app.contains("cover = true"), "room whole: no cover crop");
+    assert!(app.contains("cover = true"), "fullscreen cover crop");
     assert!(app.contains("transient apertureX: Int = 113"), "aperture derived/transient");
-    assert!(app.contains("version \"0.4.1\" code 11"), "channel3l 0.4.1/code11");
+    assert!(app.contains("version \"0.4.2\" code 12"), "channel3l 0.4.2/code12");
+    assert!(check_source(app).is_ok(), "channel3l checks");
+}
+
+#[test]
+fn fullscreen_decl_and_room_hotspots() {
+    // 0.4.1 device: plate renders but homepage is not fullscreen
+    // (header, white margins, dev stuff below scrollable) and
+    // room hotspots (cases/console) do nothing.
+    let src = "app \"Room\" package \"app.example.room\" version \"0.1.0\" code 1\norientation \"sensorLandscape\"\nfullscreen true\nstate S { batch: String = \"\" }\nscreen Main(state: S) { column { canvas(label = \"room\", height = 203, cover = true) { } pad(label = \"room\", height = 203, overlay = true, bind = state.batch) { } } }";
+    let prog = check_source(src).expect("fullscreen decl checks");
+    let (_c, kt, _m) = generate(&prog).unwrap();
+    assert!(kt.contains("laghuFullscreen = true"), "host must know fullscreen");
+    assert!(kt.contains("WindowInsetsController") || kt.contains("SYSTEM_UI_FLAG"), "immersive bars hidden");
+    assert!(kt.contains("endXMilli="), "pad header must carry tap position");
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, kt2, _m2) = generate(&plain).unwrap();
+    assert!(!kt2.contains("laghuFullscreen = true"), "plain app not fullscreen");
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(app.contains("fullscreen true"), "channel3l fullscreen");
+    assert!(app.contains("version \"0.4.2\" code 12"), "channel3l 0.4.2/code12");
+    assert!(app.contains("screen Home("), "homepage screen");
+    assert!(app.contains("hotspotTap(state"), "room hotspot policy");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 

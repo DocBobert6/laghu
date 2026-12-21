@@ -127,6 +127,10 @@ impl Parser {
                 Tok::Str(value) => Ok(Decl::Orientation { value, line: t.line, col: t.col }),
                 _ => Err(self.err("expected a quoted orientation", "write: orientation \"sensorLandscape\"")),
             }
+        } else if self.eat_ident("fullscreen") {
+            let t = self.cur().clone();
+            if self.eat_ident("true") { Ok(Decl::Fullscreen { line: t.line, col: t.col }) }
+            else { Err(self.err("expected fullscreen true", "write: fullscreen true")) }
         } else if self.eat_ident("state") {
             let (name, line, col) = self.expect_ident()?;
             self.expect_sym("{")?;
