@@ -1552,9 +1552,11 @@ is a touch surface delivering one batch per MotionEvent (Android
 coalesces moves to vsync; historical samples ride along, `hist=1`).
 The host writes the batch into the bound String field, runs the
 handler, then clears the field before any persist — transient
-pointer state is never persisted, and pad batches never write the
-state file (derived state persists on the next ordinary event or
-onPause). Rotation/process death clears the view and every
+pointer state is never persisted, and motion batches never write
+the state file; a gesture end (`ended=1`/`cancelled=1`) is one
+ordinary event that drains handler-queued facade requests and
+persists derived state once (so a swipe can load media), while
+mid-gesture batches only refresh. Rotation/process death clears the view and every
 pointer; `ACTION_CANCEL` clears all pointers, so nothing sticks.
 The label is required (E1001); every gesture-only action needs a
 non-gesture alternative in the app (buttons writing the same
@@ -1616,9 +1618,8 @@ polls with no touch is the idle proof. Ceilings, labelled: one
 pad batch encoding (scaled integers, not typed samples — typed
 pointer records are future work if a real app needs per-sample
 policy beyond the header); pressure/size are device-reported and
-may read 0/1000 constants on some hardware; the handler must not
-queue facade requests expecting immediate drain (pad path does
-not drain; they run at the next ordinary event).
+may read 0/1000 constants on some hardware; facade requests
+queued mid-gesture drain at gesture end, not per motion batch.
 
 ## 21. Errors and repairs
 

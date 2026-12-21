@@ -2645,6 +2645,15 @@ fn pad_pointer_stream_surface() {
     // Transient: batch cleared after handler, pad path never persists.
     assert!(kt.contains("nativeSetBatch(\"\")"),
         "host must clear the batch field after the handler");
+    // Gesture end drains facade + persists once (Channel 3L
+    // 1.2a swipe-surf): motion batches refresh only, but an
+    // ended/cancelled batch is one ordinary event, so a
+    // handler-queued facade request (media load) runs now,
+    // not at the next unrelated button.
+    assert!(kt.contains("batch.contains(\"ended=1\")"),
+        "pad gesture end must drain facade requests");
+    assert!(kt.contains("batch.contains(\"cancelled=1\")"),
+        "pad cancel must drain facade requests");
     assert!(c.contains("laghu_builtin_fieldInt"),
         "generated C missing fieldInt builtin");
     // Unlabelled pad is E1001 (accessibility contract).

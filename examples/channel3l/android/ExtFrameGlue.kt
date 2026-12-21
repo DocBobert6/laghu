@@ -18,8 +18,11 @@ import androidx.media3.exoplayer.ExoPlayer
 
 // Channel 3L glue (bundle 1.1): app-side producers behind
 // Laghu's generic extFrame slot. Kind is opaque to Laghu:
-// 0 = none (blank glass / snow labelled in Laghu state),
-// 1 = generated pattern (CH 3 home / stub), 3 = Media3
+// 0 = none (blank glass: OFF / item error, decided),
+// 1 = generated pattern (CH 3 home / game stub),
+// 2 = generated snow (unassigned channel: ~380ms static
+// burst then snow; plate/static art is bundle 1.2b),
+// 3 = Media3
 // headless ExoPlayer (seam 0.2, adapted from the device-proven
 // bench glue; bench kind 2 MediaPlayer dropped, labelled).
 // Laghu owns all policy (catalogue, channels, tuner, resume);
@@ -39,6 +42,7 @@ class ExtFrameGlue : LaghuExtFrameProducer {
         stopLocked()
         when (kind) {
             1 -> startPattern(surface)
+            2 -> startSnow(surface)
             3 -> {
                 // The attach surface is handed to the player for
                 // this attach only; it is never cached across
@@ -114,6 +118,85 @@ class ExtFrameGlue : LaghuExtFrameProducer {
                     if (patternRunning) {
                         status = "glue pattern error " + e.javaClass.simpleName + ":" + e.message
                         Log.w("ExtFrameGlue", "pattern draw failed", e)
+                    }
+                    break
+                } finally {
+                    if (canvas != null) {
+                        try {
+                            surface.unlockCanvasAndPost(canvas)
+                        } catch (e: Throwable) {
+                            Log.w("ExtFrameGlue", "unlockCanvasAndPost failed: " + e)
+                        }
+                    }
+                }
+                frame++
+                val elapsedMs = (System.nanoTime() - t0) / 1000000L
+                val sleepMs = 33L - elapsedMs
+                if (sleepMs > 0) {
+                    try {
+                        Thread.sleep(sleepMs)
+                    } catch (e: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        }
+        thread.isDaemon = true
+        patternThread = thread
+        thread.start()
+    }
+
+    // Snow producer (bundle 1.2a): unassigned channel. First
+    // ~380ms is a high-contrast static burst, then calmer
+    // snow, matching original behaviour timing; the art is
+    // generated noise, labelled — plate/static visual parity
+    // is bundle 1.2b. Blank glass (kind 0) stays item-error.
+    private fun startSnow(surface: Surface) {
+        patternRunning = true
+        status = "glue snow running (static burst 380ms)"
+        val thread = Thread {
+            val paint = Paint()
+            val rnd = java.util.Random()
+            val startMs = System.currentTimeMillis()
+            var frame = 0L
+            while (patternRunning) {
+                val t0 = System.nanoTime()
+                var canvas: Canvas? = null
+                try {
+                    canvas = surface.lockCanvas(null)
+                    if (canvas != null) {
+                        val w = canvas.width
+                        val h = canvas.height
+                        val burst = System.currentTimeMillis() - startMs < 380L
+                        val cell = if (burst) 4 else 6
+                        var y = 0
+                        while (y < h) {
+                            var x = 0
+                            while (x < w) {
+                                val v = if (burst) {
+                                    if (rnd.nextBoolean()) 235 else 15
+                                } else {
+                                    40 + rnd.nextInt(140)
+                                }
+                                paint.color = Color.rgb(v, v, v)
+                                canvas.drawRect(
+                                    x.toFloat(), y.toFloat(),
+                                    (x + cell).toFloat(), (y + cell).toFloat(), paint
+                                )
+                                x += cell
+                            }
+                            y += cell
+                        }
+                        if (burst) {
+                            paint.color = Color.rgb(40, 230, 90)
+                            paint.textSize = h * 0.09f
+                            canvas.drawText("CH", w * 0.06f, h * 0.16f, paint)
+                        }
+                    }
+                } catch (e: Throwable) {
+                    if (patternRunning) {
+                        status = "glue snow error " + e.javaClass.simpleName + ":" + e.message
+                        Log.w("ExtFrameGlue", "snow draw failed", e)
                     }
                     break
                 } finally {

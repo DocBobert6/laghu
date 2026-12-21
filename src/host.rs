@@ -249,10 +249,14 @@ impl<'a> KGen<'a> {
                     // samples into the bound String field, handler
                     // runs, field cleared before any persist —
                     // transient pointer state is never persisted.
-                    // No afterEvent(): pad batches must not write
-                    // the state file per motion event; derived
-                    // state persists on the next ordinary event /
-                    // onPause. Refresh only.
+                    // No afterEvent() per motion batch: pad
+                    // batches must not write the state file per
+                    // motion event. But a gesture END (ended=1 /
+                    // cancelled=1) is one ordinary event: drain
+                    // facade requests the handler queued (e.g. a
+                    // swipe-surf media load) and persist derived
+                    // state once, or the gesture's effect waits
+                    // for an unrelated button (Channel 3L 1.2a).
                     let label = match arg("label").map(|a| &a.expr) {
                         Some(Expr::Str(s)) => s.clone(),
                         _ => "Pad".into(),
@@ -269,11 +273,11 @@ impl<'a> KGen<'a> {
                     match &bind_field {
                         Some(field) => {
                             let cap = cap_first(field);
-                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); refresh() }}",
+                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
                                 indent, v, c_escape(&label), cap, idx, cap);
                         }
                         None => {
-                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeEvent{}(); refresh() }}",
+                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeEvent{}(); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
                                 indent, v, c_escape(&label), idx);
                         }
                     }
