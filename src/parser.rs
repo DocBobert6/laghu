@@ -121,6 +121,12 @@ impl Parser {
                 Tok::Str(reason) => Ok(Decl::AllowCleartext { reason, line: t.line, col: t.col }),
                 _ => Err(self.err("expected a quoted cleartext reason", "write: allowCleartext \"local dev server only\"")),
             }
+        } else if self.eat_ident("orientation") {
+            let t = self.cur().clone();
+            match self.bump().tok {
+                Tok::Str(value) => Ok(Decl::Orientation { value, line: t.line, col: t.col }),
+                _ => Err(self.err("expected a quoted orientation", "write: orientation \"sensorLandscape\"")),
+            }
         } else if self.eat_ident("state") {
             let (name, line, col) = self.expect_ident()?;
             self.expect_sym("{")?;

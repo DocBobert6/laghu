@@ -14,6 +14,12 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
     }).collect();
     for d in decls {
         match d {
+            Decl::Orientation { value, line, col }
+                if !matches!(value.as_str(), "sensorLandscape" | "landscape" | "sensorPortrait" | "portrait") => {
+                diags.push(Diag::new("E3907",
+                    format!("orientation \"{value}\" is not a supported lock — use sensorLandscape, landscape, sensorPortrait, or portrait"),
+                    *line, *col, "write orientation \"sensorLandscape\" for a landscape-only app"));
+            }
             Decl::AllowCleartext { reason, line, col } if reason.trim().is_empty() => {
                 diags.push(Diag::new("E3801",
                     "allowCleartext needs a reason — cleartext HTTP is refused by default, and the exception must say why in the source".to_string(),
@@ -439,7 +445,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             | Decl::Budget { .. } | Decl::Notification { .. } | Decl::WakeLock { .. }
             | Decl::ShareTarget { .. } | Decl::DeepLink { .. } | Decl::Channel { .. }
             | Decl::Pool { .. } | Decl::Import { .. } | Decl::Module { .. } | Decl::AllowCleartext { .. }
-            | Decl::Theme { .. } => {}
+            | Decl::Theme { .. } | Decl::Orientation { .. } => {}
         }
     }
 

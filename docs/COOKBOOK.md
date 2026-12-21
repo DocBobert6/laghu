@@ -1370,7 +1370,16 @@ Laghu-owned too: declaring `fun onPause(inout state: S)` means
 Activity.onPause calls it, drains the facade queue, calls it
 again so the app can commit what the drain delivered, drains
 again, then persists — capture-on-background commits before
-process death with no poll. Wrong onPause shape is E3907:
+process death with no poll. Wrong onPause shape is E3907.
+Orientation can be locked in source: `orientation
+"sensorLandscape"` (also `landscape`, `sensorPortrait`,
+`portrait`) writes `android:screenOrientation` on the main
+activity; any other value is E3907, never silently ignored.
+A canvas view also fits landscape: when the screen is wider
+than tall its height grows to the short axis (minus title/
+readout room), so the uniform logical scale fills it instead
+of letterboxing the picture tiny in the centre; controls
+below stay reachable by scroll.
 
 ```laghu
 app "Shell"
@@ -1663,7 +1672,7 @@ state-field stubs). The repairs that matter most, by pillar:
 | E3901/E3902 | IME/a11y argument values | declared values; customAction on buttons, distinct focusOrder |
 | E3903 | unknown or repeated theme preset | `theme = "material"` once, or no declaration |
 | E3904–E3906 | app identity / tick / pinned deps | dotted package, positive code; one tick; `android/deps.txt` lines pinned exact (size+sha256) |
-| E3907 | transient/onBack/onPause misuse | transient on state fields only; `fun onBack(inout state: S)` / `fun onPause(inout state: S)` exactly, or rename |
+| E3907 | transient/onBack/onPause/orientation misuse | transient on state fields only; `fun onBack(inout state: S)` / `fun onPause(inout state: S)` exactly, or rename; `orientation "sensorLandscape"` (or landscape/sensorPortrait/portrait) |
 | E3908 | catalogue shape misuse | `catalogue: List<Entry>` with Entry exactly { title/kind/uri: String, sizeKb: Int, favourite: Bool, playCount/resumeMs: Int }, or rename the field |
 
 A type error names both types and the position; there is no

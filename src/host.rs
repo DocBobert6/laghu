@@ -479,7 +479,16 @@ impl<'a> KGen<'a> {
                             indent, v, height, c_escape(&label));
                     }
                     let _ = writeln!(out, "{}{}.setCommands(nativeCanvasCommands({}), true)", indent, v, idx);
-                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    // Landscape fit: the logical 360xheight box is
+                    // height-bound on a wide surface, so a fixed dp
+                    // height letterboxes the aperture tiny in the
+                    // centre (Channel 3L 0.3.4 device recording).
+                    // In landscape the canvas view grows to the
+                    // short axis (minus title/readout room); the
+                    // uniform scale then fills it, exact aspect
+                    // kept, controls below reachable by scroll.
+                    let _ = writeln!(out, "{}val canvasHdp{} = if (resources.configuration.screenWidthDp > resources.configuration.screenHeightDp) maxOf({}, resources.configuration.screenHeightDp - 72) else {}", indent, idx, height, height);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(canvasHdp{})))", indent, parent, v, idx);
                     let _ = writeln!(out, "{}canvasViews.add({})", indent, v);
                     // Retained + damage: only a changed display list
                     // invalidates, and only the changed commands' bounds.
@@ -2460,7 +2469,11 @@ pub(crate) fn gen_manifest(gen: &Gen) -> String {
     let launch_mode = if gen.share_target.is_some() || gen.deep_link.is_some() {
         " android:launchMode=\"singleTop\""
     } else { "" };
-    let _ = writeln!(out, "        <activity android:name=\".MainActivity\" android:exported=\"true\"{}>", launch_mode);
+    let orientation = gen.prog.decls.iter().find_map(|d| match d {
+        Decl::Orientation { value, .. } => Some(format!(" android:screenOrientation=\"{}\"", value)),
+        _ => None,
+    }).unwrap_or_default();
+    let _ = writeln!(out, "        <activity android:name=\".MainActivity\" android:exported=\"true\"{}{}>", launch_mode, orientation);
     out.push_str("            <intent-filter>\n");
     out.push_str("                <action android:name=\"android.intent.action.MAIN\" />\n");
     out.push_str("                <category android:name=\"android.intent.category.LAUNCHER\" />\n");

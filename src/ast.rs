@@ -78,6 +78,9 @@ pub(crate) enum Decl {
     Module { #[allow(dead_code)] name: String, #[allow(dead_code)] line: usize, #[allow(dead_code)] col: usize },
     // Phase 4.5: cleartext HTTP refused (E3801) unless declared with reason.
     AllowCleartext { reason: String, line: usize, col: usize },
+    // `orientation "sensorLandscape"` — manifest screenOrientation
+    // lock declared in source (Channel 3L landscape-only ruling).
+    Orientation { value: String, line: usize, col: usize },
     Screen { name: String, params: Vec<Param>, body: Vec<UiNode>, line: usize, col: usize },
     // `background refresh every 3h { ... }` — declared, constrained,
     // budgeted background work (spec §5.4/§7.5, pillar 2 energy contracts).

@@ -2586,6 +2586,40 @@ fn channel3l_pause_capture_commits_without_poll() {
 }
 
 #[test]
+fn orientation_decl_locks_landscape_and_canvas_fits() {
+    // 1.2a device defect (Robert, 2026-12-20, 0.3.4 recording):
+    // landscape aperture tiny/cropped top-centre, readout pushed
+    // off. Ruling: final app landscape only like original
+    // Channel 3; portrait is not a supported layout.
+    let src = "app \"Shell\" package \"app.example.shell\" version \"0.1.0\" code 1\norientation \"sensorLandscape\"\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { canvas(label = \"tube\", height = 270) { } } }";
+    let prog = check_source(src).expect("orientation decl checks");
+    let (_c, kt, m) = generate(&prog).unwrap();
+    assert!(m.contains("android:screenOrientation=\"sensorLandscape\""),
+        "manifest must lock sensorLandscape: {}", m);
+    // Canvas view height grows in landscape so the exact 4:3
+    // aperture fills the short axis instead of letterboxing tiny.
+    assert!(kt.contains("screenWidthDp > resources.configuration.screenHeightDp"),
+        "canvas height must adapt in landscape");
+    assert!(kt.contains("canvasHdp"),
+        "canvas layout height must use the landscape-fit height");
+    // Plain app: no orientation lock.
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, _kt2, m2) = generate(&plain).unwrap();
+    assert!(!m2.contains("screenOrientation"),
+        "plain manifest must not lock orientation");
+    // Unknown orientation value is refused, never silently ignored.
+    let bad = "orientation \"sideways\"\nstate S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }";
+    assert!(!codes(bad).is_empty(), "bad orientation must be diagnosed");
+    // App declares the lock and ships 0.3.5/code9.
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(app.contains("orientation \"sensorLandscape\""),
+        "channel3l must declare sensorLandscape");
+    assert!(app.contains("version \"0.3.5\" code 9"),
+        "channel3l must be 0.3.5/code9");
+    assert!(check_source(app).is_ok(), "channel3l checks");
+}
+
+#[test]
 fn pinned_app_deps_txt_validation() {
     // Seam 0.2 (B): android/deps.txt pins app dependencies, one
     // per line, geckoview-deps.txt format. Valid file validates

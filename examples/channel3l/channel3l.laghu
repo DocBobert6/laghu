@@ -33,7 +33,10 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.3.4" code 8
+app "Channel 3L" package "app.channel3l" version "0.3.5" code 9
+// Landscape only, like original Channel 3 (Robert ruling
+// 2026-12-20): portrait is not a supported layout.
+orientation "sensorLandscape"
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -1516,11 +1519,11 @@ fun onBack(inout state: ShellState) {
 }
 screen Shell(state: ShellState) {
     column {
-        text("Channel 3L 0.3.4", size = 24)
+        text("Channel 3L 0.3.5", size = 24)
         canvas(label = "Channel 3L tube aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = 0, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
         }
-        pad(label = "Tube gesture pad: swipe up or down to surf, tap to pause, pinch bedroom or prominent", height = 180, bind = state.batch) { onPad(state) }
+        pad(label = "Tube gesture pad: swipe up or down to surf, tap to pause, pinch bedroom or prominent", height = 110, bind = state.batch) { onPad(state) }
         text(state.osdText, size = 16)
         text(state.gestureNote, size = 13)
         text("Power: ${state.power} Screen: ${state.screen} OSD: ${state.osdColour} Room: ${state.roomName} Zoom prominent: ${state.zoomProminent}", size = 12)
