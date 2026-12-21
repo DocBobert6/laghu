@@ -2236,9 +2236,9 @@ fn canvas_logical_height_uniform_scale_and_diag_off() {
     let prog = check_source(src).expect("canvas checks");
     let (_c, kt, _m) = generate(&prog).unwrap();
     assert!(kt.contains("logicalHeight: Double = 220.0"), "logicalHeight param missing");
-    assert!(kt.contains("budgetFrameAllocBytes, 300.0)"), "declared height not passed as logical height");
-    assert!(kt.contains("minOf(surfW / 360.0, surfH / logicalHeight)"), "GPU uniform scale missing");
-    assert!(kt.contains("minOf(width / 360.0, height / logicalHeight)"), "HWUI uniform scale missing");
+    assert!(kt.contains("budgetFrameAllocBytes, 300.0, false)"), "declared height not passed as logical height");
+    assert!(kt.contains("else minOf(surfW / 360.0, surfH / logicalHeight)"), "GPU uniform scale missing");
+    assert!(kt.contains("else minOf(width / 360.0, height / logicalHeight)"), "HWUI uniform scale missing");
     assert!(!kt.contains("y / 220.0"), "fixed 220 logical height remains");
     // Text updater invalidates fully: no ghost glyphs under partial damage.
     assert!(kt.contains(".invalidate(); viewUpdates++"), "text invalidate missing");
@@ -2614,8 +2614,23 @@ fn orientation_decl_locks_landscape_and_canvas_fits() {
     let app = include_str!("../examples/channel3l/channel3l.laghu");
     assert!(app.contains("orientation \"sensorLandscape\""),
         "channel3l must declare sensorLandscape");
-    assert!(app.contains("version \"0.3.5\" code 9"),
-        "channel3l must be 0.3.5/code9");
+    assert!(app.contains("version \"0.4.0\" code 10"),
+        "channel3l must be 0.4.0/code10");
+    assert!(check_source(app).is_ok(), "channel3l checks");
+}
+
+#[test]
+fn canvas_image_and_pad_overlay_surface() {
+    // 1.2b visual: plate image inside canvas + pad overlaid on tube.
+    let src = "state S { batch: String = \"\" }\nscreen Main(state: S) { column { canvas(label = \"room\", height = 203) { image(asset = \"bedroom-plate.webp\", x = 0, y = 0, w = 360, h = 203) } pad(label = \"tube\", height = 203, overlay = true, bind = state.batch) { } } }";
+    let prog = check_source(src).expect("image+overlay checks");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    assert!(c.contains("image\\t"), "canvas commands must encode image: {}", c);
+    assert!(kt.contains("LaghuPadView") && kt.contains("topMargin"), "overlay pad must overlap canvas");
+    assert!(kt.contains("bedroom-plate") || kt.contains("image"), "host must draw asset image");
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(app.contains("bedroom-plate.webp") && app.contains("basement-den-plate.webp"), "both plates");
+    assert!(app.contains("overlay = true"), "pad overlaid on tube");
     assert!(check_source(app).is_ok(), "channel3l checks");
 }
 

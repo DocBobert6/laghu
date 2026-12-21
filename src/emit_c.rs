@@ -495,6 +495,18 @@ pub(crate) fn canvas_c(gen: &Gen) -> String {
                     let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"crt\\t%d\\n\", ({} ? 1 : 0) + ({} ? 2 : 0) + ({} ? 4 : 0) + ({} ? 8 : 0));",
                         raw("scanlines"), raw("aperture"), raw("vignette"), raw("curvature"));
                 }
+                "image" => {
+                    // Canvas image (1.2b): flat app asset drawn as a
+                    // textured quad; asset name is a plain string
+                    // value (state may select the plate), geometry
+                    // logical canvas coordinates.
+                    let asset = match arg("asset") {
+                        Some(a) => ctx.expr(&a.expr),
+                        None => "\"\"".into(),
+                    };
+                    let _ = writeln!(out, "        off += snprintf(buf + off, sizeof(buf) - off, \"image\\t%g\\t%g\\t%g\\t%g\\t%s\\n\", {}, {}, {}, {}, {});",
+                        num("x", "0"), num("y", "0"), num("w", "0"), num("h", "0"), asset);
+                }
                 "extFrame" => {
                     // External-frame slot (seam 0.1): plain values
                     // only; the host owns the OES texture, the

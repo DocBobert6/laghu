@@ -147,13 +147,17 @@ p=/sz=/t=/hist= normalised 0..1000; host geometry summary only,
 no thresholds; ended drag measured to lifting pointer final
 position, dragDy normalised to pad height; derived gestures pure Laghu via fieldInt(text,
 key) -> Int first key=<int> token; cancel clears all pointers;
-label E1001, gesture actions need button alternatives;
+label E1001, gesture actions need button alternatives; overlay = true = transparent pad pulled up over preceding canvas;
 facade pointerStats() -> String exact shape reports batches/
 samples/draws/activePointers — draws move only on touch, idle
 proof; ceilings: scaled-int encoding not typed samples,
 pressure/size device-reported, pad facade requests drain at
 gesture end). Canvas draw commands
-also include `extFrame(slot = 0, producer = state.producer,
+also include `image(asset = "plate.webp", x = 0, y = 0, w = 360,
+h = 203)` (flat app asset textured quad, asset string may come
+from state; decode failure draws nothing) and
+`canvas(..., cover = true)` cover-scales the logical box
+(edges crop, never stretched). Also `extFrame(slot = 0, producer = state.producer,
 x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480,
 crop = state.crop, scanlines = state.scan, curvature =
 state.curv, vignette = state.vig, continuous = state.continuous)`:

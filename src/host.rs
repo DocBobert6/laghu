@@ -269,20 +269,28 @@ impl<'a> KGen<'a> {
                         Some(Expr::Field(_, f)) => Some(f.clone()),
                         _ => None,
                     };
+                    let overlay = matches!(arg("overlay").map(|a| &a.expr), Some(Expr::Bool(true)));
                     let idx = self.event_idx; self.event_idx += 1;
                     match &bind_field {
                         Some(field) => {
                             let cap = cap_first(field);
-                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
-                                indent, v, c_escape(&label), cap, idx, cap);
+                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\", {}) {{ batch -> nativeSet{}(batch); nativeEvent{}(); nativeSet{}(\"\"); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
+                                indent, v, c_escape(&label), overlay, cap, idx, cap);
                         }
                         None => {
-                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\") {{ batch -> nativeEvent{}(); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
-                                indent, v, c_escape(&label), idx);
+                            let _ = writeln!(out, "{}val {} = LaghuPadView(this, \"{}\", {}) {{ batch -> nativeEvent{}(); if (batch.contains(\"ended=1\") || batch.contains(\"cancelled=1\")) afterEvent() else refresh() }}",
+                                indent, v, c_escape(&label), overlay, idx);
                         }
                     }
                     self.apply_a11y(node, &v, out, indent);
-                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    if overlay {
+                        // Overlay pad (1.2b): transparent, pulled up
+                        // over the preceding canvas by its own height
+                        // so gestures land on the tube itself.
+                        let _ = writeln!(out, "{}val {}Lp = LinearLayout.LayoutParams(-1, dp({})); {}Lp.topMargin = -dp({}); {}.elevation = dp(4).toFloat(); {}.addView({}, {}Lp)", indent, v, height, v, height, v, parent, v, v);
+                    } else {
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    }
                 }
                 "textfield" => {
                     let hint = match arg("hint").map(|a| &a.expr) {
@@ -466,17 +474,18 @@ impl<'a> KGen<'a> {
                         Some(Expr::Int(n)) => *n,
                         _ => 220,
                     };
+                    let cover = matches!(arg("cover").map(|a| &a.expr), Some(Expr::Bool(true)));
                     let idx = self.canvas_idx; self.canvas_idx += 1;
                     let renderer = match arg("renderer").map(|a| &a.expr) {
                         Some(Expr::Str(r)) if r == "hwui" => "hwui",
                         _ => "gpu",
                     };
                     if renderer == "hwui" {
-                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this, {}.0) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{}\" }}",
-                            indent, v, height, c_escape(&label));
+                        let _ = writeln!(out, "{}val {} = LaghuHwuiCanvasView(this, {}.0, {}) {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}.apply {{ contentDescription = \"{}\" }}",
+                            indent, v, height, cover, c_escape(&label));
                     } else {
-                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes, {}.0).apply {{ contentDescription = \"{}\" }}",
-                            indent, v, height, c_escape(&label));
+                        let _ = writeln!(out, "{}val {} = LaghuCanvasView(this, {{ pct -> lastCanvasDamagePct = pct; canvasDamageEvents++ }}, budgetFrameAllocBytes, {}.0, {}).apply {{ contentDescription = \"{}\" }}",
+                            indent, v, height, cover, c_escape(&label));
                     }
                     let _ = writeln!(out, "{}{}.setCommands(nativeCanvasCommands({}), true)", indent, v, idx);
                     // Landscape fit: the logical 360xheight box is
@@ -601,6 +610,7 @@ object LaghuPadStats {
         " idle=event-driven(no frame callback; draws move only on touch)"
 }
 class LaghuPadView(context: Context, private val padLabel: String,
+                   private val overlay: Boolean = false,
                    private val onBatch: (String) -> Unit) : View(context) {
     private val bgPaint = android.graphics.Paint().apply { color = 0xFF20242C.toInt() }
     private val dotPaint = android.graphics.Paint().apply {
@@ -624,8 +634,10 @@ class LaghuPadView(context: Context, private val padLabel: String,
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
         LaghuPadStats.draws++
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        canvas.drawText(padLabel, 24f, 48f, textPaint)
+        if (!overlay) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+            canvas.drawText(padLabel, 24f, 48f, textPaint)
+        }
         for ((_, pos) in pointers) {
             canvas.drawCircle(pos[0], pos[1], 42f, dotPaint)
         }
@@ -785,7 +797,8 @@ pub(crate) const CANVAS_VIEW: &str = r##"
 // aware: atlas/vertex/cache caps derive from frameAllocBudgetBytes.
 class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                       private val budgetBytes: Long = 262144L,
-                      private val logicalHeight: Double = 220.0) :
+                      private val logicalHeight: Double = 220.0,
+                      private val cover: Boolean = false) :
     android.opengl.GLSurfaceView(context), android.opengl.GLSurfaceView.Renderer {
     var commandsString: String = ""
         private set
@@ -902,6 +915,9 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                 c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
                 c.text = p.drop(5).joinToString("\t") }
             "crt" -> { c.kind = "crt"; c.nums[0] = d(1); c.color = ""; c.text = "" }
+            "image" -> { c.kind = "image"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4)
+                c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false
+                c.text = p.getOrElse(5) { "" } }
             "extframe" -> { c.kind = "extframe"
                 for (i in 0..12) c.nums[i] = d(i + 1)
                 c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false; c.text = "" }
@@ -912,7 +928,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
     // Logical 360 x logicalHeight space, uniform scale, centred:
     // a circle stays round at any declared height (Clock 0.1.1 dial
     // was a tall ellipse under the old fixed 360x220 stretch).
-    private fun sScale() = minOf(width / 360.0, height / logicalHeight)
+    private fun sScale() = if (cover) maxOf(width / 360.0, height / logicalHeight) else minOf(width / 360.0, height / logicalHeight)
     private fun sx(x: Double) = ((width - 360.0 * sScale()) / 2.0 + x * sScale()).toFloat()
     private fun sy(y: Double) = ((height - logicalHeight * sScale()) / 2.0 + y * sScale()).toFloat()
     private fun boundsPx(c: Cmd): Rect {
@@ -924,6 +940,8 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                              sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
             "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
                            maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
+            "image" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1]).toInt(),
+                            sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[3]).toInt())
             "extframe" -> Rect(sx(c.nums[2]).toInt(), sy(c.nums[3]).toInt(),
                                sx(c.nums[2] + c.nums[4]).toInt(), sy(c.nums[3] + c.nums[5]).toInt())
             else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
@@ -965,9 +983,34 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         if (ok[0] == 0) { gpuError = "shader:" + android.opengl.GLES20.glGetShaderInfoLog(s).take(120).replace(' ', '_'); return 0 }
         return s
     }
+    private val imageTex = HashMap<String, Int>()
+    private fun assetTexture(name: String): Int {
+        imageTex[name]?.let { return it }
+        val bmp = try {
+            context.assets.open(name).use { android.graphics.BitmapFactory.decodeStream(it) }
+        } catch (e: Throwable) { null }
+        if (bmp == null) { imageTex[name] = 0; return 0 }
+        val ids = IntArray(1)
+        android.opengl.GLES20.glGenTextures(1, ids, 0)
+        android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, ids[0])
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
+            android.opengl.GLES20.GL_TEXTURE_MIN_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
+            android.opengl.GLES20.GL_TEXTURE_MAG_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
+            android.opengl.GLES20.GL_TEXTURE_WRAP_S, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D,
+            android.opengl.GLES20.GL_TEXTURE_WRAP_T, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
+        android.opengl.GLUtils.texImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        bmp.recycle()
+        imageTex[name] = ids[0]
+        return ids[0]
+    }
     private fun deleteGlResources() {
         for ((_, v) in atlas) android.opengl.GLES20.glDeleteTextures(1, intArrayOf(v[0]), 0)
         atlas.clear()
+        for ((_, v) in imageTex) if (v != 0) android.opengl.GLES20.glDeleteTextures(1, intArrayOf(v), 0)
+        imageTex.clear()
     }
     override fun onSurfaceCreated(gl: javax.microedition.khronos.opengles.GL10?,
                                   cfg: javax.microedition.khronos.egl.EGLConfig?) {
@@ -1045,7 +1088,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
         android.opengl.GLES20.glViewport(0, 0, surfW, surfH)
         extRecoverIfNeeded()
     }
-    private fun gScale() = minOf(surfW / 360.0, surfH / logicalHeight)
+    private fun gScale() = if (cover) maxOf(surfW / 360.0, surfH / logicalHeight) else minOf(surfW / 360.0, surfH / logicalHeight)
     private fun ndcX(x: Double) = (((surfW - 360.0 * gScale()) / 2.0 + x * gScale()) / surfW * 2.0 - 1.0).toFloat()
     private fun ndcY(y: Double) = (1.0 - ((surfH - logicalHeight * gScale()) / 2.0 + y * gScale()) / surfH * 2.0).toFloat()
     private fun textTexture(text: String, sizePx: Float): IntArray {
@@ -1523,6 +1566,20 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
                     v(x, yTop + hLogical, col, 0f, 1f)
                     flush(true, tex[0])
                 }
+                "image" -> {
+                    flush(false)
+                    val texId = assetTexture(c.text)
+                    if (texId != 0) {
+                        val white = floatArrayOf(1f, 1f, 1f, 1f)
+                        val x0 = c.nums[0]; val y0 = c.nums[1]
+                        val x1 = x0 + c.nums[2]; val y1 = y0 + c.nums[3]
+                        v(x0, y0, white, 0f, 0f); v(x1, y0, white, 1f, 0f)
+                        v(x0, y1, white, 0f, 1f)
+                        v(x1, y0, white, 1f, 0f); v(x1, y1, white, 1f, 1f)
+                        v(x0, y1, white, 0f, 1f)
+                        flush(true, texId)
+                    }
+                }
                 "extframe" -> {
                     flush(false)
                     extApertureW = (c.nums[4] * gScale()).toInt()
@@ -1546,7 +1603,7 @@ class LaghuCanvasView(context: Context, private val onDamage: (Double) -> Unit,
 }
 
 
-class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 220.0, private val onDamage: (Double) -> Unit) : View(context) {
+class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 220.0, private val cover: Boolean = false, private val onDamage: (Double) -> Unit) : View(context) {
     fun stats(): String = "renderer=AndroidCanvasHWUI(fallback) poolReused=" + poolReused + " poolAllocated=" + poolAllocated
     var commandsString: String = ""
         private set
@@ -1620,6 +1677,9 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
             "text" -> { c.kind = "text"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3)
                 c.color = p.getOrElse(4) { "white" }; c.color2 = ""; c.gradient = false; c.stroke = false
                 c.text = p.drop(5).joinToString("\t") }
+            "image" -> { c.kind = "image"; c.nums[0]=d(1); c.nums[1]=d(2); c.nums[2]=d(3); c.nums[3]=d(4)
+                c.color = ""; c.color2 = ""; c.gradient = false; c.stroke = false
+                c.text = p.getOrElse(5) { "" } }
             "extframe" -> { c.kind = "extframe"
                 for (i in 0..12) c.nums[i] = d(i + 1)
                 c.color = ""; c.text = "" }
@@ -1634,7 +1694,7 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
     }
 
     // Logical 360 x logicalHeight space, uniform scale, centred.
-    private fun sScale() = minOf(width / 360.0, height / logicalHeight)
+    private fun sScale() = if (cover) maxOf(width / 360.0, height / logicalHeight) else minOf(width / 360.0, height / logicalHeight)
     private fun sx(x: Double) = ((width - 360.0 * sScale()) / 2.0 + x * sScale()).toFloat()
     private fun sy(y: Double) = ((height - logicalHeight * sScale()) / 2.0 + y * sScale()).toFloat()
 
@@ -1647,6 +1707,8 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
                              sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[2]).toInt())
             "line" -> Rect(minOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), minOf(sy(c.nums[1]), sy(c.nums[3])).toInt(),
                            maxOf(sx(c.nums[0]), sx(c.nums[2])).toInt(), maxOf(sy(c.nums[1]), sy(c.nums[3])).toInt())
+            "image" -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1]).toInt(),
+                            sx(c.nums[0] + c.nums[2]).toInt(), sy(c.nums[1] + c.nums[3]).toInt())
             "extframe" -> Rect(sx(c.nums[2]).toInt(), sy(c.nums[3]).toInt(),
                                sx(c.nums[2] + c.nums[4]).toInt(), sy(c.nums[3] + c.nums[5]).toInt())
             else -> Rect(sx(c.nums[0]).toInt(), sy(c.nums[1] - c.nums[2]).toInt(),
@@ -1697,6 +1759,17 @@ class LaghuHwuiCanvasView(context: Context, private val logicalHeight: Double = 
                     paint.style = Paint.Style.FILL
                     paint.textSize = (c.nums[2] * sScale()).toFloat()
                     canvas.drawText(c.text, sx(c.nums[0]), sy(c.nums[1]), paint)
+                }
+                "image" -> {
+                    val bmp = try {
+                        context.assets.open(c.text).use { android.graphics.BitmapFactory.decodeStream(it) }
+                    } catch (e: Throwable) { null }
+                    if (bmp != null) {
+                        canvas.drawBitmap(bmp, null,
+                            android.graphics.RectF(sx(c.nums[0]), sy(c.nums[1]),
+                                sx(c.nums[0] + c.nums[2]), sy(c.nums[1] + c.nums[3])), paint)
+                        bmp.recycle()
+                    }
                 }
                 "extframe" -> {
                     // HWUI fallback has no OES pipeline: blank dark

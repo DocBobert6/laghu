@@ -1238,6 +1238,15 @@ the picture parameters above; the label is required (E1001).
 Dragging writes the field and refreshes live; the value persists
 when the drag stops.
 
+An `image(asset = "plate.webp", x = 0, y = 0, w = 360, h = 203)`
+canvas command draws a flat app asset as a textured quad in
+logical canvas coordinates (all five arguments required, E1304;
+the asset name is a plain string value, so state can select
+between plates). Decode failure draws nothing, never crashes.
+`canvas(..., cover = true)` cover-scales the logical box
+(uniform scale, edges crop, never stretched) instead of
+letterboxing it — the room-plate fit.
+
 App assets: flat files in a sibling `assets/` directory are
 copied by `laghu build` and packaged into the APK under
 `assets/` (AAB `base/assets/`), stored uncompressed. Flat only —
@@ -1573,7 +1582,10 @@ op reads `busy=true` with the running op named.
 ### Pointer pad: batched multi-touch stream (seam 0.4)
 
 `pad(label = "...", height = 200, bind = state.batch) { handler }`
-is a touch surface delivering one batch per MotionEvent (Android
+is a touch surface. `overlay = true` makes the pad transparent
+and pulls it up over the preceding canvas by its own height,
+so gestures land on the canvas itself (a tube/plate surface)
+instead of a separate bar below it. delivering one batch per MotionEvent (Android
 coalesces moves to vsync; historical samples ride along, `hist=1`).
 The host writes the batch into the bound String field, runs the
 handler, then clears the field before any persist — transient

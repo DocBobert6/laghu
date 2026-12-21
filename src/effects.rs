@@ -174,10 +174,21 @@ pub(crate) fn check_ui(
                 // Canvas children are draw commands compiled to a native
                 // display list; anything else has no drawing meaning.
                 for child in &node.children {
-                    if !["rect", "circle", "line", "drawText", "crt", "extFrame"].contains(&child.kind.as_str()) {
+                    if !["rect", "circle", "line", "drawText", "crt", "extFrame", "image"].contains(&child.kind.as_str()) {
                         diags.push(Diag::new("E1304",
                             format!("'{}' is not a canvas draw command — a canvas draws shapes and text, it does not host interactive UI", child.kind),
-                            child.line, child.col, "use rect(...), circle(...), line(...), drawText(...), crt(...), or extFrame(...) inside canvas"));
+                            child.line, child.col, "use rect(...), circle(...), line(...), drawText(...), crt(...), extFrame(...), or image(...) inside canvas"));
+                    }
+                    if child.kind == "image" {
+                        let carg = |n: &str| child.args.iter().find(|a| a.name.as_deref() == Some(n));
+                        for req in ["asset", "x", "y", "w", "h"] {
+                            if carg(req).is_none() {
+                                diags.push(Diag::new("E1304",
+                                    format!("image is missing {} = ... — a canvas image needs asset, x, y, w and h in logical canvas coordinates", req),
+                                    child.line, child.col,
+                                    "write image(asset = \"plate.webp\", x = 0, y = 0, w = 360, h = 203)"));
+                            }
+                        }
                     }
                     if child.kind == "extFrame" {
                         // External-frame slot (0.29.0 seam 0.1): the
@@ -264,7 +275,7 @@ pub(crate) fn check_ui(
             // Draw commands are only meaningful inside canvas (checked
             // above); their argument expressions are draw code, so the
             // E2001 io/block check below applies to them too.
-            "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" => {}
+            "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" | "image" => {}
             other => {
                 diags.push(Diag::new("E1304", format!("'{}' is not a known UI element", other),
                     node.line, node.col, "use column, row, text, button, switch, slider, pad, textfield, list, imagePlaceholder, cover, canvas, or engineView"));

@@ -33,7 +33,7 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.3.5" code 9
+app "Channel 3L" package "app.channel3l" version "0.4.0" code 10
 // Landscape only, like original Channel 3 (Robert ruling
 // 2026-12-20): portrait is not a supported layout.
 orientation "sensorLandscape"
@@ -155,9 +155,16 @@ state ShellState {
     room: Int = 0,
     roomName: String = "Bedroom",
     zoomProminent: Bool = false,
-    apertureX: Int = 30,
-    apertureW: Int = 300,
-    apertureH: Int = 225,
+    apertureX: Int = 113,
+    apertureY: Int = 21,
+    apertureW: Int = 124,
+    apertureH: Int = 93,
+    plateX: Int = 0,
+    plateY: Int = 0,
+    plateW: Int = 360,
+    plateH: Int = 203,
+    plateAsset: String = "bedroom-plate.webp",
+    osdShort: String = "CH 3",
     frameXMilli: Int = 0,
     frameYMilli: Int = 0,
     transient gestureNote: String = "gesture: none yet (diagnostic readout)",
@@ -189,6 +196,7 @@ fun updateReadout(inout state: ShellState) {
     var p = playlistAt(state, state.currentChannel)
     if (state.gameLoaded) {
         state.osdColour = "quiet"
+        state.osdShort = "CH 3"
         state.osdText = "CH 3 game stub: ${state.gameTitle} (locked, close game to surf)"
         return
     }
@@ -197,15 +205,18 @@ fun updateReadout(inout state: ShellState) {
         if (state.playlists[p].shuffle) { sh = "Shuffle ON" }
         var x = state.playlists[p].itemIndex + 1
         if (state.playlists[p].itemCount == 0) { x = 0 }
+        state.osdShort = "CH ${state.currentChannel} ${state.playlists[p].name}"
         state.osdText = "CH ${state.currentChannel} ${state.playlists[p].name} | ${x}/${state.playlists[p].itemCount} | ${sh} | ${state.playlists[p].playedCount} of ${state.playlists[p].itemCount} played"
         state.osdColour = "quiet"
         return
     }
     if (state.currentChannel == 3) {
+        state.osdShort = "CH 3"
         state.osdText = "CH 3 home | ${state.presetName} | ${state.roomName}"
         state.osdColour = "quiet"
         return
     }
+    state.osdShort = "CH ${state.currentChannel}"
     state.osdText = "CH ${state.currentChannel} unassigned | snow"
     state.osdColour = "green"
 }
@@ -1282,20 +1293,42 @@ fun validateSettings(inout state: ShellState) {
     if (state.frameXMilli > 500) { state.frameXMilli = 500 }
     if (state.frameYMilli < -500) { state.frameYMilli = -500 }
     if (state.frameYMilli > 500) { state.frameYMilli = 500 }
+    // Plate geometry matched to original PlateLayout.java:
+    // bedroom plate 2096x1184 aperture 660,120 720x540 (4:3),
+    // cabinet centre 1020,380, prominent zoom 1.45; den plate
+    // 2048x1152 aperture 784,177 464x348, cabinet centre
+    // 1016,355, prominent zoom 2.03 (cabinet-fit). Logical
+    // canvas 360x203 (16:9 room whole); prominent scales the
+    // plate about the cabinet centre to canvas centre, exact
+    // 4:3 aperture at both presets. Instant preset switch
+    // (original animates 820ms; labelled difference).
+    var zoomMilli = 1000
     if (state.zoomProminent) {
-        state.apertureX = 0
-        state.apertureW = 360
-        state.apertureH = 270
-    } else {
-        state.apertureX = 30
-        state.apertureW = 300
-        state.apertureH = 225
+        if (state.room == 1) { zoomMilli = 2030 } else { zoomMilli = 1450 }
     }
+    state.plateW = 360 * zoomMilli / 1000
+    state.plateH = 203 * zoomMilli / 1000
+    if (state.room == 1) {
+        state.plateAsset = "basement-den-plate.webp"
+        state.plateX = 180 - 1016 * state.plateW / 2048
+        state.plateY = 101 - 355 * state.plateH / 1152
+        state.apertureX = state.plateX + 784 * state.plateW / 2048
+        state.apertureY = state.plateY + 177 * state.plateH / 1152
+        state.apertureW = 464 * state.plateW / 2048
+    } else {
+        state.plateAsset = "bedroom-plate.webp"
+        state.plateX = 180 - 1020 * state.plateW / 2096
+        state.plateY = 101 - 380 * state.plateH / 1184
+        state.apertureX = state.plateX + 660 * state.plateW / 2096
+        state.apertureY = state.plateY + 120 * state.plateH / 1184
+        state.apertureW = 720 * state.plateW / 2096
+    }
+    state.apertureH = state.apertureW * 3 / 4
 }
 fun toggleRoom(inout state: ShellState) {
     if (state.room == 0) { state.room = 1 } else { state.room = 0 }
     validateSettings(state)
-    state.status = "Room: ${state.roomName} (choice persisted, live; plate art for both rooms is bundle 1.2b, labelled)"
+    state.status = "Room: ${state.roomName} (choice persisted, live plate switch)"
     updateReadout(state)
 }
 fun setZoomProminent(inout state: ShellState, prominent: Bool) {
@@ -1374,7 +1407,7 @@ fun go(inout state: ShellState, name: String) {
     state.screen = name
     state.visits = state.visits + 1
     if (name == "settings") {
-        state.status = "Settings: preset ${state.presetName}, room ${state.roomName} (plate art bundle 1.2b)"
+        state.status = "Settings: preset ${state.presetName}, room ${state.roomName}"
     }
     if (name == "library") {
         rebuildVisible(state)
@@ -1519,11 +1552,13 @@ fun onBack(inout state: ShellState) {
 }
 screen Shell(state: ShellState) {
     column {
-        text("Channel 3L 0.3.5", size = 24)
-        canvas(label = "Channel 3L tube aperture, exact 4:3", height = 270) {
-            extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = 0, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
+        text("Channel 3L 0.4.0", size = 24)
+        canvas(label = "Channel 3L room plate with tube aperture, exact 4:3", height = 203, cover = true) {
+            image(asset = state.plateAsset, x = state.plateX, y = state.plateY, w = state.plateW, h = state.plateH)
+            extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = state.apertureY, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
+            drawText(text = state.osdShort, x = state.apertureX + 4, y = state.apertureY + 13, size = 11, color = "green")
         }
-        pad(label = "Tube gesture pad: swipe up or down to surf, tap to pause, pinch bedroom or prominent", height = 110, bind = state.batch) { onPad(state) }
+        pad(label = "Tube gesture pad: swipe up or down to surf, tap to pause, pinch bedroom or prominent", height = 203, overlay = true, bind = state.batch) { onPad(state) }
         text(state.osdText, size = 16)
         text(state.gestureNote, size = 13)
         text("Power: ${state.power} Screen: ${state.screen} OSD: ${state.osdColour} Room: ${state.roomName} Zoom prominent: ${state.zoomProminent}", size = 12)
@@ -1544,7 +1579,7 @@ screen Shell(state: ShellState) {
             button(label = "Close game") { closeGame(state) }
             button(label = "Tune selected playlist") { tuneSelectedPlaylist(state) }
         }
-        text("Library shelf (functional; plate/shelf art bundle 1.2b)", size = 18)
+        text("Library shelf", size = 18)
         row {
             button(label = "Grant folder") { grantFolder(state) }
             button(label = "Scan folder") { scanFolder(state) }
@@ -1562,7 +1597,7 @@ screen Shell(state: ShellState) {
         text("Kind filter: ${state.kindFilter} sortMode=${state.sortMode} favOnly=${state.favOnly}", size = 12)
         list(state.visible, height = 300, grid = true, select = state.selectedIndex) {
             row {
-                text(item.title, size = 14)
+                text(item.title, size = 13)
                 text("${item.kind} - ${item.sizeKb} KB", size = 12)
             }
         }
@@ -1623,6 +1658,6 @@ screen Shell(state: ShellState) {
             button(label = "Read stats") { extStats() }
         }
         text("Stats: ${state.stats}", size = 12)
-        text("Bundle 1.2a labelled: swipe surf, shuffle bag, CH 3 game lock stub, settings/OSD state, persistence; plate/room/shelf art + OSD look bundle 1.2b, disc stub no engine, events poll-only, background pause Phase 3.", size = 12)
+        text("Bundle 1.2b labelled: bedroom/den plate whole-room homepage, green CH OSD, pad overlaid on tube; zoom preset instant (original animates), disc stub no engine, events poll-only, background pause Phase 3.", size = 12)
     }
 }
