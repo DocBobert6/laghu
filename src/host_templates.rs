@@ -3949,7 +3949,7 @@ __TICK_STOP__        stopCrtAnimation()
         for (v in canvasViews) (v as? android.opengl.GLSurfaceView)?.onPause()
         super.onPause()
         try { trimMemoryNow("background") } catch (e: Throwable) { }
-        LaghuStateStore.write(this, nativeSerialize()); saves++
+__ON_PAUSE_HOOK__        LaghuStateStore.write(this, nativeSerialize()); saves++
     }
 
     private var lastPersistMs = 0L
@@ -4019,7 +4019,12 @@ __ON_BACK__        return false
     // tick; persist at most once a second, and always on pause.
     private fun afterTick() { afterEventInternal(true) }
 
-    private fun afterEventInternal(throttlePersist: Boolean) {
+    // Drain the host-bridge/facade queue once. Shared by
+    // afterEventInternal and the onPause hook sequence
+    // (capture -> drain -> commit -> drain -> persist), so a
+    // facade result queued on background lands and commits
+    // before process death, no poll needed.
+    private fun drainPending() {
         val pending = timedCrossing { nativePendingRequest() }
         if (pending.isNotEmpty()) {
             // Persist before draining facade requests: an app facade
@@ -4058,6 +4063,10 @@ __FACADE_DISPATCH__
                 }
             }
         }
+    }
+
+    private fun afterEventInternal(throttlePersist: Boolean) {
+        drainPending()
         if (!throttlePersist ||
             android.os.SystemClock.uptimeMillis() - lastPersistMs >= 1000L) persist()
         refresh()

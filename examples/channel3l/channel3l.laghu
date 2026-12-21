@@ -33,7 +33,7 @@
 // Events poll-only (labelled ceiling): auto-next and
 // error-skip act on Poll media. Disc = labelled stub, no
 // engine (Phase 2). Background pauses (Phase 3 decision).
-app "Channel 3L" package "app.channel3l" version "0.3.3" code 7
+app "Channel 3L" package "app.channel3l" version "0.3.4" code 8
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -120,6 +120,7 @@ state ShellState {
     pendingUri: String = "",
     pendingItemIndex: Int = -1,
     transient playIntent: Bool = false,
+    transient pauseArmed: Bool = false,
     mediaStatus: String = "media not loaded yet",
     errorLap: Int = 0,
     transient handledKey: String = "",
@@ -1478,6 +1479,24 @@ fun togglePower(inout state: ShellState) {
         state.status = "Swipe up/down on the TV to change channel. Tap pauses, pinch zooms bedroom/prominent. (one-time hint)"
     }
 }
+// Background hook (0.3.4): host Activity.onPause calls this,
+// drains the facade queue, calls it again, drains, persists.
+// First call commits any older pending capture, then captures
+// the live position fresh (playing or tap-paused alike);
+// second call commits the drained capture into resumeMs
+// before process death — no Poll media needed (0.3.3 device
+// FAIL: resume survived only with a poll before closing).
+fun onPause(inout state: ShellState) {
+    if (state.pauseArmed) {
+        state.pauseArmed = false
+        commitPendingResume(state)
+        return
+    }
+    state.pauseArmed = true
+    commitPendingResume(state)
+    state.capturedMs = -1
+    captureResume(state)
+}
 fun onBack(inout state: ShellState) {
     state.backCount = state.backCount + 1
     if (state.power == false) {
@@ -1497,7 +1516,7 @@ fun onBack(inout state: ShellState) {
 }
 screen Shell(state: ShellState) {
     column {
-        text("Channel 3L 0.3.3", size = 24)
+        text("Channel 3L 0.3.4", size = 24)
         canvas(label = "Channel 3L tube aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = state.apertureX, y = 0, w = state.apertureW, h = state.apertureH, frameW = 640, frameH = 480, crop = state.overscan, scanlines = state.scan, curvature = state.curv, vignette = state.vig, continuous = false)
         }

@@ -24,14 +24,14 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
                 // fun onBack(inout state: S), Unit. Anything else
                 // named onBack would silently not be the Back
                 // handler, so it is a compile error, not a no-op.
-                if name == "onBack" {
+                if name == "onBack" || name == "onPause" {
                     let ok = ret.is_none() && params.len() == 1
                         && params[0].kind == ParamKind::Inout
                         && state_names.contains(params[0].ty.name.as_str());
                     if !ok {
                         diags.push(Diag::new("E3907",
-                            "onBack must be fun onBack(inout state: S) with no return type: the host calls it when system Back reaches the navigation root, and declaring it means Back is always consumed (never exits)".to_string(),
-                            *line, *col, "write fun onBack(inout state: S) { ... }, or rename the function"));
+                            format!("{name} must be fun {name}(inout state: S) with no return type: onBack is called when system Back reaches the navigation root (declaring it means Back is always consumed, never exits); onPause is called by Activity.onPause, facade queue drained between two calls, before the final persist"),
+                            *line, *col, format!("write fun {name}(inout state: S) {{ ... }}, or rename the function")));
                     }
                 }
                 let mut seen = BTreeSet::new();

@@ -1376,7 +1376,12 @@ Laghu-owned: declaring `fun onBack(inout state: S)` means the
 host calls it when system Back reaches the navigation root and
 Back is always consumed (never exits); without it, Back pops
 the navigation stack and exits at the root. A wrong onBack shape
-is E3907, never a silent no-op:
+is E3907, never a silent no-op. Background work can be
+Laghu-owned too: declaring `fun onPause(inout state: S)` means
+Activity.onPause calls it, drains the facade queue, calls it
+again so the app can commit what the drain delivered, drains
+again, then persists — capture-on-background commits before
+process death with no poll. Wrong onPause shape is E3907:
 
 ```laghu
 app "Shell"
@@ -1669,7 +1674,7 @@ state-field stubs). The repairs that matter most, by pillar:
 | E3901/E3902 | IME/a11y argument values | declared values; customAction on buttons, distinct focusOrder |
 | E3903 | unknown or repeated theme preset | `theme = "material"` once, or no declaration |
 | E3904–E3906 | app identity / tick / pinned deps | dotted package, positive code; one tick; `android/deps.txt` lines pinned exact (size+sha256) |
-| E3907 | transient/onBack misuse | transient on state fields only; `fun onBack(inout state: S)` exactly, or rename |
+| E3907 | transient/onBack/onPause misuse | transient on state fields only; `fun onBack(inout state: S)` / `fun onPause(inout state: S)` exactly, or rename |
 | E3908 | catalogue shape misuse | `catalogue: List<Entry>` with Entry exactly { title/kind/uri: String, sizeKb: Int, favourite: Bool, playCount/resumeMs: Int }, or rename the field |
 
 A type error names both types and the position; there is no

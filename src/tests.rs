@@ -2537,6 +2537,55 @@ fn channel3l_resume_never_zeroed_by_stale_capture() {
 }
 
 #[test]
+fn channel3l_pause_capture_commits_without_poll() {
+    // 1.2a device FAIL (Robert, 2026-12-20, 0.3.3): restart
+    // resume passed ONLY if Poll media was pressed before
+    // closing. Poll commits the pause capture into resumeMs
+    // in-process; without it, resume depended on a pending
+    // capture surviving swipe-kill, and backgrounding while
+    // playing captured nothing at all (host onPause only
+    // persisted state; live position stayed in the player).
+    // Fix: generic `fun onPause(inout state: S)` hook — host
+    // Activity.onPause calls it, drains the facade queue
+    // (capture result lands + persists), calls it again so
+    // the app commits the fresh capture, drains, then final
+    // persist. Pause/background then swipe-kill restores
+    // resume with no poll.
+    let src = "app \"Shell\" package \"app.example.shell\" version \"0.1.0\" code 1\nstate S { n: Int = 0 }\nfun onPause(inout state: S) { state.n = state.n + 1 }\nscreen Main(state: S) { column { text(\"x\") } }";
+    let prog = check_source(src).expect("onPause shape checks");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    assert!(c.contains("nativeOnPause"),
+        "generated C must expose nativeOnPause");
+    // Host onPause sequence: handler, drain, handler, drain,
+    // before the final persist — capture commits pre-death.
+    let pause = kt.split("override fun onPause() {").nth(1).unwrap()
+        .split("private var lastPersistMs").next().unwrap();
+    let first = pause.find("nativeOnPause()").expect("onPause calls handler");
+    let drain = pause[first..].find("drainPending()").expect("onPause drains facade queue") + first;
+    let second = pause[drain..].find("nativeOnPause()").expect("onPause calls handler again to commit") + drain;
+    assert!(first < drain && drain < second,
+        "onPause must capture, drain, then commit");
+    // Plain app: no onPause surface.
+    let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
+    let (_c2, kt2, _m2) = generate(&plain).unwrap();
+    assert!(!kt2.contains("nativeOnPause"),
+        "plain host must not carry onPause surface");
+    // Wrong shape is E3907, never a silent no-op.
+    let bad = "state S { n: Int = 0 }\nfun onPause(x: Int) { }\nscreen Main(state: S) { column { text(\"x\") } }";
+    assert!(codes(bad).contains(&"E3907"), "{:?}", codes(bad));
+    // App: onPause captures fresh then commits on second call.
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(check_source(app).is_ok(), "channel3l checks");
+    let hook = app.split("fun onPause(inout state: ShellState) {")
+        .nth(1).expect("channel3l declares onPause")
+        .split("fun onBack").next().unwrap();
+    assert!(hook.contains("captureResume(state)"),
+        "onPause must capture live position without poll");
+    assert!(hook.contains("commitPendingResume(state)"),
+        "onPause second call must commit the drained capture");
+}
+
+#[test]
 fn pinned_app_deps_txt_validation() {
     // Seam 0.2 (B): android/deps.txt pins app dependencies, one
     // per line, geckoview-deps.txt format. Valid file validates

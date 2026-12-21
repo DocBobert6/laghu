@@ -584,10 +584,18 @@ impl<'a> Gen<'a> {
     // `fun onBack(inout state: S)` (Channel 3L slice 1.0): Laghu-owned
     // Back policy at the navigation root. Declared = system Back is
     // always consumed (never exits); shape checked E3907.
-    pub(crate) fn has_on_back(&self) -> bool {
+    pub(crate) fn has_on_back(&self) -> bool { self.has_hook("onBack") }
+    // `fun onPause(inout state: S)` (Channel 3L 1.2a): Laghu-owned
+    // background hook. Host Activity.onPause calls it, drains the
+    // facade queue, calls it again (commit what the drain
+    // delivered), drains again, then persists — so a capture
+    // queued on background commits before process death with no
+    // poll. Shape checked E3907 like onBack.
+    pub(crate) fn has_on_pause(&self) -> bool { self.has_hook("onPause") }
+    fn has_hook(&self, hook: &str) -> bool {
         self.prog.decls.iter().any(|d| matches!(d,
             Decl::Fun { name, params, ret, .. }
-            if name == "onBack" && ret.is_none() && params.len() == 1
+            if name == hook && ret.is_none() && params.len() == 1
                 && params[0].kind == ParamKind::Inout
                 && self.state_types.contains(&params[0].ty.name)))
     }

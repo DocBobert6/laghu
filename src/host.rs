@@ -2166,6 +2166,11 @@ import org.json.JSONObject
     host = host.replace("__ON_BACK__", if gen.has_on_back() {
         "        nativeOnBack(); persist(); refresh(); return true\n"
     } else { "" });
+    // onPause (1.2a): declared background hook runs capture ->
+    // drain -> commit -> drain before onPause's final persist.
+    host = host.replace("__ON_PAUSE_HOOK__", if gen.has_on_pause() {
+        "        nativeOnPause(); drainPending(); nativeOnPause(); drainPending()\n"
+    } else { "" });
     host = host.replace("__THEME_ROOT__", if gen.theme.as_deref() == Some("material") {
         "root.setBackgroundColor(0xFFFFFBFE.toInt())\n        "
     } else { "" });
