@@ -196,10 +196,21 @@ pub(crate) fn check_ui(
                 // Canvas children are draw commands compiled to a native
                 // display list; anything else has no drawing meaning.
                 for child in &node.children {
-                    if !["rect", "circle", "line", "drawText", "crt", "extFrame", "layer"].contains(&child.kind.as_str()) {
+                    if !["rect", "circle", "line", "drawText", "crt", "extFrame", "image", "layer"].contains(&child.kind.as_str()) {
                         diags.push(Diag::new("E1304",
                             format!("'{}' is not a canvas draw command — a canvas draws shapes and text, it does not host interactive UI", child.kind),
-                            child.line, child.col, "use rect(...), circle(...), line(...), drawText(...), crt(...), extFrame(...), or layer(parallax = 0.35, scroll = state.scrollY) { ... } inside canvas"));
+                            child.line, child.col, "use rect(...), circle(...), line(...), drawText(...), crt(...), extFrame(...), image(...), or layer(parallax = 0.35, scroll = state.scrollY) { ... } inside canvas"));
+                    }
+                    if child.kind == "image" {
+                        let carg = |n: &str| child.args.iter().find(|a| a.name.as_deref() == Some(n));
+                        for req in ["asset", "x", "y", "w", "h"] {
+                            if carg(req).is_none() {
+                                diags.push(Diag::new("E1304",
+                                    format!("image is missing {} = ... — a canvas image needs asset, x, y, w and h in logical canvas coordinates", req),
+                                    child.line, child.col,
+                                    "write image(asset = \"plate.webp\", x = 0, y = 0, w = 360, h = 203)"));
+                            }
+                        }
                     }
                     if child.kind == "extFrame" {
                         // External-frame slot (0.29.0 seam 0.1): the
@@ -267,6 +278,21 @@ pub(crate) fn check_ui(
                     } },
                 }
             }
+            "pad" | "hostui" => {
+                // Pointer pad (seam 0.4): the label is the
+                // accessibility contract (E1001); every gesture-only
+                // action also needs a non-gesture alternative in the
+                // app (buttons), by construction.
+                match arg("label") {
+                    None => diags.push(Diag::new("E1001",
+                        "this pad has no label — TalkBack users will hear only \"pad\"",
+                        node.line, node.col, "add label = \"...\" describing what the pad controls")),
+                    Some(a) => if let Expr::Str(s) = &a.expr { if s.trim().is_empty() {
+                        diags.push(Diag::new("E1001", "this pad's label is empty",
+                            node.line, node.col, "give the pad a descriptive label"));
+                    } },
+                }
+            }
             "scene" | "sheet" | "dialog" => {
                 if arg("label").is_none() {
                     diags.push(Diag::new("E1001",
@@ -278,10 +304,10 @@ pub(crate) fn check_ui(
             // Draw commands are only meaningful inside canvas (checked
             // above); their argument expressions are draw code, so the
             // E2001 io/block check below applies to them too.
-            "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" | "layer" => {}
+            "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" | "image" | "layer" => {}
             other => {
                 diags.push(Diag::new("E1304", format!("'{}' is not a known UI element", other),
-                    node.line, node.col, "use column, row, text, button, switch, slider, textfield, list, imagePlaceholder, cover, canvas, scene, sheet, dialog, or engineView"));
+                    node.line, node.col, "use column, row, text, button, switch, slider, pad, hostui, textfield, list, imagePlaceholder, cover, canvas, scene, sheet, dialog, or engineView"));
             }
         }
         // UI argument expressions are draw code (pillar 2).

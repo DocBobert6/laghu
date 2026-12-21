@@ -9,14 +9,37 @@ pub(crate) fn phase4_diags(decls: &[Decl]) -> Vec<Diag> {
     let allow_cleartext = decls.iter().any(|d| matches!(d, Decl::AllowCleartext { reason, .. } if !reason.trim().is_empty()));
     let mut theme_seen = false;
     let mut app_seen = false;
+    let state_names: BTreeSet<&str> = decls.iter().filter_map(|d| match d {
+        Decl::State { name, .. } => Some(name.as_str()), _ => None,
+    }).collect();
     for d in decls {
         match d {
+            Decl::Orientation { value, line, col }
+                if !matches!(value.as_str(), "sensorLandscape" | "landscape" | "sensorPortrait" | "portrait") => {
+                diags.push(Diag::new("E3907",
+                    format!("orientation \"{value}\" is not a supported lock — use sensorLandscape, landscape, sensorPortrait, or portrait"),
+                    *line, *col, "write orientation \"sensorLandscape\" for a landscape-only app"));
+            }
             Decl::AllowCleartext { reason, line, col } if reason.trim().is_empty() => {
                 diags.push(Diag::new("E3801",
                     "allowCleartext needs a reason — cleartext HTTP is refused by default, and the exception must say why in the source".to_string(),
                     *line, *col, "write allowCleartext \"local dev server only\" with the real reason"));
             }
             Decl::Fun { name, type_params, specialize, params, ret, line, col, .. } => {
+                // onBack convention (slice 1.0): exactly
+                // fun onBack(inout state: S), Unit. Anything else
+                // named onBack would silently not be the Back
+                // handler, so it is a compile error, not a no-op.
+                if name == "onBack" || name == "onPause" {
+                    let ok = ret.is_none() && params.len() == 1
+                        && params[0].kind == ParamKind::Inout
+                        && state_names.contains(params[0].ty.name.as_str());
+                    if !ok {
+                        diags.push(Diag::new("E3907",
+                            format!("{name} must be fun {name}(inout state: S) with no return type: onBack is called when system Back reaches the navigation root (declaring it means Back is always consumed, never exits); onPause is called by Activity.onPause, facade queue drained between two calls, before the final persist"),
+                            *line, *col, format!("write fun {name}(inout state: S) {{ ... }}, or rename the function")));
+                    }
+                }
                 let mut seen = BTreeSet::new();
                 for tp in type_params {
                     if !seen.insert(tp.clone()) {
@@ -422,7 +445,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             | Decl::Budget { .. } | Decl::Notification { .. } | Decl::WakeLock { .. }
             | Decl::ShareTarget { .. } | Decl::DeepLink { .. } | Decl::Channel { .. }
             | Decl::Pool { .. } | Decl::Import { .. } | Decl::Module { .. } | Decl::AllowCleartext { .. }
-            | Decl::Theme { .. } | Decl::Font { .. } | Decl::Contrast { .. } | Decl::Event { .. } => {}
+            | Decl::Theme { .. } | Decl::Orientation { .. } | Decl::Fullscreen { .. } | Decl::Font { .. } | Decl::Contrast { .. } | Decl::Event { .. } => {}
         }
     }
 

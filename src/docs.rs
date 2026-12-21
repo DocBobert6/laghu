@@ -1076,7 +1076,7 @@ a Laghu web engine.
 
 App glue facades: a facade name the host template does not
 implement dispatches to app glue. Known template names are
-`extStats`, `safCmd`, `safProgress`, `labDeviceInfo`,
+`extStats`, `safCmd`, `safProgress`, `pointerStats`, `labDeviceInfo`,
 `labVibrate`, and `browser*`; every
 other declared name calls a typed method on an object named
 `LaghuAppFacade` in the app package (custom `android/*.kt` source
@@ -1238,6 +1238,16 @@ the picture parameters above; the label is required (E1001).
 Dragging writes the field and refreshes live; the value persists
 when the drag stops.
 
+An `image(asset = "plate.webp", x = 0, y = 0, w = 360, h = 203)`
+canvas command draws a flat app asset as a textured quad in
+logical canvas coordinates (all five arguments required, E1304;
+the asset name is a plain string value, so state can select
+between plates). The quad samples the texture RGB (not the
+text-atlas alpha path). Decode failure draws nothing, never crashes.
+`canvas(..., cover = true)` cover-scales the logical box
+(uniform scale, edges crop, never stretched) instead of
+letterboxing it (letterbox keeps a whole room plate visible).
+
 App assets: flat files in a sibling `assets/` directory are
 copied by `laghu build` and packaged into the APK under
 `assets/` (AAB `base/assets/`), stored uncompressed. Flat only —
@@ -1366,6 +1376,57 @@ screen Main(state: S) {
 }
 ```
 
+A state field can be `transient`: it resets to its default on
+every launch and restore, while sibling fields persist. The wire
+format writes an empty value line for it (descriptor type carries
+a `!` marker), so descriptor order and migration stay aligned;
+restore never assigns it. Record fields cannot be transient
+(E3907) — records are persisted values. Back policy can be
+Laghu-owned: declaring `fun onBack(inout state: S)` means the
+host calls it when system Back reaches the navigation root and
+Back is always consumed (never exits); without it, Back pops
+the navigation stack and exits at the root. A wrong onBack shape
+is E3907, never a silent no-op. Background work can be
+Laghu-owned too: declaring `fun onPause(inout state: S)` means
+Activity.onPause calls it, drains the facade queue, calls it
+again so the app can commit what the drain delivered, drains
+again, then persists — capture-on-background commits before
+process death with no poll. Wrong onPause shape is E3907.
+Orientation can be locked in source: `orientation
+"sensorLandscape"` (also `landscape`, `sensorPortrait`,
+`portrait`) writes `android:screenOrientation` on the main
+activity; any other value is E3907, never silently ignored.
+`fullscreen true` makes the host immersive edge-to-edge:
+system bars hidden (swipe reveals transiently), no root
+padding, no diagnostics surface, and the canvas fills the
+short axis exactly — a room/plate homepage with no header
+or scroll chrome. Pad batches also carry `endXMilli=` /
+`endYMilli=` (0..1000 of the pad) so Laghu policy can
+hit-test tap hotspots.
+A canvas view also fits landscape: when the screen is wider
+than tall its height grows to the short axis (minus title/
+readout room), so the uniform logical scale fills it instead
+of letterboxing the picture tiny in the centre; controls
+below stay reachable by scroll.
+
+```laghu
+app "Shell"
+
+state S {
+    transient power: Bool = false,
+    screen: String = "library"
+}
+
+fun onBack(inout state: S) { state.screen = "library" }
+
+screen Main(state: S) {
+    column {
+        text(state.screen)
+        button(label = "Power") { state.power = state.power == false }
+    }
+}
+```
+
 Repair: give the button a label that says what it does (not "OK"),
 keep targets at 48.dp or larger, and use a declared IME value.
 `laghu fix` inserts label placeholders and applies the 48.dp floor;
@@ -1447,8 +1508,10 @@ The persistable tree grant is the capability: `grant` opens
 host takes the persistable permission and stores the tree URI in
 its own preferences, and no storage permission is declared or
 requested. Laghu holds only scalar status/progress state — file
-bytes never enter Laghu state, and the catalogue of scanned
-entries (name, URI, size, modified, class) stays host-side.
+bytes never enter Laghu state. The catalogue of scanned entries
+(name, URI, size, modified, class) stays host-side unless the
+app declares the catalogue shape (below), in which case scan
+imports classified metadata into Laghu state.
 
 Commands (the command string is Laghu policy; the host executes
 and returns an immediate labelled line, long ops run on the host
@@ -1467,7 +1530,19 @@ executor and update the status line):
   and `truncated=` when a cap bites. No grant reads
   `noGrant=true`; a revoked/expired grant reads
   `revokedGrant=true` with entries unchanged and the re-grant
-  path named — never a silent empty catalogue.
+  path named — never a silent empty catalogue. Catalogue import
+  (Channel 3L bundle 1.1): declaring `catalogue: List<Entry>` in
+  state, where Entry is exactly `{ title: String, kind: String,
+  uri: String, sizeKb: Int, favourite: Bool, playCount: Int,
+  resumeMs: Int }` in that order, opts into import — scan writes
+  classified entries (sorted by name, metadata only,
+  contentBytesRead stays 0) into that value, preserves
+  favourite/playCount/resumeMs by URI across rescans, calls
+  `fun onCatalogue(inout state: S)` if declared, and appends
+  `catalogueImported=`/`preservedByUri=true` to the status line.
+  A malformed catalogue shape is E3908; renaming the field opts
+  out (bench shape, catalogue stays host-side). Revoked grant /
+  cancelled scan leave the catalogue unchanged, labelled.
 - `make|<mib>|<name>` — writes a generated deterministic pattern
   file (byte at offset `i` is `((i*31+7) and 0xff)`) into the
   granted tree root in 256KB chunks, hashing while writing, and
@@ -1511,6 +1586,109 @@ Provider differences (seekable fds, rename support, delete
 support, fsync refusal) are reported in the result line, not
 papered over. One op runs at a time; a second command during an
 op reads `busy=true` with the running op named.
+
+### Pointer pad: batched multi-touch stream (seam 0.4)
+
+`pad(label = "...", height = 200, bind = state.batch) { handler }`
+is a touch surface. `overlay = true` makes the pad transparent
+and pulls it up over the preceding canvas by its own height,
+so gestures land on the canvas itself (a tube/plate surface)
+instead of a separate bar below it. delivering one batch per MotionEvent (Android
+coalesces moves to vsync; historical samples ride along, `hist=1`).
+The host writes the batch into the bound String field, runs the
+handler, then clears the field before any persist — transient
+pointer state is never persisted, and motion batches never write
+the state file; a gesture end (`ended=1`/`cancelled=1`) is one
+ordinary event that drains handler-queued facade requests and
+persists derived state once (so a swipe can load media), while
+mid-gesture batches only refresh. Rotation/process death clears the view and every
+pointer; `ACTION_CANCEL` clears all pointers, so nothing sticks.
+The label is required (E1001); every gesture-only action needs a
+non-gesture alternative in the app (buttons writing the same
+state), by construction.
+
+Batch format: a header line of scaled-integer tokens plus one
+sample line per pointer sample. Header: `batch= phase=
+pointers= maxPointers= samples= hist= pinchMilli= spanMilli=
+dragDxMilli= dragDyMilli= travelMilli= gestureMs= ended=
+cancelled= t=` (milli-units: pinch scale 1000 = gesture-start
+span, drag/travel normalised to pad width; gestureMs from first
+down). Sample: `s id= phase=down|move|up|cancel x= y= p= sz= t=
+hist=` with x/y normalised 0..1000, pressure/size milli where the
+device reports them, t = event time (uptime ms). The host
+computes only raw geometry summary — no tap/pinch thresholds
+host-side. Ended-batch drag is measured to the lifting
+pointer's final event position (the pointer has left the
+active set by then), so `ended=1` carries the full swipe
+displacement; dragDy is normalised to pad height, dragDx
+and travel to pad width. Derived gestures are pure Laghu over the header via
+the `fieldInt(text, key) -> Int` intrinsic (first `key=<int>`
+token, 0 when absent; pure, no effects). Its string sibling
+`fieldText(text, key) -> String` reads the first `key=<value>`
+token (value ends at space/newline, empty when absent) and
+percent-decodes it, so a host overlay can send dialog text
+(`text=My%20Playlist`) through the same batch field; the
+result is a bounded 511-byte buffer, so read it once per
+statement and assign it before the next `fieldText` call:
+
+```laghu
+state S {
+    batch: String = "",
+    preset: String = "bedroom",
+    taps: Int = 0
+}
+fun onPad(inout state: S) {
+    if (fieldInt(state.batch, "pinchMilli") > 1150) {
+        state.preset = "prominent"
+    }
+    if (fieldInt(state.batch, "pinchMilli") > 0) {
+        if (fieldInt(state.batch, "pinchMilli") < 870) {
+            state.preset = "bedroom"
+        }
+    }
+    if (fieldInt(state.batch, "ended") == 1) {
+        if (fieldInt(state.batch, "maxPointers") == 1) {
+            if (fieldInt(state.batch, "gestureMs") < 300) {
+                if (fieldInt(state.batch, "travelMilli") < 40) {
+                    state.taps = state.taps + 1
+                }
+            }
+        }
+    }
+}
+screen Main(state: S) {
+    column {
+        text("Preset: ${state.preset} taps=${state.taps}")
+        pad(label = "Gesture pad: tap or pinch", height = 200, bind = state.batch) { onPad(state) }
+    }
+}
+```
+
+`facade fun pointerStats() -> String into padStats effects []`
+(exact shape only, like `extStats`) reports
+batches/samples/draws/activePointers/lastBatchSamples/lastPhase.
+Energy: the pad invalidates only on touch events — no frame
+callback, no polling — so `draws` standing still between two
+polls with no touch is the idle proof. Ceilings, labelled: one
+pad batch encoding (scaled integers, not typed samples — typed
+pointer records are future work if a real app needs per-sample
+policy beyond the header); pressure/size are device-reported and
+may read 0/1000 constants on some hardware; facade requests
+queued mid-gesture drain at gesture end, not per motion batch.
+
+### Host UI overlay: glue Canvas panels, Laghu brain (hybrid)
+
+`hostui(label = "...", bind = state.batch) { handler }` overlays
+a glue-provided custom Canvas view (`<package>.HostUiView`,
+constructor `(Context, String, (String) -> Unit)`) over the
+preceding canvas, exactly like an overlay pad. The view sends
+command batches (e.g. `uicmd=14 arg=3 ended=1`) into the bound
+String field; the handler runs and the field is cleared before
+persist. Laghu pushes state snapshots to glue through a facade
+command; glue never recomputes Laghu policy. Absent glue is a
+labelled plain view, never a crash. Label required (E1001).
+Channel 3L uses this for the original Channel 3 UI ported into
+host glue while Laghu keeps catalogue/channels/settings policy.
 
 ### Scene layers, measured text, fonts, events, typed seams (0.30.0)
 
@@ -1625,6 +1803,8 @@ state-field stubs). The repairs that matter most, by pillar:
 | E3901/E3902 | IME/a11y argument values | declared values; customAction on buttons, distinct focusOrder |
 | E3903 | unknown or repeated theme preset | `theme = "material"` once, or no declaration |
 | E3904–E3906 | app identity / tick / pinned deps | dotted package, positive code; one tick; `android/deps.txt` lines pinned exact (size+sha256) |
+| E3907 | transient/onBack/onPause/orientation misuse | transient on state fields only; `fun onBack(inout state: S)` / `fun onPause(inout state: S)` exactly, or rename; `orientation "sensorLandscape"` (or landscape/sensorPortrait/portrait) |
+| E3908 | catalogue shape misuse | `catalogue: List<Entry>` with Entry exactly { title/kind/uri: String, sizeKb: Int, favourite: Bool, playCount/resumeMs: Int }, or rename the field |
 | E4001–E4008 | parallax layer / measured text / font role / scene / event / typed seam / sheet-dialog-switch / contrast | parallax on clipped background only; maxWidth for ellipsize/wrap; declared font role; scene background first; checked landing fields; typed records + requires; open Bool, no nesting; meet min or state a waiver |
 
 A type error names both types and the position; there is no

@@ -59,7 +59,10 @@ pub(crate) enum ParamKind { Normal, Inout, Cap }
 pub(crate) struct Param { pub(crate) kind: ParamKind, pub(crate) name: String, pub(crate) ty: TypeExpr }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Field { pub(crate) name: String, pub(crate) ty: TypeExpr, pub(crate) default: Option<Expr> }
+// `transient` state fields (Channel 3L slice 1.0) reset to their
+// default on every launch/restore: serialized as an empty line,
+// never restored. Record fields are never transient (E3907).
+pub(crate) struct Field { pub(crate) name: String, pub(crate) ty: TypeExpr, pub(crate) default: Option<Expr>, pub(crate) transient: bool }
 
 #[derive(Clone, Debug)]
 pub(crate) enum Decl {
@@ -75,6 +78,12 @@ pub(crate) enum Decl {
     Module { #[allow(dead_code)] name: String, #[allow(dead_code)] line: usize, #[allow(dead_code)] col: usize },
     // Phase 4.5: cleartext HTTP refused (E3801) unless declared with reason.
     AllowCleartext { reason: String, line: usize, col: usize },
+    // `orientation "sensorLandscape"` — manifest screenOrientation
+    // lock declared in source (Channel 3L landscape-only ruling).
+    Orientation { value: String, line: usize, col: usize },
+    // `fullscreen true` — immersive edge-to-edge host, no root
+    // padding/diag surface, canvas fills the screen (Channel 3L room).
+    Fullscreen { line: usize, col: usize },
     Screen { name: String, params: Vec<Param>, body: Vec<UiNode>, line: usize, col: usize },
     // `background refresh every 3h { ... }` — declared, constrained,
     // budgeted background work (spec §5.4/§7.5, pillar 2 energy contracts).

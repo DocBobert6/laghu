@@ -216,7 +216,7 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
     out.push_str("        }\n    }\n\n");
     out.push_str("    // LaghuFacade: the generated host implementation slot, one\n");
     out.push_str("    // function per declared facade. Known template names\n");
-    out.push_str("    // (extStats, safCmd, safProgress, labDeviceInfo, labVibrate,\n");
+    out.push_str("    // (extStats, safCmd, safProgress, pointerStats, labDeviceInfo, labVibrate,\n");
     out.push_str("    // browser*) run the\n");
     out.push_str("    // host template implementation; every other name\n");
     out.push_str("    // dispatches to app glue (LaghuAppFacade) and\n");
@@ -252,6 +252,11 @@ pub(crate) fn gen_facade_host(gen: &Gen) -> String {
             // canvas measurements (frames, timestamp, drawMs ring,
             // aperture). No canvas in the app reads canvas=none.
             out.push_str("            return LaghuExtFrames.stats()\n");
+        } else if name == "pointerStats" && params.is_empty() && ret_cat == Cat::Str {
+            // Pointer pad stats (seam 0.4): batches/samples/draws
+            // counters; draws move only on touch, so two polls
+            // apart with no touch prove idle cost.
+            out.push_str("            return LaghuPadStats.stats()\n");
         } else if name == "safCmd" && params.len() == 1
             && cat_of_type(&params[0].ty) == Cat::Str && ret_cat == Cat::Str {
             // SAF byte streaming (seam 0.3): the command string is
@@ -1666,6 +1671,8 @@ pub(crate) const SAF_HOST: &str = r#"
                     .append(inClass.size).append('/')
                     .append(inClass.sumOf { it.sizeBytes })
             }
+            var catalogueNote = ""
+            // __SAF_CATALOGUE_IMPORT__
             val ms = (System.nanoTime() - t0) / 1_000_000
             safSetStatus("PASS saf scan files=" + entries.size + " dirs=" + dirs +
                 " classified=" + classified.size +
@@ -1679,6 +1686,7 @@ pub(crate) const SAF_HOST: &str = r#"
                 " contentBytesRead=0" +
                 (if (safContentBytesRead != 0L)
                     " contentCounterMismatch=" + safContentBytesRead else "") +
+                catalogueNote +
                 " ms=" + ms)
         } catch (e: SecurityException) {
             safSetStatus("PARTIAL saf revokedGrant=true entriesUnchanged=true error=" +
@@ -2107,6 +2115,35 @@ pub(crate) const SAF_HOST: &str = r#"
             safSetStatus("FAIL saf revoke grantReleased=false error=" + safErr(e))
         }
     }
+"#;
+
+// SAF catalogue import (Channel 3L bundle 1.1), spliced into
+// safScan only when the app declares the catalogue shape
+// (checker E3908). Classified entries only, sorted by name,
+// metadata lines title/kind/uri/sizeKb — content bytes are never
+// opened (scan stays contentBytesRead=0). Native import preserves
+// favourite/playCount/resumeMs by URI; onCatalogue (if the app
+// declares it) rebuilds derived state. Status stays poll-only.
+pub(crate) const SAF_CATALOGUE_IMPORT: &str = r#"
+            try {
+                fun cleanCat(s: String): String =
+                    s.replace('\u001F', ' ').replace('\n', ' ').replace('\t', ' ')
+                val lines = StringBuilder()
+                for (e in classified.sortedBy { it.name.lowercase(Locale.US) }) {
+                    lines.append(cleanCat(e.name)).append('\u001F')
+                        .append(e.className).append('\u001F')
+                        .append(e.uriString).append('\u001F')
+                        .append(e.sizeBytes / 1024L).append('\n')
+                }
+                catalogueNote = " " + nativeImportCatalogue(lines.toString())
+                try { javaClass.getMethod("nativeOnCatalogue").invoke(this) }
+                catch (e: NoSuchMethodException) {
+                    catalogueNote += " onCatalogue=undeclared(labelled)"
+                }
+            } catch (e: Throwable) {
+                catalogueNote = " catalogueImported=0 catalogueImportError=" + safErr(e) +
+                    " entriesUnchanged=true (tap Scan again)"
+            }
 "#;
 
 pub(crate) const SAF_STUB: &str = r#"
@@ -2725,6 +2762,7 @@ pub(crate) const HOST_BODY: &str = r#"
     private var diagToggleButton: Button? = null
     private var diagPanelContainer: LinearLayout? = null
     private var builtScreen = -1
+    private var screenRebuildPending = false
     private var screenBuilds = 0
     private val updaters = mutableListOf<() -> Unit>()
     private var viewUpdates = 0L
@@ -4005,7 +4043,7 @@ __TICK_STOP__        stopCrtAnimation()
         for (v in canvasViews) (v as? android.opengl.GLSurfaceView)?.onPause()
         super.onPause()
         try { trimMemoryNow("background") } catch (e: Throwable) { }
-        LaghuStateStore.write(this, nativeSerialize()); saves++
+__ON_PAUSE_HOOK__        LaghuStateStore.write(this, nativeSerialize()); saves++
     }
 
     private var lastPersistMs = 0L
@@ -4043,7 +4081,8 @@ __RELOAD_HOST__
     // leaves the app. Registered via OnBackInvokedCallback (API 33+,
     // predictive back) with onBackPressed as the older-path fallback.
     private fun handleBack(): Boolean {
-        return if (nativeBack()) { persist(); refresh(); true } else false
+        if (nativeBack()) { persist(); refresh(); return true }
+__ON_BACK__        return false
     }
 
     @Deprecated("Deprecated in Java")
@@ -4074,7 +4113,12 @@ __RELOAD_HOST__
     // tick; persist at most once a second, and always on pause.
     private fun afterTick() { afterEventInternal(true) }
 
-    private fun afterEventInternal(throttlePersist: Boolean) {
+    // Drain the host-bridge/facade queue once. Shared by
+    // afterEventInternal and the onPause hook sequence
+    // (capture -> drain -> commit -> drain -> persist), so a
+    // facade result queued on background lands and commits
+    // before process death, no poll needed.
+    private fun drainPending() {
         val pending = timedCrossing { nativePendingRequest() }
         if (pending.isNotEmpty()) {
             // Persist before draining facade requests: an app facade
@@ -4113,6 +4157,10 @@ __FACADE_DISPATCH__
                 }
             }
         }
+    }
+
+    private fun afterEventInternal(throttlePersist: Boolean) {
+        drainPending()
         if (!throttlePersist ||
             android.os.SystemClock.uptimeMillis() - lastPersistMs >= 1000L) persist()
         refresh()
@@ -4496,13 +4544,34 @@ __BG_SCENARIO_STEP__
     // diagnostics toggle/panel persist across refreshes. Scroll position
     // and text-field focus survive state changes now.
     private fun buildRoot() {
+        if (laghuFullscreen) {
+            // Immersive edge-to-edge (fullscreen true): bars hidden,
+            // swipe reveals transiently; no root padding/diag.
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let {
+                    it.hide(android.view.WindowInsets.Type.systemBars())
+                    it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+            }
+            window.statusBarColor = 0xFF000000.toInt()
+            window.navigationBarColor = 0xFF000000.toInt()
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            if (laghuFullscreen) setBackgroundColor(0xFF000000.toInt())
             // Form factors (Phase 3.4): compact 16dp, medium 32dp,
             // expanded/TV/car 64dp side padding (overscan-safe).
             val w = resources.configuration.screenWidthDp
             val side = when { w < 600 -> dp(16); w < 840 -> dp(32); else -> dp(64) }
-            setPadding(side, dp(16), side, dp(16))
+            if (laghuFullscreen) setPadding(0, 0, 0, 0) else setPadding(side, dp(16), side, dp(16))
         }
         __THEME_ROOT__rootView = root
         val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -4513,6 +4582,7 @@ __BG_SCENARIO_STEP__
             contentDescription = "Diagnostics summary"
         }
         diagLineView = diag
+        if (laghuFullscreen) diag.visibility = android.view.View.GONE
         root.addView(diag)
         val toggle = Button(this).apply {
             text = "Diagnostics"; contentDescription = "Diagnostics"; minHeight = dp(48)
@@ -4526,9 +4596,11 @@ __BG_SCENARIO_STEP__
             refresh()
         }
         diagToggleButton = toggle
+        if (laghuFullscreen) toggle.visibility = android.view.View.GONE
         root.addView(toggle)
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         diagPanelContainer = panel
+        if (laghuFullscreen) panel.visibility = android.view.View.GONE
         root.addView(panel)
         root.viewTreeObserver.addOnDrawListener { draws++ }
         // targetSdk 36 keeps edge-to-edge enforcement (since 35): pad the root scroll view by
@@ -4541,6 +4613,7 @@ __BG_SCENARIO_STEP__
             }
         }
         scroll.setOnApplyWindowInsetsListener { v, insets ->
+            if (laghuFullscreen) { v.setPadding(0, 0, 0, 0); return@setOnApplyWindowInsetsListener insets }
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -4563,7 +4636,17 @@ __BG_SCENARIO_STEP__
         val screenContainer = screenContainer ?: return
         val current = nativeCurrentScreen()
         val updatesBefore = viewUpdates
+        if (current != builtScreen && builtScreen != -1 && !screenRebuildPending) {
+            // 0.4.2 crash: screen-change teardown during touch
+            // dispatch/traversal left a null child for
+            // ViewGroup.hasChildWithZ (bugreport 23:43:47).
+            // Defer rebuild one frame; detach list adapters first.
+            screenRebuildPending = true
+            screenContainer.post { screenRebuildPending = false; builtScreen = -1; refresh() }
+            return
+        }
         if (current != builtScreen) {
+            for (lv in virtualLists) lv.adapter = null
             screenContainer.removeAllViews()
             updaters.clear()
             canvasViews.clear()

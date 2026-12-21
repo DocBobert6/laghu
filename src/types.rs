@@ -448,6 +448,8 @@ pub(crate) fn intrinsic_sig(name: &str) -> Option<(&'static [&'static str], &'st
         "pickLibraryFolder" | "rescanLibraryFolder" => (&[], "String"),
         "launchAtomic" => (&["String", "String"], "String"),
         "containsText" => (&["String", "String"], "Bool"),
+        "fieldInt" => (&["String", "String"], "Int"),
+        "fieldText" => (&["String", "String"], "String"),
         "currentLocation" => (&["Cap:Location"], "String"),
         "notify" => (&["String", "String"], "String"),
         "createFile" | "saveToDownloads" => (&["String", "String", "String"], "String"),
@@ -1681,6 +1683,10 @@ impl<'a> TyCtx<'a> {
                     ("switch", Some("bind")) => {
                         self.expect(&got, &Ty::Bool, "E3201",
                             "the Bool field this switch shows (bind = state.<Bool> or item.<Bool>)", span, diags);
+                    }
+                    ("pad", Some("bind")) | ("hostui", Some("bind")) => {
+                        self.expect(&got, &Ty::Str, "E3201",
+                            "the String field this pad writes its pointer batch into (bind = state.<String>)", span, diags);
                     }
                     ("slider", Some("bind")) => {
                         self.expect(&got, &Ty::Float, "E3201",
