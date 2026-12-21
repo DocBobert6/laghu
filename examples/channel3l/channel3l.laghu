@@ -26,8 +26,9 @@
 // resumeMs per the 0.2.1 fix); disc items route to labelled
 // stub (pattern, no engine — Phase 2). Player/SAF events are
 // poll-only (labelled ceiling): auto-next/error-skip act on
-// Poll, position resume syncs on Poll/Pause.
-app "Channel 3L" package "app.channel3l" version "0.2.0" code 2
+// Poll; leaving a playing item captures the live position
+// at leave-time and commits it next event (0.2.1 fix).
+app "Channel 3L" package "app.channel3l" version "0.2.1" code 3
 budget {
     wakeupsPerDay = 8,
     backgroundIntervalMin = 15m,
@@ -43,7 +44,7 @@ facade fun extStats() -> String into stats effects []
 facade fun safCmd(cmd: String) -> String into safStatus effects [io]
 facade fun safProgress() -> Int into safProgressPct effects []
 facade fun mediaCmd(cmd: String) -> String into mediaStatus effects [io]
-facade fun mediaPosition() -> Int into resumeMs effects []
+facade fun mediaPosition() -> Int into capturedMs effects []
 record Entry {
     title: String = "",
     kind: String = "",
@@ -100,6 +101,10 @@ state ShellState {
     currentUri: String = "",
     currentKind: String = "home",
     resumeMs: Int = 0,
+    capturedMs: Int = 0,
+    pendingChannel: Int = -1,
+    pendingUri: String = "",
+    pendingItemIndex: Int = -1,
     playIntent: Bool = false,
     mediaStatus: String = "media not loaded yet",
     errorLap: Int = 0,
@@ -233,16 +238,49 @@ fun itemAt(inout state: ShellState, channel: Int, position: Int) -> Int {
     }
     return found
 }
-fun syncResume(inout state: ShellState) {
+// Resume capture (0.2.1 fix, device FAIL 2026-12-20: surf away
+// and back resumed seconds early). state.resumeMs only syncs on
+// Poll/Pause, so saving it at surf-away saved a stale position.
+// Facade results drain after the handler (no synchronous return
+// into Laghu, labelled ceiling), so leaving a playing item
+// captures the live position into capturedMs at leave-time
+// (queued before any pause/load command in the same handler, so
+// the drain reads the outgoing item), and the next event commits
+// it to the left channel/item before anything reads that
+// resumeMs — surf-back is a later event, so it reads fresh.
+fun captureResume(inout state: ShellState) {
+    if (state.currentKind != "video") { return }
+    if (state.currentUri == "") { return }
+    state.pendingChannel = state.currentChannel
+    state.pendingUri = state.currentUri
     var p = playlistAt(state, state.currentChannel)
-    if (p >= 0) { state.playlists[p].resumeMs = state.resumeMs }
+    if (p >= 0) { state.pendingItemIndex = state.playlists[p].itemIndex }
+    else { state.pendingItemIndex = -1 }
+    mediaPosition()
+}
+fun commitPendingResume(inout state: ShellState) {
+    if (state.pendingUri == "") { return }
+    var p = playlistAt(state, state.pendingChannel)
+    if (p >= 0) {
+        if (state.playlists[p].itemIndex == state.pendingItemIndex) {
+            state.playlists[p].resumeMs = state.capturedMs
+        }
+    }
     var i = 0
     while (i < state.catalogue.count) {
-        if (state.catalogue[i].uri == state.currentUri) {
-            state.catalogue[i].resumeMs = state.resumeMs
+        if (state.catalogue[i].uri == state.pendingUri) {
+            state.catalogue[i].resumeMs = state.capturedMs
         }
         i = i + 1
     }
+    if (state.pendingUri == state.currentUri) {
+        if (state.pendingChannel == state.currentChannel) {
+            state.resumeMs = state.capturedMs
+        }
+    }
+    state.pendingUri = ""
+    state.pendingChannel = -1
+    state.pendingItemIndex = -1
 }
 fun loadVideo(inout state: ShellState, uri: String, title: String, startMs: Int) {
     state.currentUri = uri
@@ -297,7 +335,8 @@ fun tune(inout state: ShellState, channel: Int) {
         state.status = "OFF: blank glass, tap Power"
         return
     }
-    syncResume(state)
+    commitPendingResume(state)
+    captureResume(state)
     state.errorLap = 0
     state.handledKey = ""
     if (channel == 3) {
@@ -334,6 +373,7 @@ fun surf(inout state: ShellState, delta: Int) {
     tune(state, ch)
 }
 fun advance(inout state: ShellState, delta: Int, autoAdvance: Bool) {
+    commitPendingResume(state)
     var p = playlistAt(state, state.currentChannel)
     if (p < 0) {
         state.status = "CH ${state.currentChannel}: no playlist here (Prev/Next need a playlist channel)"
@@ -344,7 +384,10 @@ fun advance(inout state: ShellState, delta: Int, autoAdvance: Bool) {
         state.status = "CH ${state.currentChannel}: playlist empty, nothing to advance"
         return
     }
-    syncResume(state)
+    if (autoAdvance == false) {
+        captureResume(state)
+        state.pendingItemIndex = -2
+    }
     state.playlists[p].resumeMs = 0
     if (state.playlists[p].shuffle) {
         state.shuffleSeed = state.shuffleSeed * 1103515245 + 12345
@@ -397,15 +440,16 @@ fun tunerCheck(inout state: ShellState) {
     }
 }
 fun pollMedia(inout state: ShellState) {
+    commitPendingResume(state)
     tunerCheck(state)
-    syncResume(state)
-    mediaPosition()
+    captureResume(state)
     mediaCmd("status")
 }
 fun playPause(inout state: ShellState) {
+    commitPendingResume(state)
     if (state.playIntent) {
         state.playIntent = false
-        mediaPosition()
+        captureResume(state)
         mediaCmd("pause")
         state.status = "Paused CH ${state.currentChannel} ${state.currentTitle} (position polls into resumeMs)"
     } else {
@@ -428,6 +472,8 @@ fun playSelected(inout state: ShellState) {
         state.status = "Nothing selected to play (grant + scan first)"
         return
     }
+    commitPendingResume(state)
+    captureResume(state)
     var e = state.visible[state.selectedIndex]
     var i = 0
     while (i < state.catalogue.count) {
@@ -577,6 +623,7 @@ fun go(inout state: ShellState, name: String) {
     }
 }
 fun togglePower(inout state: ShellState) {
+    commitPendingResume(state)
     state.power = state.power == false
     if (state.power) {
         state.screen = "library"
@@ -585,7 +632,7 @@ fun togglePower(inout state: ShellState) {
         state.status = "Library: ${state.catalogue.count} catalogue entries (grant + scan if empty)"
     }
     if (state.power == false) {
-        syncResume(state)
+        captureResume(state)
         state.producer = 0
         state.playIntent = false
         mediaCmd("pause")
@@ -607,7 +654,7 @@ fun onBack(inout state: ShellState) {
 }
 screen Shell(state: ShellState) {
     column {
-        text("Channel 3L 0.2.0", size = 24)
+        text("Channel 3L 0.2.1", size = 24)
         canvas(label = "Channel 3L tube aperture, exact 4:3", height = 270) {
             extFrame(slot = 0, producer = state.producer, x = 0, y = 0, w = 360, h = 270, frameW = 640, frameH = 480, crop = 0, scanlines = 0, curvature = 0, vignette = 0, continuous = false)
         }

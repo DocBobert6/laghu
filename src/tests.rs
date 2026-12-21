@@ -2453,6 +2453,36 @@ fn extframe_play_carries_laghu_resume_ms() {
 }
 
 #[test]
+fn channel3l_surf_away_captures_live_position() {
+    // Bundle 1.1 device FAIL (Robert, 2026-12-20): surf away from
+    // a playlist channel and back resumed a few seconds EARLY.
+    // Cause: tune() saved state.resumeMs, which only syncs on
+    // Poll/Pause facade delivery — stale by the time since the
+    // last poll. Facade results drain after the handler (no
+    // synchronous return, labelled ceiling), so leaving must
+    // capture the live position into a dedicated field at
+    // leave-time (queued before any pause/load command) and the
+    // next event must commit it to the left channel before any
+    // tune back reads that channel's resumeMs.
+    let app = include_str!("../examples/channel3l/channel3l.laghu");
+    assert!(check_source(app).is_ok(), "channel3l checks");
+    assert!(app.contains("facade fun mediaPosition() -> Int into capturedMs"),
+        "live position must land in a dedicated capturedMs field, not resumeMs");
+    assert!(app.contains("fun captureResume(inout state: ShellState)"),
+        "leaving paths must capture the live position");
+    assert!(app.contains("fun commitPendingResume(inout state: ShellState)"),
+        "next event must commit the captured position to the left channel");
+    // tune: commit first (surf-back reads fresh resume), then
+    // capture the item being left — never save stale resumeMs.
+    let tune = app.split("fun tune(inout state: ShellState, channel: Int) {").nth(1).unwrap();
+    let commit_at = tune.find("commitPendingResume(state)").expect("tune commits pending");
+    let capture_at = tune.find("captureResume(state)").expect("tune captures leaving");
+    assert!(commit_at < capture_at, "tune must commit before capturing");
+    assert!(!app.contains("syncResume(state)"),
+        "stale syncResume save must not come back");
+}
+
+#[test]
 fn pinned_app_deps_txt_validation() {
     // Seam 0.2 (B): android/deps.txt pins app dependencies, one
     // per line, geckoview-deps.txt format. Valid file validates
