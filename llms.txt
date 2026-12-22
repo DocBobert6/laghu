@@ -422,3 +422,16 @@ contrast name { foreground="#FFFFFF", background="#0A192F", min=4.5,
 waiver="reason" } WCAG floor, waiver labelled (E4008).
 deps.txt roots resolve transitives into pinned deps.lock (sha256);
 build.sh --check-signing a.apk b.apk proves install-over identity.
+
+## 0.30.1 core
+
+Record locals cloned on binding release at scope exit/return;
+rebinding releases old. Mutation in loop = E4009 warning.
+Strings UTF-8 codepoint-indexed: codepointCount(s),
+codepointAt(s,i)=-1 OOB, substring(s,start,count),
+lowercase/uppercase/foldCase (simple folding ASCII/Latin/Greek/
+Cyrillic; multi-char+locale ceiling), startsWith/endsWith,
+indexOfText=-1 absent, parseIntOr(s,fallback),
+parseF64Or(s,fallback), pow(base,exp)->F64. Exposed fun -> F64
+crosses JNI as Double. state.items.sortWith(cmp) named pure
+fun cmp(a:T,b:T)->Int, stable merge sort.

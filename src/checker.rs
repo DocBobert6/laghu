@@ -24,7 +24,7 @@ pub(crate) fn builtin_effects(name: &str) -> Option<&'static [&'static str]> {
         // SAF document pickers are foreground io performed by the host.
         "shareText" | "pickFile" | "createFile" | "saveToDownloads"
         | "pickLibraryFolder" | "rescanLibraryFolder" | "launchAtomic" => &["io"],
-        "containsText" | "fieldInt" | "fieldText" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
+        "containsText" | "codepointCount" | "codepointAt" | "substring" | "lowercase" | "uppercase" | "foldCase" | "startsWith" | "endsWith" | "indexOfText" | "parseIntOr" | "parseF64Or" | "pow" | "fieldInt" | "fieldText" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
         "holdWakeLock" => &["wakeLock"],
         "allocateList" | "loadImage" => &["allocate"],
         "log" | "now" => &[],
@@ -134,6 +134,7 @@ pub(crate) struct Program {
     pub(crate) source_bytes: usize, // for context-size ratio (0.12.0 toolchain)
     pub(crate) vendored_bytes: usize, // transitive vendor/ source bytes (0.24.0 cap)
     pub(crate) modules: Vec<String>, // Phase 4.3 module report lines
+    pub(crate) warnings: Vec<Diag>, // lints (0.30.1): non-failing
 }
 
 pub(crate) fn check_source(src: &str) -> Result<Program, Vec<Diag>> {
@@ -284,7 +285,7 @@ pub(crate) fn coll_expr(e: &Expr, info: &CollInfo, in_draw: bool, diags: &mut Ve
                     let map_kv = info.field_map.get(&field).cloned().flatten();
                     let set_elem = info.field_set.get(&field).cloned().flatten();
                     let known = matches!(m.as_str(),
-                        "append" | "remove" | "insert" | "sort" | "sortBy" | "filter" | "map");
+                        "append" | "remove" | "insert" | "sort" | "sortBy" | "sortWith" | "filter" | "map");
                     if let Some(set_ty) = &set_elem {
                         // Set<T> methods (0.27.0): add/remove/contains.
                         if in_draw && matches!(m.as_str(), "add" | "remove") {
@@ -407,6 +408,36 @@ pub(crate) fn coll_expr(e: &Expr, info: &CollInfo, in_draw: bool, diags: &mut Ve
                                     }
                                 }
                             }
+                            "sortWith" => {
+                                // Generic comparator sort (0.30.1):
+                                // sortWith(cmp) with a named pure
+                                // fun cmp(a: T, b: T) -> Int; merge
+                                // sort underneath, stable.
+                                let fname = match args.first().map(|a| &a.expr) {
+                                    Some(Expr::Ident(n, _, _)) if args.len() == 1 => Some(n.clone()),
+                                    _ => None,
+                                };
+                                match fname {
+                                    None => diags.push(Diag::new("E3106",
+                                        "sortWith takes the name of a declared comparator function — Laghu has no closures, so the order is a named pure function".to_string(), *l, *c,
+                                        format!("declare fun before(a: {}, b: {}) -> Int {{ ... }} and write state.items.sortWith(before)", elem, elem))),
+                                    Some(fname) => match info.funs.get(&fname) {
+                                        None => diags.push(Diag::new("E3106",
+                                            format!("sortWith({}) names no declared function", fname), *l, *c,
+                                            format!("declare fun {}(a: {}, b: {}) -> Int first", fname, elem, elem))),
+                                        Some((params, ret)) => {
+                                            let sig_ok = params.len() == 2
+                                                && params.iter().all(|p| p.kind == ParamKind::Normal && p.ty.name == elem)
+                                                && ret.as_ref().map(|r| r.name.as_str()) == Some("Int");
+                                            if !sig_ok {
+                                                diags.push(Diag::new("E3106",
+                                                    format!("sortWith({}) needs fun {}(a: {}, b: {}) -> Int (two plain element parameters, negative/zero/positive result), so the order is a total value comparison", fname, fname, elem, elem),
+                                                    *l, *c, format!("change {} to take two {} values and return Int", fname, elem)));
+                                            }
+                                        }
+                                    },
+                                }
+                            }
                             "filter" | "map" => {
                                 let want_ret = if m == "filter" { "Bool" } else { elem.as_str() };
                                 let fname = match args.first().map(|a| &a.expr) {
@@ -437,8 +468,8 @@ pub(crate) fn coll_expr(e: &Expr, info: &CollInfo, in_draw: bool, diags: &mut Ve
                             }
                             "add" | "push" | "clear" | "reverse" => {
                                 diags.push(Diag::new("E3102",
-                                    format!("list method '{}' is not implemented — lists support append(element), remove(index), insert(index, element), sort(), sortBy(field), filter(fn), map(fn), items[i], items[i] = element, and items.count", m),
-                                    *l, *c, "use append/remove/insert/sort/sortBy/filter/map"));
+                                    format!("list method '{}' is not implemented — lists support append(element), remove(index), insert(index, element), sort(), sortBy(field), sortWith(cmp), filter(fn), map(fn), items[i], items[i] = element, and items.count", m),
+                                    *l, *c, "use append/remove/insert/sort/sortBy/sortWith/filter/map"));
                             }
                             _ => {}
                         }
@@ -1341,6 +1372,122 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
         }
         if let Decl::Widget { body, .. } = d {
             walk(body, Ctx::Flow, &fonts, &field_ty, &mut diags);
+        }
+    }
+    diags
+}
+
+// ---------- mutation lint E4009 (0.30.1, warning only) ----------
+// Record/collection mutation inside a loop path-copies the
+// persistent-vector leaf (SoA columns + row views, ~5KB for wide
+// records) on every iteration — the openLauncher index-build cost
+// (0.30.1 packet item 4). Correct, just expensive; batching into a
+// scratch list and assigning once, or sortWith, avoids it. A warning,
+// never an error: existing apps keep building.
+pub(crate) fn mutation_lint_diags(decls: &[Decl]) -> Vec<Diag> {
+    let mut coll_fields: BTreeSet<String> = BTreeSet::new();
+    for d in decls {
+        if let Decl::State { fields, .. } = d {
+            for f in fields {
+                if matches!(f.ty.name.as_str(), "List" | "Map" | "Set") {
+                    coll_fields.insert(f.name.clone());
+                }
+            }
+        }
+    }
+    fn coll_field_of(e: &Expr, coll: &BTreeSet<String>) -> Option<String> {
+        if let Expr::Field(base, field) = e {
+            if matches!(&**base, Expr::Ident(_, _, _)) && coll.contains(field) {
+                return Some(field.clone());
+            }
+        }
+        None
+    }
+    fn expr_lint(e: &Expr, coll: &BTreeSet<String>, depth: usize, diags: &mut Vec<Diag>) {
+        match e {
+            Expr::Call(f, args, l, c) => {
+                if depth > 0 {
+                    if let Expr::Field(base, m) = &**f {
+                        if matches!(m.as_str(), "append" | "insert" | "remove" | "sort" | "sortBy" | "sortWith" | "filter" | "map" | "set" | "add") {
+                            if let Some(field) = coll_field_of(base, coll) {
+                                diags.push(Diag::warn("E4009",
+                                    format!("state.{}.{}() inside a loop path-copies the collection leaf every iteration — correct, but the mutation cost model charges a leaf copy per call", field, m),
+                                    *l, *c,
+                                    "batch results in a scratch list and assign state field once after the loop, or hoist the operation out of the loop"));
+                            }
+                        }
+                    }
+                }
+                expr_lint(f, coll, depth, diags);
+                for a in args { expr_lint(&a.expr, coll, depth, diags); }
+            }
+            Expr::Field(b, _) | Expr::Index(b, _) | Expr::Unary(_, b) => expr_lint(b, coll, depth, diags),
+            Expr::Binary(a, _, b) => { expr_lint(a, coll, depth, diags); expr_lint(b, coll, depth, diags); }
+            Expr::List(items) => for i in items { expr_lint(i, coll, depth, diags); },
+            Expr::When { subject, branches, .. } => {
+                expr_lint(subject, coll, depth, diags);
+                for (_, body, _, _) in branches { stmts_lint(body, coll, depth, diags); }
+            }
+            _ => {}
+        }
+    }
+    fn stmts_lint(stmts: &[Stmt], coll: &BTreeSet<String>, depth: usize, diags: &mut Vec<Diag>) {
+        for s in stmts {
+            match s {
+                Stmt::Val(_, _, e) | Stmt::Expr(e) => expr_lint(e, coll, depth, diags),
+                Stmt::Return(Some(e)) => expr_lint(e, coll, depth, diags),
+                Stmt::Assign(path, e) => {
+                    if depth > 0 {
+                        // state.items[i] = x and state.items[i].f = x
+                        let target = match path {
+                            Expr::Index(base, _) => coll_field_of(base, coll),
+                            Expr::Field(base, _) => match &**base {
+                                Expr::Index(b2, _) => coll_field_of(b2, coll),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if let Some(field) = target {
+                            let (l, c) = expr_span(path, (1, 1));
+                            diags.push(Diag::warn("E4009",
+                                format!("indexed assignment into state.{} inside a loop clones the record and path-copies the leaf every iteration — correct, but expensive for wide records", field),
+                                l, c,
+                                "collect scores/results in a scratch list, or rebuild the list once after the loop (map/filter/sortWith)"));
+                        }
+                    }
+                    expr_lint(path, coll, depth, diags);
+                    expr_lint(e, coll, depth, diags);
+                }
+                Stmt::If { cond, then, els } => {
+                    expr_lint(cond, coll, depth, diags);
+                    stmts_lint(then, coll, depth, diags);
+                    stmts_lint(els, coll, depth, diags);
+                }
+                Stmt::While { cond, body } => {
+                    expr_lint(cond, coll, depth, diags);
+                    stmts_lint(body, coll, depth + 1, diags);
+                }
+                Stmt::Arena { body, .. } | Stmt::Parallel { body, .. } => stmts_lint(body, coll, depth, diags),
+                Stmt::WithTimeout { body, .. } => stmts_lint(body, coll, depth, diags),
+                Stmt::Spawn { call, .. } => expr_lint(call, coll, depth, diags),
+                Stmt::Return(None) => {}
+            }
+        }
+    }
+    fn ui_lint(nodes: &[UiNode], coll: &BTreeSet<String>, diags: &mut Vec<Diag>) {
+        for n in nodes {
+            stmts_lint(&n.handler, coll, 0, diags);
+            ui_lint(&n.children, coll, diags);
+        }
+    }
+    let mut diags = Vec::new();
+    for d in decls {
+        match d {
+            Decl::Fun { body, .. } | Decl::Task { body, .. } | Decl::Background { body, .. } => {
+                stmts_lint(body, &coll_fields, 0, &mut diags);
+            }
+            Decl::Screen { body, .. } | Decl::Widget { body, .. } => ui_lint(body, &coll_fields, &mut diags),
+            _ => {}
         }
     }
     diags

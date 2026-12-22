@@ -2228,11 +2228,15 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
         }
     }
 
+    diags.extend(mutation_lint_diags(&decls));
+
     // De-duplicate identical diagnostics (several checkers can name
     // the same defect, e.g. E1301 unknown function).
     {
         let mut seen: BTreeSet<(&'static str, usize, usize, String)> = BTreeSet::new();
         diags.retain(|d| seen.insert((d.code, d.line, d.col, d.message.clone())));
     }
-    if diags.is_empty() { Ok(Program { decls, effects, source_bytes: 0, vendored_bytes: 0, modules: Vec::new() }) } else { Err(diags) }
+    // Lints (0.30.1) never fail the check: split warnings out.
+    let (warnings, errors): (Vec<Diag>, Vec<Diag>) = diags.into_iter().partition(|d| d.warning);
+    if errors.is_empty() { Ok(Program { decls, effects, source_bytes: 0, vendored_bytes: 0, modules: Vec::new(), warnings }) } else { Err(errors) }
 }

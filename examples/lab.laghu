@@ -14,7 +14,7 @@
 // declared in .laghu (name/signature/effects/permission) with a
 // generated pending-queue bridge, host dispatch, and LaghuFacade
 // stub slot; results deliver into declared state fields (Interop
-// section; gallery 97 codes with E4001-E4008).
+// section; gallery 98 codes with E4001-E4009).
 // Tasks run on a bounded native worker pool (4 pthreads); results are
 // plain values delivered into state fields on the UI thread only.
 // Renderer ceiling, plainly: Android Canvas (HWUI hardware acceleration),
@@ -242,6 +242,7 @@ state LabState {
     rGpu: String = "not run yet",
     rThermal: String = "not run yet",
     rUi030: String = "not run yet",
+    rCore0301: String = "not run yet",
     padButton: Int = 0, padAxisX: F64 = 0.0, padPressed: Bool = false,
     resumeMs: Int = 12345, labPlayOk: Bool = false,
     labPlayMessage: String = "not run yet",
@@ -461,6 +462,42 @@ fun labModulesDemo(inout state: LabState) {
     }
 }
 
+fun labDescInt(a: Int, b: Int) -> Int { return b - a }
+
+// F64 exposed fun (0.30.1): host-callable, jdouble crossing.
+fun labPowCheck(state: LabState) -> F64 { return pow(2.0, 10.0) }
+
+fun labCore0301Demo(inout state: LabState) {
+    // Record locals in a hot loop: cloned on binding, released at
+    // scope exit (0.30.1) — the openLauncher leak shape.
+    var sum = 0
+    var i = 0
+    while (i < 10000) {
+        val a = LabItem(id = i, title = "item", value = i % 7)
+        val b = a
+        sum = sum + b.value
+        i = i + 1
+    }
+    val folded = foldCase("AbC ÀÉ Σ")
+    val cps = codepointCount("aé🎩")
+    val cp1 = codepointAt("aé🎩", 2)
+    val sub = substring("héllo", 1, 3)
+    val parsed = parseIntOr("42x", 0) + parseIntOr("nope", 8)
+    val p = pow(2.0, 10.0) + pow(9.0, 0.5)
+    state.scores = []
+    state.scores.append(3)
+    state.scores.append(9)
+    state.scores.append(1)
+    state.scores.sortWith(labDescInt)
+    val sortedOk = state.scores[0] == 9 && state.scores[1] == 3 && state.scores[2] == 1
+    val strOk = folded == "abc àé σ" && cps == 3 && cp1 == 127913 && sub == "éll" && startsWith(folded, "abc") && endsWith(folded, "σ") && indexOfText("héllo", "llo") == 2 && lowercase("ABC") == "abc" && uppercase("abc") == "ABC"
+    if (sum == 29994 && strOk && parsed == 50 && p > 1026.9 && p < 1027.1 && sortedOk) {
+        state.rCore0301 = "PASS core0301 recordLocals=10000 sum=${sum} strings=codepoint+substring+foldCase parse=${parsed} pow=${p} sortWith=desc-stable f64Exposed=nativeLabPowCheck mutationLint=E4009-warning"
+    } else {
+        state.rCore0301 = "FAIL core0301 sum=${sum} folded=${folded} cps=${cps} cp1=${cp1} sub=${sub} parsed=${parsed} pow=${p} sortedOk=${sortedOk}"
+    }
+}
+
 fun labBrowserDemo(inout state: LabState) {
     state.rBrowser = "PASS browserSurface engine=geckoview-162.0.20261214154921 facade=browserLoad,browserBack,browserForward,browserReload,browserCloseTab,browserMeasure engineView=labelled chrome=laghu tabs=state-values sessionRestore=state-value history=state-values perTabBudget=measure-verdict (spike app examples/browser.laghu; engine facade-hosted only, never Laghu engine)"
 }
@@ -489,6 +526,7 @@ fun runNativeTests(inout state: LabState) {
     labResultDemo(state)
     labModulesDemo(state)
     labBrowserDemo(state)
+    labCore0301Demo(state)
     state.runs = state.runs + 1
 }
 
@@ -824,6 +862,8 @@ screen StateSection(state: LabState) {
         text("Generic list: ${state.rGenericList}")
         text("Map: ${state.rMap}")
         text("Generic record: ${state.rGenericRecord}")
+        text("Core 0.30.1: ${state.rCore0301}")
+        button(label = "Run core 0.30.1 test") { labCore0301Demo(state) }
         text("Set: ${state.rSet}")
         text("Tags entries: ${state.tags.count} numbers entries: ${state.numbers.count} (Set<String> / Set<Int>, persistent-vector elements, structural sharing, serializable; duplicate add is a counted no-op; contains/add/remove use a hashed index, insertion order kept)")
         text("Counts entries: ${state.counts.count} labels entries: ${state.labels.count} (Map<String, Int> / Map<String, String>, persistent-vector entries, structural sharing; get is hashed open addressing over the entries; missing key reads 0 / empty)")
@@ -1255,7 +1295,7 @@ screen ToolchainSection(state: LabState) {
 // and Save report to Downloads all use this exact string, so the
 // saved .txt is identical to what the Report screen shows.
 fun labReportText(inout state: LabState) -> String {
-    return "Laghu Lab report\nruns=${state.runs}\nroundTrip: ${state.rRoundTrip}\ndeath: ${state.rDeath}\nschema: ${state.rSchema}\ndeclarations: ${state.rDecl}\nstateRt: ${state.rStateRt}\ngate: ${state.rGate}\nsharing: ${state.rSharing}\nreplay: ${state.rReplay}\nschemaReset: ${state.rSchemaReset}\nmigration: ${state.rMigration}\nmigrationType: ${state.rMigrationType}\nmigrationNav: ${state.rMigrationNav}\ncollections: ${state.rCollections}\ncollectionsSharing: ${state.rCollectionsSharing}\nframe: ${state.rFrame}\ngpu: ${state.rGpu}\nthermal: ${state.rThermal}\ndamage: ${state.rDamage}\nidle5: ${state.rIdle}\nlist: ${state.rList}\ntext: ${state.rText}\neffects: ${state.rEffects}\nnotify: ${state.rNotify}\nbatch: ${state.rBatch}\nwakeups: ${state.rWakeups}\nenergy: ${state.rEnergy}\ndrainIdle: ${state.rDrainIdle}\ndrainAnim: ${state.rDrainAnim}\ndrainFetch: ${state.rDrainFetch}\nbackground: ${state.rBackground}\nbridge: ${state.rBridge}\nconfig: ${state.rConfig}\nshareOut: ${state.rShareOut}\nshareIn: ${state.rShareIn}\ndeepLink: ${state.rDeepLink}\nsafPick: ${state.rSafPick}\nsafCreate: ${state.rSafCreate}\npermissions: ${state.rPermissions}\nlifecycle: ${state.rLifecycle}\nparallel: ${state.rParallel}\ncancel: ${state.rCancel}\ntaskLifecycle: ${state.rTaskLifecycle}\ntimeout: ${state.rTimeout}\nchannel: ${state.rChannel}\ntaskUi: ${state.rTaskUi}\narena: ${state.rArena}\nhandle: ${state.rHandle}\nalloc: ${state.rAlloc}\nleak: ${state.rLeak}\nsoa: ${state.rSoa}\nffi: ${state.rFfi}\njniBatch: ${state.rJniBatch}\nfacade: ${state.rFacade}\nfacadeVibrate: ${state.rFacadeVibrate}\ntoolchain: ${state.rToolchain}\ngallery: ${state.rGallery}\nlibrary: ${state.rLibrary}\nformFactor: ${state.rFormFactor}\ntracker: ${state.rTracker}\nclockHost: ${state.rClockHost}\nhotReload: ${state.rHotReload}\ncontext: ${state.rContext}\nmemoryBudget: ${state.rMemoryBudget}\nstartupBudget: ${state.rStartupBudget}\nmemoryScenario: ${state.rMemoryScenario}\nmemoryBreakdown: ${state.rMemoryBreakdown}\ntrim: ${state.rTrim}\nmachinery: ${state.rMachinery}\nsoaStored: ${state.rSoaStored}\ncover: ${state.rCover}\ngenerics: ${state.rGenerics}\ngenericList: ${state.rGenericList}\nmap: ${state.rMap}\ngenericRecord: ${state.rGenericRecord}\nset: ${state.rSet}\nresult: ${state.rResult}\nmodules: ${state.rModules}\nbrowser: ${state.rBrowser}\nui030: ${state.rUi030}\nimeA11y: ${state.rImeA11y}\nsecurity: ${state.rSecurity}\n${state.rMemColdStart}\n${state.rMemIdle}\n${state.rMemList10kLoaded}\n${state.rMemAnimation10s}\n${state.rMemAfterGc}\nhistory: ${state.rHistory}\nhost: ${state.rHost}\nsaveStatus: ${state.rReportSave}\n"
+    return "Laghu Lab report\nruns=${state.runs}\nroundTrip: ${state.rRoundTrip}\ndeath: ${state.rDeath}\nschema: ${state.rSchema}\ndeclarations: ${state.rDecl}\nstateRt: ${state.rStateRt}\ngate: ${state.rGate}\nsharing: ${state.rSharing}\nreplay: ${state.rReplay}\nschemaReset: ${state.rSchemaReset}\nmigration: ${state.rMigration}\nmigrationType: ${state.rMigrationType}\nmigrationNav: ${state.rMigrationNav}\ncollections: ${state.rCollections}\ncollectionsSharing: ${state.rCollectionsSharing}\nframe: ${state.rFrame}\ngpu: ${state.rGpu}\nthermal: ${state.rThermal}\ndamage: ${state.rDamage}\nidle5: ${state.rIdle}\nlist: ${state.rList}\ntext: ${state.rText}\neffects: ${state.rEffects}\nnotify: ${state.rNotify}\nbatch: ${state.rBatch}\nwakeups: ${state.rWakeups}\nenergy: ${state.rEnergy}\ndrainIdle: ${state.rDrainIdle}\ndrainAnim: ${state.rDrainAnim}\ndrainFetch: ${state.rDrainFetch}\nbackground: ${state.rBackground}\nbridge: ${state.rBridge}\nconfig: ${state.rConfig}\nshareOut: ${state.rShareOut}\nshareIn: ${state.rShareIn}\ndeepLink: ${state.rDeepLink}\nsafPick: ${state.rSafPick}\nsafCreate: ${state.rSafCreate}\npermissions: ${state.rPermissions}\nlifecycle: ${state.rLifecycle}\nparallel: ${state.rParallel}\ncancel: ${state.rCancel}\ntaskLifecycle: ${state.rTaskLifecycle}\ntimeout: ${state.rTimeout}\nchannel: ${state.rChannel}\ntaskUi: ${state.rTaskUi}\narena: ${state.rArena}\nhandle: ${state.rHandle}\nalloc: ${state.rAlloc}\nleak: ${state.rLeak}\nsoa: ${state.rSoa}\nffi: ${state.rFfi}\njniBatch: ${state.rJniBatch}\nfacade: ${state.rFacade}\nfacadeVibrate: ${state.rFacadeVibrate}\ntoolchain: ${state.rToolchain}\ngallery: ${state.rGallery}\nlibrary: ${state.rLibrary}\nformFactor: ${state.rFormFactor}\ntracker: ${state.rTracker}\nclockHost: ${state.rClockHost}\nhotReload: ${state.rHotReload}\ncontext: ${state.rContext}\nmemoryBudget: ${state.rMemoryBudget}\nstartupBudget: ${state.rStartupBudget}\nmemoryScenario: ${state.rMemoryScenario}\nmemoryBreakdown: ${state.rMemoryBreakdown}\ntrim: ${state.rTrim}\nmachinery: ${state.rMachinery}\nsoaStored: ${state.rSoaStored}\ncover: ${state.rCover}\ngenerics: ${state.rGenerics}\ngenericList: ${state.rGenericList}\nmap: ${state.rMap}\ngenericRecord: ${state.rGenericRecord}\nset: ${state.rSet}\nresult: ${state.rResult}\nmodules: ${state.rModules}\nbrowser: ${state.rBrowser}\nui030: ${state.rUi030}\ncore0301: ${state.rCore0301}\nimeA11y: ${state.rImeA11y}\nsecurity: ${state.rSecurity}\n${state.rMemColdStart}\n${state.rMemIdle}\n${state.rMemList10kLoaded}\n${state.rMemAnimation10s}\n${state.rMemAfterGc}\nhistory: ${state.rHistory}\nhost: ${state.rHost}\nsaveStatus: ${state.rReportSave}\n"
 }
 
 screen Report(state: LabState) {

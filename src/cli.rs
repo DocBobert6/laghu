@@ -115,13 +115,14 @@ pub(crate) fn run(args: &[String]) -> u8 {
                     let src_diags = extern_source_diags(&prog, file);
                     if !src_diags.is_empty() { print_diags(&src_diags, file, json); return 1; }
                     cache_store(&prog, &src);
+                    if !json { print_diags(&prog.warnings, file, false); }
                     if json && show_effects && show_layout {
                         println!("{{\"diagnostics\":[],\"effects\":{},\"layout\":{}}}", effect_table_json(&prog), layout_report_json(&prog));
                     } else if json && show_effects {
                         println!("{{\"diagnostics\":[],\"effects\":{}}}", effect_table_json(&prog));
                     } else if json && show_layout {
                         println!("{{\"diagnostics\":[],{}}}", &layout_report_json(&prog)[1..layout_report_json(&prog).len()-1]);
-                    } else if json { println!("[]"); }
+                    } else if json { print_diags(&prog.warnings, file, true); }
                     else {
                         println!("ok: {} checks clean", file);
                         if show_layout {
@@ -165,6 +166,7 @@ pub(crate) fn run(args: &[String]) -> u8 {
                 Ok(p) => p,
                 Err(diags) => { print_diags(&diags, file, json); return 1; }
             };
+            if !json { print_diags(&prog.warnings, file, false); }
             let check_cold_ms = cold_t0.elapsed().as_secs_f64() * 1000.0;
             let src_diags = extern_source_diags(&prog, file);
             if !src_diags.is_empty() { print_diags(&src_diags, file, json); return 1; }

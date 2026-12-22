@@ -10,19 +10,23 @@ pub(crate) struct Diag {
     pub(crate) line: usize,
     pub(crate) col: usize,
     pub(crate) fix: String,
+    pub(crate) warning: bool, // lint (0.30.1): printed, never fails check/build
 }
 
 impl Diag {
     pub(crate) fn new(code: &'static str, message: impl Into<String>, line: usize, col: usize, fix: impl Into<String>) -> Self {
-        Diag { code, message: message.into(), line, col, fix: fix.into() }
+        Diag { code, message: message.into(), line, col, fix: fix.into(), warning: false }
+    }
+    pub(crate) fn warn(code: &'static str, message: impl Into<String>, line: usize, col: usize, fix: impl Into<String>) -> Self {
+        Diag { warning: true, ..Diag::new(code, message, line, col, fix) }
     }
     pub(crate) fn human(&self, file: &str) -> String {
-        format!("error[{}] {}:{}:{}: {}\n  fix: {}", self.code, file, self.line, self.col, self.message, self.fix)
+        format!("{}[{}] {}:{}:{}: {}\n  fix: {}", if self.warning { "warning" } else { "error" }, self.code, file, self.line, self.col, self.message, self.fix)
     }
     pub(crate) fn json(&self, file: &str) -> String {
         format!(
-            "{{\"code\":\"{}\",\"file\":\"{}\",\"line\":{},\"col\":{},\"message\":\"{}\",\"fix\":\"{}\"}}",
-            self.code, json_escape(file), self.line, self.col, json_escape(&self.message), json_escape(&self.fix)
+            "{{\"code\":\"{}\",\"severity\":\"{}\",\"file\":\"{}\",\"line\":{},\"col\":{},\"message\":\"{}\",\"fix\":\"{}\"}}",
+            self.code, if self.warning { "warning" } else { "error" }, json_escape(file), self.line, self.col, json_escape(&self.message), json_escape(&self.fix)
         )
     }
 }

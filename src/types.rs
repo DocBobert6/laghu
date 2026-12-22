@@ -448,6 +448,19 @@ pub(crate) fn intrinsic_sig(name: &str) -> Option<(&'static [&'static str], &'st
         "pickLibraryFolder" | "rescanLibraryFolder" => (&[], "String"),
         "launchAtomic" => (&["String", "String"], "String"),
         "containsText" => (&["String", "String"], "Bool"),
+        // String intrinsics (0.30.1): codepoint-indexed, UTF-8.
+        // foldCase is Unicode simple case folding for ASCII,
+        // Latin-1, Latin Extended-A, Greek, and Cyrillic ranges;
+        // full folding (multi-char, locale) stays a labelled ceiling.
+        "codepointCount" => (&["String"], "Int"),
+        "codepointAt" => (&["String", "Int"], "Int"),
+        "substring" => (&["String", "Int", "Int"], "String"),
+        "lowercase" | "uppercase" | "foldCase" => (&["String"], "String"),
+        "startsWith" | "endsWith" => (&["String", "String"], "Bool"),
+        "indexOfText" => (&["String", "String"], "Int"),
+        "parseIntOr" => (&["String", "Int"], "Int"),
+        "parseF64Or" => (&["String", "F64"], "F64"),
+        "pow" => (&["F64", "F64"], "F64"),
         "fieldInt" => (&["String", "String"], "Int"),
         "fieldText" => (&["String", "String"], "String"),
         "currentLocation" => (&["Cap:Location"], "String"),
@@ -478,6 +491,7 @@ pub(crate) fn intrinsic_sig(name: &str) -> Option<(&'static [&'static str], &'st
 pub(crate) fn sig_ty(name: &str) -> Ty {
     match name {
         "Int" => Ty::Int,
+        "F64" => Ty::Float,
         "Bool" => Ty::Bool,
         "String" => Ty::Str,
         "Unit" => Ty::Unit,
@@ -1268,10 +1282,10 @@ impl<'a> TyCtx<'a> {
     pub(crate) fn method_call(&self, base: &Expr, method: &str, args: &[Arg], span: (usize, usize),
                    env: &Env, hint: (usize, usize), diags: &mut Vec<Diag>) -> Ty {
         let base_ty = self.expr(base, env, hint, diags);
-        let known = matches!(method, "append" | "remove" | "insert" | "sort" | "sortBy" | "filter" | "map" | "set" | "get" | "add" | "contains");
+        let known = matches!(method, "append" | "remove" | "insert" | "sort" | "sortBy" | "sortWith" | "filter" | "map" | "set" | "get" | "add" | "contains");
         // sortBy(field) / filter(fn) / map(fn) take bare names, not
         // value expressions (collections checker validates them).
-        let bare_name_arg = matches!(method, "sortBy" | "filter" | "map");
+        let bare_name_arg = matches!(method, "sortBy" | "sortWith" | "filter" | "map");
         for (i, a) in args.iter().enumerate() {
             if !(bare_name_arg && i == 0 && matches!(&a.expr, Expr::Ident(_, _, _))) {
                 self.expr(&a.expr, env, hint, diags);
@@ -1290,7 +1304,7 @@ impl<'a> TyCtx<'a> {
                     // add/push/clear/reverse on a state list are E3102.
                     if !matches!(method, "add" | "push" | "clear" | "reverse") {
                         diags.push(Diag::new("E3202",
-                            format!("{} has no method '{}' (methods: append, remove, insert, sort, sortBy, filter, map; .count reads the length)",
+                            format!("{} has no method '{}' (methods: append, remove, insert, sort, sortBy, sortWith, filter, map; .count reads the length)",
                                 ty_render(&base_ty), method),
                             span.0, span.1, "use a declared list method"));
                     }
@@ -1405,7 +1419,7 @@ impl<'a> TyCtx<'a> {
                     diags.push(Diag::new("E3202",
                         format!("{} has no method '{}'", ty_render(other), method),
                         span.0, span.1,
-                        "methods exist on List<...> state fields (append/remove/insert/sort/sortBy/filter/map)"));
+                        "methods exist on List<...> state fields (append/remove/insert/sort/sortBy/sortWith/filter/map)"));
                 }
                 Ty::Unknown
             }

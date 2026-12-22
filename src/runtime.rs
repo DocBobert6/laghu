@@ -675,11 +675,13 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
                 out.push_str("static int laghu_cmp_string(LaghuStr* a, LaghuStr* b) { return strcmp(laghu_str_cstr(a), laghu_str_cstr(b)); }\n");
                 out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)laghu_xmalloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ LaghuStr* it = {pv}_get(pv, i); if (pred(laghu_str_cstr(it))) {{ laghu_str_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
                 out.push_str(&format!("static int {pv}_map({pv}* pv, const char* (*fn)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)laghu_xmalloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = laghu_str_new(fn(laghu_str_cstr({pv}_get(pv, i)))); {pv}_rebuild(pv, items, n); return n; }}\n"));
+                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)(const char*, const char*) = NULL; static int {pv}_sort_adapt(LaghuStr* a, LaghuStr* b) {{ long long r = g_{pv}_sort_fn(laghu_str_cstr(a), laghu_str_cstr(b)); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)(const char*, const char*)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }}\n"));
             }
             "Int" => {
                 out.push_str("static int laghu_cmp_int(long long a, long long b) { return (a > b) - (a < b); }\n");
                 out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(long long)) {{ int n = pv->len; long long* items = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ long long it = {pv}_get(pv, i); if (pred(it)) items[m++] = it; }} {pv}_rebuild(pv, items, m); return m; }}\n"));
                 out.push_str(&format!("static int {pv}_map({pv}* pv, long long (*fn)(long long)) {{ int n = pv->len; long long* items = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = fn({pv}_get(pv, i)); {pv}_rebuild(pv, items, n); return n; }}\n"));
+                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)(long long, long long) = NULL; static int {pv}_sort_adapt(long long a, long long b) {{ long long r = g_{pv}_sort_fn(a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)(long long, long long)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }}\n"));
             }
             other => {
                 let rf = rec_fn(other);
@@ -694,6 +696,7 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
                 }
                 out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)laghu_xmalloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); if (pred(it)) {{ {rf}_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
                 out.push_str(&format!("static int {pv}_map({pv}* pv, {other}* (*fn)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)laghu_xmalloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); {other}* r = fn(it); items[i] = r ? r : {rf}_clone(it); }} {pv}_rebuild(pv, items, n); return n; }}\n"));
+                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)({other}*, {other}*) = NULL; static int {pv}_sort_adapt({other}* a, {other}* b) {{ long long r = g_{pv}_sort_fn(a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)({other}*, {other}*)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }}\n"));
             }
         }
     }

@@ -107,6 +107,7 @@ pub(crate) const ERROR_CODE_FIXES: &[(&str, &str)] = &[
     ("E4006", "typed facade: record params/results flatten (scalar fields, queue width <= 8); requires <field> must name a plain state field; result lands in into<Field>"),
     ("E4007", "sheet/dialog(label, open = state.<Bool>) { ... } (no nesting); switch needs label and bind = state.<Bool> or a handler"),
     ("E4008", "contrast: declared/inline colour pair must meet min (default 4.5) or carry a non-empty waiver/contrastWaiver reason"),
+    ("E4009", "mutation lint (warning): collection/record mutation inside a loop path-copies the persistent-vector leaf every iteration; batch into a scratch list and assign once, or sortWith a named comparator"),
 ];
 
 pub(crate) fn expr_summary(e: &Expr) -> String {

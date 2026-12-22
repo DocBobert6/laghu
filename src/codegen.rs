@@ -104,10 +104,10 @@ impl<'a> Gen<'a> {
         let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
             Decl::App { package, version_name, version_code, .. } => Some((
                 package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
-                version_name.clone().unwrap_or_else(|| "0.30.0".into()),
-                version_code.unwrap_or(52),
+                version_name.clone().unwrap_or_else(|| "0.30.1".into()),
+                version_code.unwrap_or(53),
             )), _ => None,
-        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.0".into(), 52));
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.1".into(), 53));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
@@ -751,6 +751,15 @@ pub(crate) struct CCtx<'a> {
     pub(crate) record_locals: HashMap<String, String>, // param name -> record type (Phase 1.2 filter/map fns)
     pub(crate) ret_record: Option<String>, // record return type: return item clones (owned)
     pub(crate) phase4: Phase4Ctx,
+    // Owned record locals per block scope (0.30.1): a record local
+    // cloned from a borrowed source (list element / another local)
+    // or produced by a constructor/call is owned by its block and
+    // released at scope exit and before every return. Before this,
+    // clones were never released — a comparator binding two records
+    // per comparison leaked ~4 records/comparison and grew a
+    // resident process to ~4.2GB (openLauncher device find).
+    // Entry: (name, record type, shadowed record type, shadowed cat).
+    pub(crate) owned_scopes: Vec<Vec<(String, String, Option<String>, Option<Cat>)>>,
 }
 
 impl<'a> CCtx<'a> {
@@ -847,7 +856,7 @@ impl<'a> CCtx<'a> {
                     // (remove/insert) or new count (sort/filter/map);
                     // map set/remove return the new entry count and
                     // map get returns the value cat (0.24.0).
-                    if matches!(m.as_str(), "remove" | "insert" | "sort" | "sortBy" | "filter" | "map" | "set" | "add") {
+                    if matches!(m.as_str(), "remove" | "insert" | "sort" | "sortBy" | "sortWith" | "filter" | "map" | "set" | "add") {
                         return Cat::Int;
                     }
                     if m == "contains" { return Cat::Bool; }
@@ -904,7 +913,9 @@ impl<'a> CCtx<'a> {
                     if name == "labNavDepth" || name == "labCurrentScreen" { return Cat::Int; }
                     match name.as_str() {
                         "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "arenaBytes" | "arenaUsed" | "handleAlloc" | "handleGet" | "labJniWork" => return Cat::Int,
-                        "handleFree" | "containsText" => return Cat::Bool,
+                        "handleFree" | "containsText" | "startsWith" | "endsWith" => return Cat::Bool,
+                        "codepointCount" | "codepointAt" | "indexOfText" | "parseIntOr" => return Cat::Int,
+                        "pow" | "parseF64Or" => return Cat::Float,
                         "fieldInt" => return Cat::Int,
                         "delay" | "cancelled" | "channelSend" => return Cat::Bool,
                         "channelReceive" | "taskNowMs" | "channelBackpressure" => return Cat::Int,
@@ -1123,6 +1134,10 @@ impl<'a> CCtx<'a> {
                                         "sortBy" => {
                                             let fname = match arg(0) { Some(Expr::Ident(n, _, _)) => n.clone(), _ => String::new() };
                                             format!("{}_sort_cmp(&{}, {})", pv, access, cmp_name(&elem, &fname))
+                                        }
+                                        "sortWith" => {
+                                            let fname = match arg(0) { Some(Expr::Ident(n, _, _)) => n.clone(), _ => String::new() };
+                                            format!("{}_sort_with(&{}, laghu_{})", pv, access, fname)
                                         }
                                         "filter" | "map" => {
                                             let fname = match arg(0) { Some(Expr::Ident(n, _, _)) => n.clone(), _ => String::new() };
@@ -1549,7 +1564,39 @@ impl<'a> CCtx<'a> {
         fmt.push_str(&rest.replace('%', "%%"));
         (fmt, args)
     }
+    /// Release every owned record local in one scope (0.30.1),
+    /// restoring any shadowed outer binding's type info.
+    pub(crate) fn release_owned_scope(&mut self, scope: Vec<(String, String, Option<String>, Option<Cat>)>, out: &mut String, indent: &str) {
+        for (name, rec, prev_rec, prev_cat) in scope.into_iter().rev() {
+            let _ = writeln!(out, "{}{}_release({});", indent, rec_fn(&rec), name);
+            match prev_rec {
+                Some(pr) => { self.record_locals.insert(name.clone(), pr); }
+                None => { self.record_locals.remove(&name); }
+            }
+            match prev_cat {
+                Some(pc) => { self.locals.insert(name, pc); }
+                None => { self.locals.remove(&name); }
+            }
+        }
+    }
+    /// Release all owned record locals (before a return). Does not
+    /// pop the Rust-side scopes: code after the return in the same
+    /// block is unreachable on that path, and fall-through paths
+    /// still release at block exit exactly once.
+    pub(crate) fn release_all_owned(&self, out: &mut String, indent: &str) {
+        for scope in self.owned_scopes.iter().rev() {
+            for (name, rec, _, _) in scope.iter().rev() {
+                let _ = writeln!(out, "{}{}_release({});", indent, rec_fn(rec), name);
+            }
+        }
+    }
     pub(crate) fn stmts(&mut self, stmts: &[Stmt], out: &mut String, indent: &str) {
+        self.owned_scopes.push(Vec::new());
+        self.stmts_inner(stmts, out, indent);
+        let scope = self.owned_scopes.pop().unwrap_or_default();
+        self.release_owned_scope(scope, out, indent);
+    }
+    fn stmts_inner(&mut self, stmts: &[Stmt], out: &mut String, indent: &str) {
         for s in stmts {
             match s {
                 Stmt::Val(name, ann, e) => {
@@ -1576,7 +1623,9 @@ impl<'a> CCtx<'a> {
                             };
                             let _ = writeln!(out, "{}LaghuResult {} = {};", indent, tmp, self.expr(inner));
                             self.phase4.result_locals.insert(tmp.clone(), (ok_cat, err_cat));
-                            let _ = writeln!(out, "{}if ({}.tag == 0) return {};", indent, tmp, tmp);
+                            let _ = writeln!(out, "{}if ({}.tag == 0) {{", indent, tmp);
+                            self.release_all_owned(out, &format!("{}    ", indent));
+                            let _ = writeln!(out, "{}    return {}; }}", indent, tmp);
                             let payload = match ok_cat { Cat::Str => format!("{}.s", tmp), Cat::Float => format!("{}.f", tmp), _ => format!("{}.i", tmp) };
                             self.locals.insert(name.clone(), ok_cat);
                             match ok_cat {
@@ -1630,8 +1679,11 @@ impl<'a> CCtx<'a> {
                         let value = if borrowed {
                             format!("{}_clone({})", rec_fn(&rec), self.expr(e))
                         } else { self.expr(e) };
-                        self.record_locals.insert(name.clone(), rec.clone());
-                        self.locals.insert(name.clone(), Cat::Other);
+                        let prev_rec = self.record_locals.insert(name.clone(), rec.clone());
+                        let prev_cat = self.locals.insert(name.clone(), Cat::Other);
+                        if let Some(scope) = self.owned_scopes.last_mut() {
+                            scope.push((name.clone(), rec.clone(), prev_rec, prev_cat));
+                        }
                         let _ = writeln!(out, "{}{}* {} = {};", indent, rec, name, value);
                         continue;
                     }
@@ -1758,6 +1810,28 @@ impl<'a> CCtx<'a> {
                         }
                     }
                     if let Expr::Ident(name, _, _) = path {
+                        if let Some(rec) = self.record_locals.get(name).cloned() {
+                            // Rebinding an owned record local (0.30.1):
+                            // materialise the new value (clone when
+                            // borrowed), release the old, then assign —
+                            // the previous clone no longer leaks.
+                            let borrowed = matches!(e, Expr::Ident(v, _, _) if self.record_locals.contains_key(v))
+                                || matches!(e, Expr::Index(_, _));
+                            let value = if borrowed {
+                                format!("{}_clone({})", rec_fn(&rec), self.expr(e))
+                            } else { self.expr(e) };
+                            let owned = self.owned_scopes.iter().flatten().any(|(n, _, _, _)| n == name);
+                            let _ = writeln!(out, "{}{{ {}* laghu_rebind = {};", indent, rec, value);
+                            if owned {
+                                let _ = writeln!(out, "{}    {}_release({});", indent, rec_fn(&rec), name);
+                            } else if let Some(scope) = self.owned_scopes.last_mut() {
+                                // Borrowed parameter rebound to an owned
+                                // value: this block owns it now.
+                                scope.push((name.clone(), rec.clone(), Some(rec.clone()), Some(Cat::Other)));
+                            }
+                            let _ = writeln!(out, "{}    {} = laghu_rebind; }}", indent, name);
+                            continue;
+                        }
                         if self.locals.get(name) == Some(&Cat::Str) {
                             self.string_into(name, &format!("sizeof({})", name), e, out, indent);
                             continue;
@@ -1829,34 +1903,49 @@ impl<'a> CCtx<'a> {
                     let _ = writeln!(out, "{}{};", indent, self.expr(e));
                 }
                 Stmt::Return(Some(e)) => {
+                    // Owned record locals release before every return
+                    // (0.30.1); the result is materialised into a temp
+                    // first so releasing cannot invalidate it.
                     if self.phase4.ret_box {
-                        let _ = writeln!(out, "{}return {};", indent, self.expr(e));
+                        let _ = writeln!(out, "{}{{ LaghuBox laghu_ret_tmp = {};", indent, self.expr(e));
+                        self.release_all_owned(out, &format!("{}    ", indent));
+                        let _ = writeln!(out, "{}    return laghu_ret_tmp; }}", indent);
                         continue;
                     }
                     if self.phase4.ret_result.is_some() {
-                        let _ = writeln!(out, "{}return {};", indent, self.expr(e));
+                        let _ = writeln!(out, "{}{{ LaghuResult laghu_ret_tmp = {};", indent, self.expr(e));
+                        self.release_all_owned(out, &format!("{}    ", indent));
+                        let _ = writeln!(out, "{}    return laghu_ret_tmp; }}", indent);
                         continue;
                     }
                     if let Some(rec) = self.ret_record.clone() {
                         // Owned record result: constructor already
-                        // owned; returning the parameter clones it
-                        // (copy-on-write, strings shared by retain).
-                        if let Expr::Ident(name, _, _) = e {
-                            if self.record_locals.contains_key(name) {
-                                let _ = writeln!(out, "{}return {}_clone({});", indent, rec_fn(&rec), name);
-                                continue;
-                            }
-                        }
-                        let _ = writeln!(out, "{}return {};", indent, self.expr(e));
+                        // owned; returning a local/parameter clones it
+                        // (copy-on-write, strings shared by retain),
+                        // then the local itself releases.
+                        let value = if matches!(e, Expr::Ident(name, _, _) if self.record_locals.contains_key(name))
+                            || matches!(e, Expr::Index(_, _)) {
+                            format!("{}_clone({})", rec_fn(&rec), self.expr(e))
+                        } else { self.expr(e) };
+                        let _ = writeln!(out, "{}{{ {}* laghu_ret_tmp = {};", indent, rec, value);
+                        self.release_all_owned(out, &format!("{}    ", indent));
+                        let _ = writeln!(out, "{}    return laghu_ret_tmp; }}", indent);
                     } else if self.cat(e) == Cat::Str {
                         let _ = writeln!(out, "{}static _Thread_local char laghu_ret_buf[131072];", indent);
                         self.string_into("laghu_ret_buf", "sizeof(laghu_ret_buf)", e, out, indent);
+                        self.release_all_owned(out, indent);
                         let _ = writeln!(out, "{}return laghu_ret_buf;", indent);
                     } else {
-                        let _ = writeln!(out, "{}return {};", indent, self.expr(e));
+                        let cat = self.cat(e);
+                        let _ = writeln!(out, "{}{{ {} laghu_ret_tmp = {};", indent, c_type(cat), self.expr(e));
+                        self.release_all_owned(out, &format!("{}    ", indent));
+                        let _ = writeln!(out, "{}    return laghu_ret_tmp; }}", indent);
                     }
                 }
-                Stmt::Return(None) => { let _ = writeln!(out, "{}return;", indent); }
+                Stmt::Return(None) => {
+                    self.release_all_owned(out, indent);
+                    let _ = writeln!(out, "{}return;", indent);
+                }
                 Stmt::If { cond, then, els } => {
                     let _ = writeln!(out, "{}if ({}) {{", indent, self.expr(cond));
                     self.stmts(then, out, &format!("{}    ", indent));

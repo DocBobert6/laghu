@@ -1770,6 +1770,54 @@ screen Main(state: S) {
 }
 ```
 
+### Record locals, strings, sortWith, pow (0.30.1)
+
+A record local cloned from a list element or another local is
+owned by its block and released at scope exit and before every
+return; rebinding releases the old clone. Binding records inside
+a comparator or loop is safe again. Collection or indexed-record
+mutation inside a loop still path-copies the leaf every iteration,
+so the checker warns (E4009, never an error): batch into a scratch
+list and assign once. Strings are codepoint-indexed UTF-8:
+`codepointCount`, `codepointAt` (-1 out of range), `substring`
+(start, count in codepoints), `lowercase`/`uppercase`/`foldCase`,
+`startsWith`/`endsWith`, `indexOfText` (codepoint index, -1
+absent), `parseIntOr`/`parseF64Or` with a stated fallback.
+`foldCase` is Unicode simple folding over ASCII, Latin-1, Latin
+Extended-A, Greek, and Cyrillic; multi-char folding and locale
+rules are a labelled ceiling. `pow(base, exp)` returns F64, and an
+exposed function returning F64 crosses JNI as a real Double.
+`sortWith(cmp)` sorts any state list with a named pure comparator
+`fun cmp(a: T, b: T) -> Int`, stable merge sort underneath.
+
+```laghu
+app "Core Bench" package "app.example.core" version "0.1.0" code 1
+
+record Item { id: Int = 0, title: String = "", value: Int = 0 }
+fun before(a: Item, b: Item) -> Int { return b.value - a.value }
+fun score(state: S) -> F64 { return pow(2.0, 10.0) }
+
+state S { items: List<Item> = [], label: String = "", total: Int = 0 }
+
+screen Main(state: S) {
+    column {
+        text("Core ${state.label} ${state.total}")
+        button(label = "Run") {
+            var sum = 0
+            var i = 0
+            while (i < state.items.count) {
+                val item = state.items[i]
+                sum = sum + item.value
+                i = i + 1
+            }
+            state.total = sum + parseIntOr("42", 0)
+            state.label = foldCase(substring("Héllo", 0, 4))
+            state.items.sortWith(before)
+        }
+    }
+}
+```
+
 ## 21. Errors and repairs
 
 Every diagnostic has a stable E-code and a fix suggestion; codes
