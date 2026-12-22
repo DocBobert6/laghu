@@ -196,7 +196,7 @@ pub(crate) fn check_ui(
                 // Canvas children are draw commands compiled to a native
                 // display list; anything else has no drawing meaning.
                 for child in &node.children {
-                    if !["rect", "circle", "line", "drawText", "crt", "extFrame", "image", "layer"].contains(&child.kind.as_str()) {
+                    if !["rect", "circle", "line", "drawText", "crt", "extFrame", "image", "layer", "hit"].contains(&child.kind.as_str()) {
                         diags.push(Diag::new("E1304",
                             format!("'{}' is not a canvas draw command — a canvas draws shapes and text, it does not host interactive UI", child.kind),
                             child.line, child.col, "use rect(...), circle(...), line(...), drawText(...), crt(...), extFrame(...), image(...), or layer(parallax = 0.35, scroll = state.scrollY) { ... } inside canvas"));
@@ -304,7 +304,7 @@ pub(crate) fn check_ui(
             // Draw commands are only meaningful inside canvas (checked
             // above); their argument expressions are draw code, so the
             // E2001 io/block check below applies to them too.
-            "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" | "image" | "layer" => {}
+            "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" | "image" | "layer" | "hit" => {}
             other => {
                 diags.push(Diag::new("E1304", format!("'{}' is not a known UI element", other),
                     node.line, node.col, "use column, row, text, button, switch, slider, pad, hostui, textfield, list, imagePlaceholder, cover, canvas, scene, sheet, dialog, or engineView"));

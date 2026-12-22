@@ -1,0 +1,3 @@
+brain
+state S { count: Int = 0 }
+screen Main(state: S) { column { text("x") } }

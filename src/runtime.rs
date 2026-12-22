@@ -652,6 +652,7 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
             if !elems.contains(&e) { elems.push(e); }
         }
     }
+    for e in gen.arena_list_elems() { if !elems.contains(&e) { elems.push(e); } }
     for e in &elems {
         let (item, copy, rel, eq) = match e.as_str() {
             "String" => ("LaghuStr*".to_string(), "laghu_str_retain".into(), "laghu_str_release".into(), "laghu_str_equal".into()),

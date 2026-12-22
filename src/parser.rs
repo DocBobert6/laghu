@@ -135,6 +135,9 @@ impl Parser {
             let t = self.cur().clone();
             if self.eat_ident("true") { Ok(Decl::Fullscreen { line: t.line, col: t.col }) }
             else { Err(self.err("expected fullscreen true", "write: fullscreen true")) }
+        } else if self.at_ident("brain") {
+            let t = self.bump();
+            Ok(Decl::Brain { line: t.line, col: t.col })
         } else if self.eat_ident("state") {
             let (name, line, col) = self.expect_ident()?;
             self.expect_sym("{")?;

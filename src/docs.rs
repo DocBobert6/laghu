@@ -1578,10 +1578,13 @@ executor and update the status line):
   demand, and re-granting is one `grant` tap.
 - `status` — the current status line.
 
-Ceilings, labelled: progress and status are poll-only — there
-are no push events into Laghu state, so the app polls
-`safProgress()` (0..100, `-1` when idle or the total is unknown,
-as during scan) and `safCmd("status")` on its own cadence.
+Status pushes into state when the app declares
+`event safStatus: String into safLine` (0.30.2): every status
+line lands in that field with one persist+refresh, no polling.
+Without the declaration status stays poll-only, labelled in the
+generated host. Progress percent remains `safProgress()`
+(0..100, `-1` when idle or the total is unknown, as during scan)
+for apps that want a bar; completion itself is the pushed status.
 Provider differences (seekable fds, rename support, delete
 support, fsync refusal) are reported in the result line, not
 papered over. One op runs at a time; a second command during an
@@ -1595,7 +1598,12 @@ and pulls it up over the preceding canvas by its own height,
 so gestures land on the canvas itself (a tube/plate surface)
 instead of a separate bar below it. delivering one batch per MotionEvent (Android
 coalesces moves to vsync; historical samples ride along, `hist=1`).
-The host writes the batch into the bound String field, runs the
+Declaring `event padInput: PadEvent into pad` (record fields
+named after header keys: ended, cancelled, pointers, pinchMilli,
+dragDxMilli, dragDyMilli, travelMilli, endXMilli, endYMilli,
+gestureMs) also emits typed fields into `pad<Field>` state
+(0.30.2); the string bind remains for compatibility. The host
+writes the batch into the bound String field, runs the
 handler, then clears the field before any persist — transient
 pointer state is never persisted, and motion batches never write
 the state file; a gesture end (`ended=1`/`cancelled=1`) is one
@@ -1895,6 +1903,37 @@ suite — every construct in this cookbook has a device verdict there
 or in the example apps (`hello`, `weather`, `tracker`, `library`,
 `browser`, `crt`, `matched`).
 
+### Enum state, brain mode, transient, arena lists (0.30.2)
+
+Enum state fields get a generated host vocabulary:
+`LaghuEnums.Mode.Playing`, `LaghuEnums.Mode.values`, and
+`LaghuEnums.Mode.require(v)`, which throws on an unknown variant
+instead of coercing. The native setter takes the variant name
+and returns false on unknown; an unknown index in a saved state
+keeps the default and counts as type-changed in the migration
+label. Host glue should never hand-type a variant string.
+
+`brain` declares library mode: no screen, no dummy UI. The
+generated host is `LaghuBrain`, a bridge class with typed
+setters/getters for every state field (enum fields validate
+through `LaghuEnums`), exposed funs, and
+serialize/restore/reset. The manifest carries no launcher
+activity; the host app owns UI and lifecycle. Screens, widgets,
+background, and tick in brain mode are E4010.
+
+`transient` state fields serialize as an empty line and restore
+to their default: scratch that must not survive process death.
+Arena list locals are scratch collections with a scope:
+`arena scratch { var xs: List<Int> = [] ... }` supports
+append/remove/insert/sort/sortBy/sortWith/filter/map, index,
+count, and indexed assignment, released whole at block end.
+Outside an arena, or escaping into state/return, is E1801;
+scalar summaries (xs[i], xs.count) may leave. Canvas tap
+regions declare `hit("Play", 16, 16, 64, 48)` inside canvas:
+label and the 48 minimum are compile-checked (E4011), closing
+the canvas-pill bypass. Canvas logical space is 360 wide,
+scaled to the view; declare hit regions in those units.
+
 ## 23. What Laghu refuses, and the labelled ceilings
 
 Refused by design, with the repair in each case being the idiom
@@ -1908,10 +1947,14 @@ background GPS. Cross-platform, server, launcher, and accessibility-
 service use are out of scope; the language is Android-only.
 
 Ceilings that are labelled rather than hidden: facade results
-deliver into fields (no synchronous return, no push events —
-app glue reports on facade poll); pinned app dependencies are
-fetched and verified exact but never resolved transitively, and
-AAR `jni/`/`assets/` are not packaged; the dictionary fallback
+deliver into fields (no synchronous return); host push is
+`event name: Type into field` (0.30.0), and the built-in SAF
+status and pad batches push through it when `safStatus` /
+`padInput` events are declared (0.30.2), otherwise their string
+poll/bind shapes remain, labelled. App dependencies resolve
+transitively into a pinned `deps.lock` (0.30.0) and AAR
+`jni/`/`assets/` are packaged with duplicate conflicts as hard
+errors; the dictionary fallback
 for generics with no concrete instantiation supports only return,
 equality, and passing on; Map/Set support exactly the shapes in
 section 5; one background and one Int channel per app, multiple named widgets;

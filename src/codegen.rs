@@ -64,6 +64,8 @@ pub(crate) struct Gen<'a> {
     pub(crate) events: Vec<(String, TypeExpr, String)>, // name, payload type, into field/prefix (0.30.0 event-into-state)
     pub(crate) generic_modes: BTreeMap<String, GenericMode>, // specialize-first (0.28.2)
     pub(crate) fullscreen: bool,
+    pub(crate) brain: bool,
+    pub(crate) enums: Vec<(String, Vec<String>)>,
     pub(crate) dev_reload: bool, // Phase 2.1 dev-flag hot reload surface
 }
 
@@ -104,14 +106,31 @@ impl<'a> Gen<'a> {
         let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
             Decl::App { package, version_name, version_code, .. } => Some((
                 package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
-                version_name.clone().unwrap_or_else(|| "0.30.1".into()),
-                version_code.unwrap_or(53),
+                version_name.clone().unwrap_or_else(|| "0.30.2".into()),
+                version_code.unwrap_or(54),
             )), _ => None,
-        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.1".into(), 53));
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.2".into(), 54));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
-        for d in &prog.decls {
+        let brain = prog.decls.iter().any(|d| matches!(d, Decl::Brain { .. }));
+        let enums: Vec<(String, Vec<String>)> = prog.decls.iter().filter_map(|d| match d {
+            Decl::Enum { name, variants } => Some((name.clone(), variants.clone())), _ => None }).collect();
+        // Brain mode (0.30.2): no screen required. Synthesize the
+        // internal screen slot from the first state decl; host
+        // generation branches on gen.brain and emits LaghuBrain.
+        let brain_screen;
+        let decl_iter: Vec<&Decl> = if brain && screens.is_empty() {
+            let st = prog.decls.iter().find_map(|d| match d {
+                Decl::State { name, .. } => Some(name.clone()), _ => None })
+                .unwrap_or_else(|| "S".into());
+            brain_screen = Decl::Screen { name: "Brain".into(),
+                params: vec![Param { kind: ParamKind::Normal, name: "state".into(),
+                    ty: TypeExpr { name: st, args: vec![], optional: false, is_fn: false, line: 1, col: 1 } }],
+                body: vec![], line: 1, col: 1 };
+            vec![&brain_screen]
+        } else { prog.decls.iter().collect() };
+        for d in decl_iter {
             if let Decl::Screen { name, params, body, .. } = d {
                 let state_param = params.iter().find(|p| state_types.contains(&p.ty.name))
                     .ok_or_else(|| Diag::new("E1303", "screen has no state parameter", 1, 1, "add a state parameter"))?;
@@ -197,7 +216,7 @@ impl<'a> Gen<'a> {
                     screen_name: name.clone(), screen_params: params.clone(),
                     screen_body: body.clone(), screens, app_label, package, version_name, version_code, theme, fun_rets, state_types, background, widgets, tick,
                     budget, notification, wake_lock, share_target, deep_link, tasks, channel, pool, externs, facades, font_roles, events,
-                    generic_modes: generic_modes(&prog.decls), fullscreen: prog.decls.iter().any(|d| matches!(d, Decl::Fullscreen { .. })), dev_reload,
+                    generic_modes: generic_modes(&prog.decls), brain, enums, fullscreen: prog.decls.iter().any(|d| matches!(d, Decl::Fullscreen { .. })), dev_reload,
                 });
             }
         }
@@ -243,7 +262,32 @@ impl<'a> Gen<'a> {
         format!("Java_{}", self.package.replace('_', "_1").replace('.', "_"))
     }
     pub(crate) fn has_lists(&self) -> bool {
-        self.fields.iter().any(|f| f.ty.name == "List")
+        self.fields.iter().any(|f| f.ty.name == "List") || !self.arena_list_elems().is_empty()
+    }
+    /// Element types of arena list locals (0.30.2), so the PV
+    /// runtime instantiates even with no List state field.
+    pub(crate) fn arena_list_elems(&self) -> Vec<String> {
+        fn stmts(ss: &[Stmt], out: &mut Vec<String>) {
+            for s in ss { match s {
+                Stmt::Val(_, Some(ann), _) if ann.name == "List" => {
+                    if let Some(e) = ann.args.first() { if !out.contains(&e.name) { out.push(e.name.clone()); } }
+                }
+                Stmt::If { then, els, .. } => { stmts(then, out); stmts(els, out); }
+                Stmt::While { body, .. } | Stmt::Arena { body, .. }
+                | Stmt::Parallel { body, .. } | Stmt::WithTimeout { body, .. } => stmts(body, out),
+                _ => {}
+            } }
+        }
+        fn ui(ns: &[UiNode], out: &mut Vec<String>) {
+            for n in ns { stmts(&n.handler, out); ui(&n.children, out); }
+        }
+        let mut out = Vec::new();
+        for d in &self.prog.decls { match d {
+            Decl::Fun { body, .. } | Decl::Task { body, .. } | Decl::Background { body, .. } => stmts(body, &mut out),
+            Decl::Screen { body, .. } | Decl::Widget { body, .. } => ui(body, &mut out),
+            _ => {}
+        } }
+        out
     }
     /// (key, value) type names of a Map<K, V> state field (0.24.0).
     pub(crate) fn field_map(&self, name: &str) -> Option<(String, String)> {
@@ -927,8 +971,14 @@ impl<'a> CCtx<'a> {
                 }
                 Cat::Other
             }
-            Expr::Binary(_, op, _) => match op.as_str() {
+            Expr::Binary(a, op, b) => match op.as_str() {
                 "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" => Cat::Bool,
+                // F64 binary (0.30.2): either side Float makes the
+                // result Float, so return/local temps are double,
+                // not long long truncating the fraction (calculator
+                // vectors: 1.5+2.25, 7.0/2.0, pow()+0.5).
+                _ if self.cat(a) == Cat::Float || self.cat(b) == Cat::Float => Cat::Float,
+                _ if self.cat(a) == Cat::Str || self.cat(b) == Cat::Str => Cat::Str,
                 _ => Cat::Int,
             },
             Expr::Unary(op, inner) => {
@@ -947,7 +997,7 @@ impl<'a> CCtx<'a> {
                         }
                     }
                     Cat::Int
-                } else if op == "!" { Cat::Bool } else { Cat::Int }
+                } else if op == "!" { Cat::Bool } else { self.cat(inner) }
             }
             Expr::List(_) => Cat::ListStr,
             Expr::When { .. } => Cat::Other,
@@ -979,7 +1029,18 @@ impl<'a> CCtx<'a> {
                     format!("\"{}\"", c_escape(s))
                 }
             }
-            Expr::Ident(name, _, _) => name.clone(),
+            Expr::Ident(name, _, _) => {
+                // Enum variant value (0.30.2): bare variant names
+                // are their index when not a local.
+                if !self.locals.contains_key(name) && !self.record_locals.contains_key(name) {
+                    for (_, variants) in &self.gen.enums {
+                        if let Some(i) = variants.iter().position(|v| v == name) {
+                            return i.to_string();
+                        }
+                    }
+                }
+                name.clone()
+            }
             Expr::Field(base, field) => {
                 if let Expr::Ident(v, _, _) = &**base {
                     if self.phase4.result_locals.contains_key(v) {
@@ -1083,6 +1144,22 @@ impl<'a> CCtx<'a> {
                 // Each produces a new persistent vector in place;
                 // retained snapshots keep the old root untouched.
                 if let Expr::Field(b2, m) = &**f {
+                    if let Expr::Ident(v, _, _) = &**b2 {
+                        if let Some(elem) = self.phase4.list_params.get(v).cloned() {
+                            let pv = pv_fn(&elem);
+                            let arg = |i: usize| args.get(i).map(|a| &a.expr);
+                            return match m.as_str() {
+                                "append" => format!("{}_append(&{}, {})", pv, v, arg(0).map(|e| self.elem_expr(&elem, e)).unwrap_or_else(|| "0".into())),
+                                "remove" => format!("{}_remove(&{}, (int)({}))", pv, v, arg(0).map(|e| self.expr(e)).unwrap_or_else(|| "0".into())),
+                                "insert" => format!("{}_insert(&{}, (int)({}), {})", pv, v, arg(0).map(|e| self.expr(e)).unwrap_or_else(|| "0".into()), arg(1).map(|e| self.elem_expr(&elem, e)).unwrap_or_else(|| "0".into())),
+                                "sort" => format!("{}_sort_cmp(&{}, {})", pv, v, if elem=="String" {"laghu_cmp_string"} else {"laghu_cmp_int"}),
+                                "sortBy" => { let fname = match arg(0) { Some(Expr::Ident(n,_,_)) => n.clone(), _ => String::new() }; format!("{}_sort_cmp(&{}, {})", pv, v, cmp_name(&elem,&fname)) }
+                                "sortWith" => { let fname = match arg(0) { Some(Expr::Ident(n,_,_)) => n.clone(), _ => String::new() }; format!("{}_sort_with(&{}, laghu_{})", pv, v, fname) }
+                                "filter"|"map" => { let fname = match arg(0) { Some(Expr::Ident(n,_,_)) => n.clone(), _ => String::new() }; format!("{}_{}(&{}, laghu_{})", pv, m, v, fname) }
+                                _ => "0".into(),
+                            };
+                        }
+                    }
                     if let Expr::Field(bb, field) = &**b2 {
                         if let Expr::Ident(v, _, _) = &**bb {
                             if Some(v) == self.state_var.as_ref() || v == "state" {
@@ -1568,7 +1645,12 @@ impl<'a> CCtx<'a> {
     /// restoring any shadowed outer binding's type info.
     pub(crate) fn release_owned_scope(&mut self, scope: Vec<(String, String, Option<String>, Option<Cat>)>, out: &mut String, indent: &str) {
         for (name, rec, prev_rec, prev_cat) in scope.into_iter().rev() {
+            if let Some(elem) = rec.strip_prefix("list:") {
+                let _ = writeln!(out, "{}{}_release(&{});", indent, pv_fn(elem), name);
+                self.phase4.list_params.remove(&name);
+            } else {
             let _ = writeln!(out, "{}{}_release({});", indent, rec_fn(&rec), name);
+            }
             match prev_rec {
                 Some(pr) => { self.record_locals.insert(name.clone(), pr); }
                 None => { self.record_locals.remove(&name); }
@@ -1586,7 +1668,11 @@ impl<'a> CCtx<'a> {
     pub(crate) fn release_all_owned(&self, out: &mut String, indent: &str) {
         for scope in self.owned_scopes.iter().rev() {
             for (name, rec, _, _) in scope.iter().rev() {
-                let _ = writeln!(out, "{}{}_release({});", indent, rec_fn(rec), name);
+                if let Some(elem) = rec.strip_prefix("list:") {
+                    let _ = writeln!(out, "{}{}_release(&{});", indent, pv_fn(elem), name);
+                } else {
+                    let _ = writeln!(out, "{}{}_release({});", indent, rec_fn(rec), name);
+                }
             }
         }
     }
@@ -1668,6 +1754,40 @@ impl<'a> CCtx<'a> {
                         let _ = writeln!(out, "{}LaghuResult {} = {};", indent, name, self.expr(e));
                         continue;
                     }
+                    if let Some(ann) = ann.as_ref().filter(|a| a.name == "List") {
+                        // Arena list local (0.30.2): PV value on the
+                        // stack, released at arena/block exit via
+                        // owned scope (record slot carries elem type,
+                        // release uses PV release in release_owned).
+                        let elem = ann.args.first().map(|a| a.name.clone()).unwrap_or_else(|| "Int".into());
+                        let pv = pv_fn(&elem);
+                        self.phase4.list_params.insert(name.clone(), elem.clone());
+                        self.locals.insert(name.clone(), Cat::ListInt);
+                        if let Some(scope) = self.owned_scopes.last_mut() {
+                            scope.push((name.clone(), format!("list:{}", elem), None, None));
+                        }
+                        match e {
+                            Expr::List(items) if items.is_empty() => {
+                                let _ = writeln!(out, "{}{} {} = {{0}};", indent, pv, name);
+                            }
+                            Expr::Field(b2, f2) if matches!(&**b2, Expr::Ident(v,_,_) if v=="state" || Some(v)==self.state_var.as_ref()) => {
+                                let _ = writeln!(out, "{}{} {} = {{0}}; {}_assign(&{}, {});", indent, pv, name, pv, name, self.state_access(f2));
+                            }
+                            Expr::Ident(v,_,_) if self.phase4.list_params.contains_key(v) => {
+                                let _ = writeln!(out, "{}{} {} = {{0}}; {}_assign(&{}, {});", indent, pv, name, pv, name, v);
+                            }
+                            _ => {
+                                let _ = writeln!(out, "{}{} {} = {{0}};", indent, pv, name);
+                                // Non-empty literal: append each element.
+                                if let Expr::List(items) = e {
+                                    for it in items {
+                                        let _ = writeln!(out, "{}{}_append(&{}, {});", indent, pv, name, self.elem_expr(&elem, it));
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if let Some(rec) = self.expr_type_name(e)
                         .filter(|t| self.gen.record_fields(t).is_some()) {
                         // Record local (0.27.0): owned pointer.
@@ -1707,6 +1827,14 @@ impl<'a> CCtx<'a> {
                     }
                 }
                 Stmt::Assign(path, e) => {
+                    if let Expr::Index(base, idx) = path {
+                        if let Expr::Ident(v, _, _) = &**base {
+                            if let Some(elem) = self.phase4.list_params.get(v).cloned() {
+                                let _ = writeln!(out, "{}{}_set(&{}, (int)({}), {});", indent, pv_fn(&elem), v, self.expr(idx), self.elem_expr(&elem, e));
+                                continue;
+                            }
+                        }
+                    }
                     // state.items[i] = element (copy-on-write path copy)
                     if let Expr::Index(base, idx) = path {
                         if let Expr::Field(b2, f2) = &**base {

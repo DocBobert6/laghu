@@ -445,7 +445,7 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
             | Decl::Budget { .. } | Decl::Notification { .. } | Decl::WakeLock { .. }
             | Decl::ShareTarget { .. } | Decl::DeepLink { .. } | Decl::Channel { .. }
             | Decl::Pool { .. } | Decl::Import { .. } | Decl::Module { .. } | Decl::AllowCleartext { .. }
-            | Decl::Theme { .. } | Decl::Orientation { .. } | Decl::Fullscreen { .. } | Decl::Font { .. } | Decl::Contrast { .. } | Decl::Event { .. } => {}
+            | Decl::Theme { .. } | Decl::Orientation { .. } | Decl::Fullscreen { .. } | Decl::Font { .. } | Decl::Contrast { .. } | Decl::Event { .. } | Decl::Brain { .. } => {}
         }
     }
 
@@ -527,6 +527,20 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
     // 0.30.0 UI slice: parallax/scene, measured text, font roles,
     // event-into-state, sheet/dialog/switch, contrast (E4001-E4008).
     diags.extend(ui030_diags(&decls));
+    // Brain/library mode (0.30.2): one brain, no UI surfaces.
+    {
+        let brains: Vec<(usize,usize)> = decls.iter().filter_map(|d| match d { Decl::Brain{line,col} => Some((*line,*col)), _=>None }).collect();
+        if brains.len() > 1 { diags.push(Diag::new("E4010","brain is declared twice — one bridge surface per library".to_string(),brains[1].0,brains[1].1,"keep one brain declaration".to_string())); }
+        if !brains.is_empty() {
+            if states.is_empty() { diags.push(Diag::new("E4010","brain mode needs a state declaration — the bridge setters/getters are generated from it".to_string(),brains[0].0,brains[0].1,"declare state S { ... } beside brain".to_string())); }
+            for d in &decls { match d {
+                Decl::Screen{name,line,col,..} => diags.push(Diag::new("E4010",format!("screen '{}' in brain mode — brain is a library with no dummy screen; the host owns UI",name),*line,*col,"remove the screen, or drop brain for an app".to_string())),
+                Decl::Widget{name,line,col,..} => diags.push(Diag::new("E4010",format!("widget '{}' in brain mode — widgets need an app host",name),*line,*col,"remove the widget, or drop brain".to_string())),
+                Decl::Background{line,col,..}|Decl::Tick{line,col,..} => diags.push(Diag::new("E4010","background/tick in brain mode — scheduling belongs to the host app".to_string(),*line,*col,"let the host schedule exposed funs".to_string())),
+                _=>{}
+            } }
+        }
+    }
 
     // Facade extension points (Phase 1.5): a host intrinsic declared in
     // .laghu — name/signature/effects/permission — with a generated
@@ -2114,8 +2128,17 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                      diags: &mut Vec<Diag>) {
             for s in stmts {
                 match s {
-                    Stmt::Val(name, _, e) => {
+                    Stmt::Val(name, ann, e) => {
                         mem_expr(e, ctx, arena_depth, has_pool, funs, &arena_locals, diags);
+                        // Arena list locals (0.30.2): scratch lists
+                        // live in an arena block and die with it.
+                        if ann.as_ref().map(|a| a.name.as_str()) == Some("List") {
+                            if arena_depth == 0 {
+                                diags.push(Diag::new("E1801",
+                                    format!("list local '{}' outside an arena block — scratch lists are arena values freed whole at block end", name),
+                                    1, 1, "wrap it in arena scratch { var xs: List<Int> = [] ... }"));
+                            } else { arena_locals.insert(name.clone()); }
+                        }
                         // Only arena *string* temporaries are tracked:
                         // scalar summaries (arenaBytes/arenaUsed counts,
                         // checksums) are plain copies and may leave.
@@ -2142,7 +2165,20 @@ pub(crate) fn check_program(decls: Vec<Decl>) -> Result<Program, Vec<Diag>> {
                     Stmt::Assign(a, b) => {
                         mem_expr(a, ctx, arena_depth, has_pool, funs, &arena_locals, diags);
                         mem_expr(b, ctx, arena_depth, has_pool, funs, &arena_locals, diags);
-                        if expr_refs(b, &arena_locals) {
+                        // Scalar summaries out of an arena list
+                        // (xs[i], xs.count, arithmetic on them) are
+                        // plain copies, not escapes (0.30.2).
+                        fn scalar_summary(e: &Expr, locals: &BTreeSet<String>) -> bool {
+                            match e {
+                                Expr::Index(base, _) => matches!(&**base, Expr::Ident(n,_,_) if locals.contains(n)),
+                                Expr::Field(base, f) => f=="count" && matches!(&**base, Expr::Ident(n,_,_) if locals.contains(n)),
+                                Expr::Binary(a,_,b) => scalar_summary(a,locals) && scalar_summary(b,locals)
+                                    || (scalar_summary(a,locals) && !expr_refs(b,locals))
+                                    || (scalar_summary(b,locals) && !expr_refs(a,locals)),
+                                _ => false,
+                            }
+                        }
+                        if expr_refs(b, &arena_locals) && !scalar_summary(b, &arena_locals) {
                             let target_arena_local = matches!(a, Expr::Ident(n, _, _) if arena_locals.contains(n));
                             if !target_arena_local {
                                 diags.push(Diag::new("E1801",

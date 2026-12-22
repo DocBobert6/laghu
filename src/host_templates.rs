@@ -585,7 +585,7 @@ pub(crate) const PING_HOST: &str = r#"
                 val conn = URL("https://api.open-meteo.com/v1/forecast?latitude=38.68201&longitude=-84.58994&current=temperature_2m")
                     .openConnection() as HttpURLConnection
                 conn.connectTimeout = 10000; conn.readTimeout = 10000
-                conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.1")
+                conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.2")
                 try {
                     val code = conn.responseCode
                     val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -765,7 +765,7 @@ pub(crate) const DRAIN_HOST: &str = r#"
             conn.readTimeout = 8000
             conn.useCaches = false
             conn.setRequestProperty("Cache-Control", "no-cache")
-            conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.1 drainFetch")
+            conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.2 drainFetch")
             try {
                 val code = conn.responseCode
                 val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -1428,7 +1428,8 @@ pub(crate) const SAF_HOST: &str = r#"
 // (contentBytesRead stays 0; only make/hash/copy move bytes, and
 // they stream through bounded buffers / native fds, never through
 // Laghu state). Every failure is a labelled status line; progress
-// and status are poll-only (no push events into Laghu state).
+// and status push into state when event safStatus is declared
+// (0.30.2); without it, status remains poll-only labelled.
     private data class SafEntry(val name: String, val uriString: String,
         val sizeBytes: Long, val modifiedMs: Long, val className: String)
     @Volatile private var safTreeUri: String = ""
@@ -1459,7 +1460,7 @@ pub(crate) const SAF_HOST: &str = r#"
     private fun safErr(e: Throwable): String =
         e.javaClass.simpleName + ":" +
             (e.message ?: "").replace(' ', '_').replace('\n', '_')
-    private fun safSetStatus(line: String): String { safStatusLine = line; return line }
+    private fun safSetStatus(line: String): String { safStatusLine = line; __SAF_PUSH__ return line }
     private fun safHex(bytes: ByteArray): String {
         val sb = StringBuilder(bytes.size * 2)
         for (b in bytes) sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xff))
@@ -3439,7 +3440,7 @@ __DRAIN_DISPATCH__        }
         val loadError = reloadLoadError.ifEmpty {
             try { File(filesDir, "laghu-reload/load-error.txt").readText().trim() } catch (e: Exception) { "" }
         }
-        val pass = devReload && inReload && reloadBundleLoaded && probe != "base-0.30.1" &&
+        val pass = devReload && inReload && reloadBundleLoaded && probe != "base-0.30.2" &&
             !probe.startsWith("unavailable") && preHash.isNotEmpty()
         return (if (pass) "PASS" else "PARTIAL") + " hotReload devBuild=" + devReload +
             " process=" + proc + " probe=" + probe +
@@ -4728,7 +4729,7 @@ pub(crate) const BRIDGE_WEATHER: &str = r#"
         if (offline) throw IOException("Simulated offline (diagnostics scenario)")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 10000; conn.readTimeout = 10000
-        conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.1")
+        conn.setRequestProperty("User-Agent", "LaghuPrototype/0.30.2")
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

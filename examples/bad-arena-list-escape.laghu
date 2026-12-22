@@ -1,0 +1,3 @@
+state S { count: Int = 0 }
+fun f(inout state: S) { var xs: List<Int> = [] xs.append(1) state.count = xs.count }
+screen Main(state: S) { column { text("x") } }

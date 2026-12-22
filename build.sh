@@ -958,7 +958,10 @@ done
 # same command, so they inherit the alignment. Prebuilt engine
 # libraries (GeckoView) are Mozilla's and are not covered here.
 "$CLANG" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
-    -o "$WORK/lib/arm64-v8a/liblaghuapp.so" "${NATIVE_SRCS[@]}" -ldl
+    -o "$WORK/lib/arm64-v8a/liblaghuapp.so" "${NATIVE_SRCS[@]}" -lm -ldl
+# libm guarantee (0.30.2): pow() lives in libm; a foreign-host
+# build that omitted -lm crashed on device with "cannot locate
+# symbol pow". DT_NEEDED must carry libm, checked here.
 # Per-seam size accounting: symbol sizes from the unstripped lib,
 # grouped in the size report below. Stripping first would erase
 # the evidence, so capture it here.
@@ -979,6 +982,14 @@ if [ -x "$READELF" ]; then
     done
 else
     echo "elfAlign: llvm-readelf not found beside clang; alignment unverified" >&2
+fi
+if [ -x "$READELF" ]; then
+    needed="$("$READELF" -dW "$WORK/lib/arm64-v8a/liblaghuapp.so" | grep NEEDED || true)"
+    echo "dtNeeded: $needed"
+    case "$needed" in
+        *libm.so*) ;;
+        *) echo "error: liblaghuapp.so DT_NEEDED lacks libm.so (pow would not locate on device)" >&2; exit 1 ;;
+    esac
 fi
 
 # Dependency merging, two pinned sources sharing one path:

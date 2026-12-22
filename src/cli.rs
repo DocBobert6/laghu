@@ -217,6 +217,10 @@ pub(crate) fn run(args: &[String]) -> u8 {
                 (manifest, extra)
             };
             let mut files = vec![("native.c".to_string(), c), ("MainActivity.kt".to_string(), kt),
+                // Link contract (0.30.2): foreign hosts must link
+                // libm (pow) and libdl; omitting -lm crashed on
+                // device with "cannot locate symbol pow".
+                ("native-link.txt".to_string(), "-lm -ldl\n".to_string()),
                                  ("AndroidManifest.xml".to_string(), manifest)];
             files.extend(android_files);
             // Pinned app dependencies (seam 0.2): android/deps.txt

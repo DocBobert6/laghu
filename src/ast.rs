@@ -185,6 +185,10 @@ pub(crate) enum Decl {
     // activity is dropped (emit returns false), never queued —
     // producers re-emit current state on attach.
     Event { name: String, ty: TypeExpr, into: String, line: usize, col: usize },
+    // `brain` (0.30.2): library/brain mode. No dummy screen: the
+    // generated host is a LaghuBrain bridge class (typed setters/
+    // getters + exposed funs), manifest carries no launcher activity.
+    Brain { line: usize, col: usize },
 }
 
 #[derive(Clone, Debug)]

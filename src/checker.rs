@@ -1246,6 +1246,32 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                     }
                 }
             }
+            // Canvas hit regions (0.30.2 guard audit): canvas-drawn
+            // pills bypassed the 48dp checker; hit(...) declares the
+            // region so label + minimum size are compile-checked.
+            if kind == "hit" {
+                if ctx != Ctx::Draw {
+                    diags.push(Diag::new("E4011", "hit region outside a canvas — hit(label, x, y, w, h) declares a canvas tap region".to_string(),
+                        node.line, node.col, "put hit(...) inside canvas(...) { ... }"));
+                }
+                let label = ui_arg_str(node, "label").or_else(|| match node.args.first().map(|a| &a.expr) { Some(Expr::Str(s)) => Some(s.clone()), _ => None });
+                if label.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    diags.push(Diag::new("E4011", "canvas hit region has no label — TalkBack cannot name this tap target".to_string(),
+                        node.line, node.col, "write hit(\"Play\", 16, 16, 64, 48)"));
+                }
+                let nums: Vec<Option<f64>> = ["x","y","w","h"].iter().enumerate().map(|(i,n)| {
+                    ui_arg_num(node, n).or_else(|| match node.args.get(i+1).map(|a| &a.expr) {
+                        Some(Expr::Int(v)) => Some(*v as f64), Some(Expr::Float(v)) => Some(*v), _ => None })
+                }).collect();
+                match (nums[2], nums[3]) {
+                    (Some(w), Some(h)) if w >= 48.0 && h >= 48.0 => {}
+                    (Some(w), Some(h)) => diags.push(Diag::new("E4011",
+                        format!("canvas hit region is {}x{} logical units — below the 48 minimum touch target", w as i64, h as i64),
+                        node.line, node.col, "make w and h at least 48, e.g. hit(\"Play\", 16, 16, 64, 48)")),
+                    _ => diags.push(Diag::new("E4011", "canvas hit region needs literal x, y, w, h so the 48 minimum can be checked".to_string(),
+                        node.line, node.col, "write hit(\"Play\", 16, 16, 64, 48)")),
+                }
+            }
             match kind {
                 "scene" => {
                     if ctx != Ctx::Flow {

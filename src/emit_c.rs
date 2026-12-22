@@ -1171,8 +1171,8 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
         "static long long laghu_fold_cp(long long cp, int mode) { /* mode 0 fold/lower, 1 upper */ if (cp >= 'A' && cp <= 'Z') return mode ? cp : cp + 32; if (cp >= 'a' && cp <= 'z') return mode ? cp - 32 : cp; if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) return mode ? cp : cp + 32; if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) return mode ? cp - 32 : cp; if (cp == 0xFF) return mode ? 0x178 : cp; if (cp == 0x178) return mode ? cp : 0xFF; if (cp >= 0x100 && cp <= 0x12F) { int upper = (cp % 2) == 0; if (cp == 0x130) return cp; return mode ? (upper ? cp : cp - 1) : (upper ? cp + 1 : cp); } if (cp >= 0x132 && cp <= 0x137) { int upper = (cp % 2) == 0; return mode ? (upper ? cp : cp - 1) : (upper ? cp + 1 : cp); } if (cp >= 0x139 && cp <= 0x148) { int upper = (cp % 2) == 1; return mode ? (upper ? cp : cp - 1) : (upper ? cp + 1 : cp); } if (cp >= 0x14A && cp <= 0x177) { int upper = (cp % 2) == 0; return mode ? (upper ? cp : cp - 1) : (upper ? cp + 1 : cp); } if (cp >= 0x179 && cp <= 0x17E) { int upper = (cp % 2) == 1; return mode ? (upper ? cp : cp - 1) : (upper ? cp + 1 : cp); } if (cp >= 0x391 && cp <= 0x3AB && cp != 0x3A2) return mode ? cp : cp + 32; if (cp >= 0x3B1 && cp <= 0x3CB) return mode ? cp - 32 : cp; if (cp == 0x3C2) return mode ? 0x3A3 : 0x3C3; if (cp >= 0x410 && cp <= 0x42F) return mode ? cp : cp + 32; if (cp >= 0x430 && cp <= 0x44F) return mode ? cp - 32 : cp; if (cp >= 0x400 && cp <= 0x40F) return mode ? cp : cp + 80; if (cp >= 0x450 && cp <= 0x45F) return mode ? cp - 80 : cp; return cp; }\n",
         "static long long laghu_builtin_codepointCount(const char* s) { if (!s) return 0; long long n = 0; const unsigned char* p = (const unsigned char*)s; while (*p) { long long cp; int w = laghu_utf8_decode(p, &cp); if (w <= 0) break; p += w; n++; } return n; }\n",
         "static long long laghu_builtin_codepointAt(const char* s, long long idx) { if (!s || idx < 0) return -1; const unsigned char* p = (const unsigned char*)s; long long i = 0; while (*p) { long long cp; int w = laghu_utf8_decode(p, &cp); if (w <= 0) break; if (i == idx) return cp; p += w; i++; } return -1; }\n",
-        "static const char* laghu_builtin_substring(const char* s, long long start, long long count) { static _Thread_local char bufs[4][8192]; static _Thread_local int slot = 0; char* buf = bufs[slot++ & 3]; buf[0] = 0; if (!s || count <= 0) return buf; if (start < 0) start = 0; const unsigned char* p = (const unsigned char*)s; long long i = 0; size_t o = 0; while (*p && i < start + count) { long long cp; int w = laghu_utf8_decode(p, &cp); if (w <= 0) break; if (i >= start && o + (size_t)w < sizeof(bufs[0])) { memcpy(buf + o, p, (size_t)w); o += (size_t)w; } p += w; i++; } buf[o] = 0; return buf; }\n",
-        "static const char* laghu_str_case(const char* s, int mode) { static _Thread_local char bufs[4][8192]; static _Thread_local int slot = 0; char* buf = bufs[slot++ & 3]; buf[0] = 0; if (!s) return buf; const unsigned char* p = (const unsigned char*)s; size_t o = 0; while (*p) { long long cp; int w = laghu_utf8_decode(p, &cp); if (w <= 0) break; char enc[4]; int ew = laghu_utf8_encode(enc, laghu_fold_cp(cp, mode)); if (o + (size_t)ew >= sizeof(bufs[0])) break; memcpy(buf + o, enc, (size_t)ew); o += (size_t)ew; p += w; } buf[o] = 0; return buf; }\n",
+        "static const char* laghu_builtin_substring(const char* s, long long start, long long count) { static _Thread_local char bufs[8][8192]; static _Thread_local int slot = 0; char* buf = bufs[slot++ & 7]; buf[0] = 0; if (!s || count <= 0) return buf; if (start < 0) start = 0; const unsigned char* p = (const unsigned char*)s; long long i = 0; size_t o = 0; while (*p && i < start + count) { long long cp; int w = laghu_utf8_decode(p, &cp); if (w <= 0) break; if (i >= start && o + (size_t)w < sizeof(bufs[0])) { memcpy(buf + o, p, (size_t)w); o += (size_t)w; } p += w; i++; } buf[o] = 0; return buf; }\n",
+        "static const char* laghu_str_case(const char* s, int mode) { static _Thread_local char bufs[8][8192]; static _Thread_local int slot = 0; char* buf = bufs[slot++ & 7]; buf[0] = 0; if (!s) return buf; const unsigned char* p = (const unsigned char*)s; size_t o = 0; while (*p) { long long cp; int w = laghu_utf8_decode(p, &cp); if (w <= 0) break; char enc[4]; int ew = laghu_utf8_encode(enc, laghu_fold_cp(cp, mode)); if (o + (size_t)ew >= sizeof(bufs[0])) break; memcpy(buf + o, enc, (size_t)ew); o += (size_t)ew; p += w; } buf[o] = 0; return buf; }\n",
         "static const char* laghu_builtin_lowercase(const char* s) { return laghu_str_case(s, 0); }\n",
         "static const char* laghu_builtin_foldCase(const char* s) { return laghu_str_case(s, 0); }\n",
         "static const char* laghu_builtin_uppercase(const char* s) { return laghu_str_case(s, 1); }\n",
@@ -1187,7 +1187,7 @@ pub(crate) fn gen_c(gen: &Gen) -> String {
     if gen.uses_intrinsic("pow") {
         out.push_str("static double laghu_builtin_pow(double base, double exp) { return pow(base, exp); }\n");
     }
-    out.push_str("static const char* laghu_builtin_fieldText(const char* text, const char* key) { static _Thread_local char buf[512]; buf[0] = 0; if (!text || !key || !key[0]) return buf; size_t kl = strlen(key); for (const char* p = text; *p; p++) { if ((p == text || p[-1] == ' ' || p[-1] == '\\n') && strncmp(p, key, kl) == 0 && p[kl] == '=') { const char* v = p + kl + 1; size_t o = 0; while (v[o] && v[o] != ' ' && v[o] != '\\n' && o < sizeof(buf) - 1) { buf[o] = v[o]; o++; } buf[o] = 0; size_t r = 0, w = 0; while (buf[r]) { if (buf[r] == '%' && isxdigit((unsigned char)buf[r+1]) && isxdigit((unsigned char)buf[r+2])) { char hx[3] = {buf[r+1], buf[r+2], 0}; buf[w++] = (char)strtol(hx, NULL, 16); r += 3; } else { buf[w++] = buf[r++]; } } buf[w] = 0; return buf; } } return buf; }\n");
+    out.push_str("static const char* laghu_builtin_fieldText(const char* text, const char* key) { static _Thread_local char bufs[8][512]; static _Thread_local int slot = 0; char* buf = bufs[slot++ & 7]; buf[0] = 0; if (!text || !key || !key[0]) return buf; size_t kl = strlen(key); for (const char* p = text; *p; p++) { if ((p == text || p[-1] == ' ' || p[-1] == '\\n') && strncmp(p, key, kl) == 0 && p[kl] == '=') { const char* v = p + kl + 1; size_t o = 0; while (v[o] && v[o] != ' ' && v[o] != '\\n' && o < 511) { buf[o] = v[o]; o++; } buf[o] = 0; size_t r = 0, w = 0; while (buf[r]) { if (buf[r] == '%' && isxdigit((unsigned char)buf[r+1]) && isxdigit((unsigned char)buf[r+2])) { char hx[3] = {buf[r+1], buf[r+2], 0}; buf[w++] = (char)strtol(hx, NULL, 16); r += 3; } else { buf[w++] = buf[r++]; } } buf[w] = 0; return buf; } } return buf; }\n");
     out.push_str("static long long laghu_builtin_fieldInt(const char* text, const char* key) { if (!text || !key || !key[0]) return 0; size_t kl = strlen(key); for (const char* p = text; *p; p++) { if ((p == text || p[-1] == ' ' || p[-1] == '\\n') && strncmp(p, key, kl) == 0 && p[kl] == '=') return strtoll(p + kl + 1, NULL, 10); } return 0; }\n");
     // createFile content parameter (0.12.1): the Laghu string is the
     // exact file content the host writes via SAF (previously a
@@ -1734,6 +1734,17 @@ static void laghu_unescape_inplace(char* s) {
     let jni = |name: &str| format!("Java_app_laghu_proto_MainActivity_{}", name);
     for f in &gen.fields {
         let cap = cap_first(&f.name);
+        if let Some((_, variants)) = gen.enums.iter().find(|(n, _)| *n == f.ty.name) {
+            // Enum host vocabulary (0.30.2): setter takes the variant
+            // NAME, validates it, returns false on unknown — never
+            // silently coerces (Lamplight theme-revert defect).
+            let names = variants.iter().map(|v| format!("\"{}\"", v)).collect::<Vec<_>>().join(", ");
+            let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)thiz; LAGHU_JNI_GUARD; static const char* laghu_v[] = {{ {} }}; int laghu_i = (int)g_state.{}; if (laghu_i < 0 || laghu_i >= {}) laghu_i = 0; return (*env)->NewStringUTF(env, laghu_v[laghu_i]); }}",
+                jni(&format!("nativeGet{}", cap)), names, f.name, variants.len());
+            let _ = writeln!(out, "JNIEXPORT jboolean JNICALL {}(JNIEnv* env, jobject thiz, jstring v) {{ (void)thiz; LAGHU_JNI_GUARD; static const char* laghu_v[] = {{ {} }}; const char* s = v ? (*env)->GetStringUTFChars(env, v, NULL) : NULL; int laghu_ok = 0; if (s) {{ for (int i = 0; i < {}; i++) if (!strcmp(s, laghu_v[i])) {{ g_state.{} = i; laghu_ok = 1; break; }} (*env)->ReleaseStringUTFChars(env, v, s); }} return laghu_ok ? JNI_TRUE : JNI_FALSE; }}",
+                jni(&format!("nativeSet{}", cap)), names, variants.len(), f.name);
+            continue;
+        }
         match cat_of_type(&f.ty) {
             Cat::Str => {
                 let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)thiz; LAGHU_JNI_GUARD; return (*env)->NewStringUTF(env, g_state.{}); }}", jni(&format!("nativeGet{}", cap)), f.name);
@@ -2083,7 +2094,7 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    if (out_len) *out_len = b.len;\n    return b.buf;\n}\n");
     out.push_str("static int laghu_serialize_into(char* buf, size_t cap) {\n    size_t n = 0; char* all = laghu_serialize_alloc(&n);\n    size_t c = cap > 0 ? (n < cap - 1 ? n : cap - 1) : 0;\n    if (c) memcpy(buf, all, c);\n    if (cap) buf[c] = 0;\n    free(all);\n    return (int)n;\n}\n");
     if gen.dev_reload {
-        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.30.1\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
+        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.30.2\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
     }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeSerialize(JNIEnv* env, jobject thiz) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    char* buf = laghu_serialize_alloc(NULL);\n    jstring r = (*env)->NewStringUTF(env, buf);\n    free(buf);\n    return r;\n}\n");
     out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_current_screen(); }\n");
@@ -2177,7 +2188,16 @@ static void laghu_unescape_inplace(char* s) {
                 let _ = writeln!(out, "      LaghuPVMapEntry_release(&g_state.{});", f.name);
                 let _ = writeln!(out, "      g_state.{} = LaghuPVMapEntry_bulk(laghu_items, laghu_idx); }}", f.name);
             }
-            _ => { let _ = writeln!(out, "        g_state.{} = atoi(line);", f.name); }
+            _ => {
+                if let Some((_, variants)) = gen.enums.iter().find(|(n, _)| *n == f.ty.name) {
+                    // Unknown enum index in a save: keep the default
+                    // and count it type-changed (loud in migration
+                    // label), never clamp/coerce silently.
+                    let _ = writeln!(out, "        {{ int laghu_v = atoi(line); if (laghu_v >= 0 && laghu_v < {}) g_state.{} = laghu_v; else g_mig_type_changed++; }}", variants.len(), f.name);
+                } else {
+                    let _ = writeln!(out, "        g_state.{} = atoi(line);", f.name);
+                }
+            }
         }
         out.push_str("    } break;\n");
     }
@@ -2299,7 +2319,7 @@ static void laghu_restore_from(const char* s_in) {
     // every generated host, so wrappers are emitted for every app
     // (0.17.1 audit: declared-without-defined is a latent
     // UnsatisfiedLinkError, even if uncalled today).
-    {
+    if !gen.brain {
         out.push_str("\n// LaghuBridge wrappers (background/widget host surface).\n");
         let wrap = |out: &mut String, name: &str, ret: &str, params: &str, args: &str| {
             let _ = writeln!(out, "JNIEXPORT {} JNICALL Java_app_laghu_proto_LaghuBridge_{}(JNIEnv* env, jobject thiz{}) {{ {}Java_app_laghu_proto_MainActivity_{}(env, thiz{}); }}",
@@ -2307,6 +2327,10 @@ static void laghu_restore_from(const char* s_in) {
         };
         for f in &gen.fields {
             let cap = cap_first(&f.name);
+            if gen.enums.iter().any(|(n, _)| *n == f.ty.name) {
+                wrap(&mut out, &format!("nativeGet{}", cap), "jstring", "", "");
+                continue;
+            }
             match cat_of_type(&f.ty) {
                 Cat::Str => wrap(&mut out, &format!("nativeGet{}", cap), "jstring", "", ""),
                 Cat::Int => wrap(&mut out, &format!("nativeGet{}", cap), "jlong", "", ""),
@@ -2368,6 +2392,7 @@ static void laghu_restore_from(const char* s_in) {
     // in one pass. Default-package apps are byte-identical to before.
     if gen.package != "app.laghu.proto" {
         out = out.replace("Java_app_laghu_proto_", &format!("{}_", gen.jni_prefix()));
+    if gen.brain { out = out.replace("_MainActivity_", "_LaghuBrain_"); }
     }
     out
 }

@@ -1314,11 +1314,12 @@ impl<'a> TyCtx<'a> {
                 // any other list value there is nothing to mutate.
                 let state_list = matches!(base, Expr::Field(b2, _)
                     if matches!(&**b2, Expr::Ident(v, _, _) if v == "state"
-                        || env.get(v).map(|(t, _)| matches!(t, Ty::Named(n) if self.info.states.contains_key(n))).unwrap_or(false)));
+                        || env.get(v).map(|(t, _)| matches!(t, Ty::Named(n) if self.info.states.contains_key(n))).unwrap_or(false)))
+                    || matches!(base, Expr::Ident(v, _, _) if env.get(v).map(|(t,_)| matches!(t, Ty::List(_))).unwrap_or(false));
                 if !state_list {
                     diags.push(Diag::new("E3201",
-                        format!("{}() operates on a List state field in this slice — this list value has no field to update", method),
-                        span.0, span.1, "write state.items.append(...) on the declared list field"));
+                        format!("{}() operates on a List state field or arena list local — this list value has no field to update", method),
+                        span.0, span.1, "write state.items.append(...), or bind an arena list local first"));
                 }
                 // Argument element/index types and arity for state
                 // lists are E3104/E3105/E3106 (collections checker).
@@ -1450,9 +1451,10 @@ impl<'a> TyCtx<'a> {
                         Ty::Unit => diags.push(Diag::new("E3201",
                             format!("'{}' would bind Unit — this call returns no value to store", name),
                             hint.0, hint.1, "call it as a statement, or bind a value-returning call")),
-                        Ty::List(_) => diags.push(Diag::new("E3201",
-                            format!("list local '{}' is not supported in this slice — lists live in state fields so snapshots can share structure", name),
-                            hint.0, hint.1, "operate on the List<...> state field directly (append/remove/count/index)")),
+                        // Arena list locals (0.30.2): allowed here;
+                        // program memory checker requires the arena
+                        // block (E1801 outside / on escape).
+                        Ty::List(_) => {}
                         Ty::Named(n) if self.info.states.contains_key(n) => {
                             diags.push(Diag::new("E3201",
                                 format!("{} local '{}' is not supported in this slice — the state value lives in state fields and parameters", n, name),

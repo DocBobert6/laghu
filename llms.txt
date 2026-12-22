@@ -269,7 +269,7 @@ persistable grant, keeps the stored tree URI so the next
 scan/hash fails labelled revokedGrant with the re-grant path),
 `status`. The persistable tree grant is the capability — no
 storage permission. Long ops run on the host executor; status
-and progress (0..100, -1 idle/unknown) are poll-only, no push
+and progress (0..100, -1 idle/unknown); status pushes via event safStatus (0.30.2), poll-only without it
 events. Catalogue import: declaring `catalogue: List<Entry>`
 (Entry exactly {title/kind/uri: String, sizeKb: Int,
 favourite: Bool, playCount/resumeMs: Int}, E3908 otherwise)
@@ -290,7 +290,7 @@ kotlinc classpath + R8 inputs, dep res + R classes, manifests
 merged with ${applicationId} substituted, manifest-named dep
 components kept). Ceilings: no transitive/conflict resolution
 (pin the full set, -jvm variants for empty KMP umbrellas), AAR
-jni/assets not packaged, never pin kotlin-stdlib (host stdlib
+jni/assets packaged, duplicate conflicts hard errors; never pin kotlin-stdlib (host stdlib
 merged). Example: examples/extframe (Media3 1.8.0 pins). Extern:
 `extern "C" fun crc(text: String) -> Int source "native.c"` — plain
 Int/String/Bool/F64 only (E1902), bundled source must exist (E1903),
@@ -435,3 +435,24 @@ indexOfText=-1 absent, parseIntOr(s,fallback),
 parseF64Or(s,fallback), pow(base,exp)->F64. Exposed fun -> F64
 crosses JNI as Double. state.items.sortWith(cmp) named pure
 fun cmp(a:T,b:T)->Int, stable merge sort.
+
+## 0.30.2 audit slice
+
+Enum state: host LaghuEnums.<Enum>.<Variant>, .values,
+.require(v) throws unknown; native setter name->Boolean false
+unknown; unknown saved index keeps default, counted type-changed.
+brain: library mode, no screen (E4010 with screen/widget/bg/tick);
+generated LaghuBrain typed setters/getters + exposed funs +
+serialize/restore/reset; manifest no launcher activity.
+transient field: serialize empty, restore default.
+Arena list local: arena scratch { var xs: List<Int> = [] }
+append/remove/insert/sort/sortBy/sortWith/filter/map/index/count/
+xs[i]=v; outside arena or escape E1801; scalar summaries may leave.
+event safStatus: String into f pushes SAF status; event
+padInput: PadEvent into pad emits typed header fields.
+canvas hit("Play",16,16,64,48): label+48min checked E4011;
+canvas logical width 360 scaled to view.
+F64 binary/unary temps are double (0.30.2). Ceilings: String
+state field char buffer compiler-sized 1024..32768, chunk long
+text; sortWith comparator pure args only, no state access,
+precompute keys into records.

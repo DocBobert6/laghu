@@ -1,0 +1,2 @@
+state S { count: Int = 0 }
+screen Main(state: S) { column { canvas(label = "c", height = 220) { hit("Play", 16, 16, 32, 32) } } }
