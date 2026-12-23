@@ -454,5 +454,19 @@ canvas hit("Play",16,16,64,48): label+48min checked E4011;
 canvas logical width 360 scaled to view.
 F64 binary/unary temps are double (0.30.2). Ceilings: String
 state field char buffer compiler-sized 1024..32768, chunk long
-text; sortWith comparator pure args only, no state access,
-precompute keys into records.
+text; sortWith comparator pure args only (0.30.3 adds state-aware form below).
+
+## 0.30.3 index/calculator slice
+
+sortWith state-aware: fun rank(state: S, a: T, b: T) -> Int reads
+resident state (scores/records); plain state param only, inout or
+mutating/effectful comparator E3106. Plain cmp(a,b) unchanged.
+List append/indexed assignment in-place when nodes unshared
+(ref==1); shared snapshot path-copies, snapshot never mutated.
+E4009 no longer warns append/indexed assignment in loops.
+Exposed fun scalar params: fun evaluate(state: S, expr: String)
+-> F64 crosses JNI once whole-input + return; Int/String/Bool/F64
+params beside state; no-state helpers unexposed.
+recompose(s): Hangul jamo L+V/LV+T algorithmic + Latin combining
+composition; lowercase/uppercase/foldCase recompose result.
+Other-script composition ceiling labelled.

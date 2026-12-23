@@ -1923,6 +1923,40 @@ label and the 48 minimum are compile-checked (E4011), closing
 the canvas-pill bypass. Canvas logical space is 360 wide,
 scaled to the view; declare hit regions in those units.
 
+### State-aware sort, in-place assignment, one-crossing exposed funs, recomposition (0.30.3)
+
+A sortWith comparator may declare a leading read-only state
+parameter: `fun rank(state: S, a: App, b: App) -> Int` reading
+resident scores or records from state, so ranking keys no longer
+have to be precomputed into elements. The state parameter must be
+plain, not `inout`; a comparator that mutates state or has effects
+is E3106. The plain two-argument comparator is unchanged. Both run
+a stable merge sort.
+
+Indexed assignment and append on a list whose nodes are unshared
+mutate in place: a node reachable from exactly one root cannot
+disturb a retained snapshot, so path-copying it was pure churn. A
+shared node still path-copies and retains its children, so a
+snapshot's leaves are never mutated through a copied root. The
+host bench0303 harness gates this: 10,000 unshared writes copy
+zero nodes, a retained snapshot forces copies and stays unchanged.
+Append and indexed assignment in a loop no longer draw the E4009
+warning; collection rebuilds and record-field writes still do.
+
+An exposed function may take plain scalar parameters beside its
+state parameter: `fun evaluate(state: S, expr: String) -> F64`
+crosses JNI once carrying the whole input and returns in the same
+call, instead of one crossing per codepoint plus evaluate plus
+get-value. Pure helpers without a state parameter stay unexposed.
+
+`recompose(s)` composes decomposed text: Hangul jamo sequences
+compose algorithmically (L+V, LV+T) and Latin base plus combining
+mark composes to the precomposed character where one exists.
+`lowercase`, `uppercase`, and `foldCase` recompose their result,
+so a decomposed Hangul label orders by syllable, not by jamo.
+Other scripts' composition stays a labelled ceiling.
+
+
 ## 23. What Laghu refuses, and the labelled ceilings
 
 Refused by design, with the repair in each case being the idiom

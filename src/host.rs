@@ -2322,8 +2322,8 @@ pub(crate) fn gen_brain_kotlin(gen: &Gen) -> String {
             cat => { let _=writeln!(out,"    external fun nativeGet{}(): {}",cap,kotlin_type(cat)); let _=writeln!(out,"    external fun nativeSet{}(v: {})",cap,kotlin_type(cat)); }
         }
     }
-    for (name,_params,ret) in gen.exposed_funs() {
-        let _ = writeln!(out, "    external fun native{}(): {}", cap_first(name), kotlin_type(ret));
+    for (name,params,ret) in gen.exposed_funs() {
+        let _ = writeln!(out, "    external fun native{}({}): {}", cap_first(name), gen.exposed_kotlin_params(params), kotlin_type(ret));
     }
     out.push_str("    external fun nativeSerialize(): String\n    external fun nativeRestore(v: String)\n    external fun nativeReset()\n    external fun nativePendingRequest(): String\n    external fun nativeClearPending()\n    external fun nativeJniCrossings(): Long\n    external fun nativeTrimMemory(): String\n    external fun nativeLabAllocStats(): String\n}\n");
     out
@@ -2479,8 +2479,8 @@ import org.json.JSONObject
             }
         }
     }
-    for (name, _params, ret) in gen.exposed_funs() {
-        let _ = writeln!(out, "    external fun native{}(): {}", cap_first(name), kotlin_type(ret));
+    for (name, params, ret) in gen.exposed_funs() {
+        let _ = writeln!(out, "    external fun native{}({}): {}", cap_first(name), gen.exposed_kotlin_params(params), kotlin_type(ret));
     }
     for i in 0..gen.buttons().len() {
         let _ = writeln!(out, "    external fun nativeEvent{}()", i);

@@ -198,6 +198,30 @@ static int {pv}_diff({pv}* a, {pv}* b) {{
     int level = a->shift > b->shift ? a->shift : b->shift;
     return {pv}_diff_rec(a->root, b->root, level); }}
 static {pv}Node* {pv}_set_rec({pv}Node* n, int level, int idx, {rec}* item) {{
+    /* In-place assignment for unshared nodes (0.30.3): a node with
+       ref==1 is reachable from exactly one root, so mutating it
+       cannot disturb a retained snapshot; path-copying it was pure
+       churn (hand-written merge sort over a resident list paid a
+       ~5KB SoA leaf copy per assignment). A shared node (ref>1)
+       still path-copies and retains its children, which raises
+       their refs, so uniqueness is checked level by level and a
+       snapshot's leaves are never mutated through a copied root. */
+    if (n && n->ref == 1) {{
+        if (level == 0) {{
+            int slot = idx & 31;
+            if (slot < n->count) {pv}_slot_release(n, slot);
+            {pv}_slot_store(n, slot, item);
+            if (slot + 1 > n->count) n->count = slot + 1;
+        }} else {{
+            int slot = (idx >> (5 * level)) & 31;
+            {pv}Node* old = slot < n->count ? n->child[slot] : NULL;
+            {pv}Node* nc = {pv}_set_rec(old, level - 1, idx, item);
+            if (nc != old && old) {pv}_node_release(old);
+            n->child[slot] = nc;
+            if (slot + 1 > n->count) n->count = slot + 1;
+        }}
+        return n;
+    }}
     {pv}Node* c = {pv}_node_copy(n, level); g_pv_copied_nodes++;
     if (level == 0) {{
         if (n) {{ for (int i = 0; i < n->count; i++) {{
@@ -225,7 +249,7 @@ static {pv}Node* {pv}_set_rec({pv}Node* n, int level, int idx, {rec}* item) {{
 static int {pv}_set({pv}* pv, int idx, {rec}* item) {{
     if (idx < 0 || idx >= pv->len) {{ {rf}_release(item); return 0; }}
     {pv}Node* root = {pv}_set_rec(pv->root, pv->shift, idx, item);
-    {pv}_node_release(pv->root); pv->root = root; return 1; }}
+    if (root != pv->root) {{ {pv}_node_release(pv->root); pv->root = root; }} return 1; }}
 static void {pv}_append({pv}* pv, {rec}* item) {{
     int cap = 1; for (int i = 0; i <= pv->shift; i++) cap *= 32;
     if (!pv->root) {{ pv->shift = 0; cap = 32; }}
@@ -234,7 +258,7 @@ static void {pv}_append({pv}* pv, {rec}* item) {{
         root->child[0] = pv->root; root->count = 1;
         pv->root = root; pv->shift++; }}
     {pv}Node* root = {pv}_set_rec(pv->root, pv->shift, pv->len, item);
-    {pv}_node_release(pv->root); pv->root = root; pv->len++; }}
+    if (root != pv->root) {{ {pv}_node_release(pv->root); pv->root = root; }} pv->len++; }}
 static {pv}Node* {pv}_build_rec({rec}** items, int n, int level) {{
     {pv}Node* node = {pv}_node_new(level);
     if (level == 0) {{ node->count = n;
@@ -511,6 +535,25 @@ static int PREFIX##_diff(PREFIX* a, PREFIX* b) { \
     int level = a->shift > b->shift ? a->shift : b->shift; \
     return PREFIX##_diff_rec(a->root, b->root, level); } \
 static PREFIX##Node* PREFIX##_set_rec(PREFIX##Node* n, int level, int idx, ITEM item) { \
+    /* In-place assignment for unshared nodes (0.30.3): ref==1 is \
+       reachable from one root only; shared nodes path-copy below \
+       and retain children, so snapshots are never mutated. */ \
+    if (n && n->ref == 1) { \
+        if (level == 0) { \
+            int slot = idx & 31; \
+            if (slot < n->count) RELEASE_ITEM(n->items[slot]); \
+            n->items[slot] = item; \
+            if (slot + 1 > n->count) n->count = slot + 1; \
+        } else { \
+            int slot = (idx >> (5 * level)) & 31; \
+            PREFIX##Node* old = slot < n->count ? n->child[slot] : NULL; \
+            PREFIX##Node* nc = PREFIX##_set_rec(old, level - 1, idx, item); \
+            if (nc != old && old) PREFIX##_node_release(old); \
+            n->child[slot] = nc; \
+            if (slot + 1 > n->count) n->count = slot + 1; \
+        } \
+        return n; \
+    } \
     PREFIX##Node* c = PREFIX##_node_new(level); g_pv_copied_nodes++; \
     if (n) { int ref = c->ref; *c = *n; c->ref = ref; } \
     if (level == 0) { \
@@ -531,7 +574,7 @@ static PREFIX##Node* PREFIX##_set_rec(PREFIX##Node* n, int level, int idx, ITEM 
 static int PREFIX##_set(PREFIX* pv, int idx, ITEM item) { \
     if (idx < 0 || idx >= pv->len) { RELEASE_ITEM(item); return 0; } \
     PREFIX##Node* root = PREFIX##_set_rec(pv->root, pv->shift, idx, item); \
-    PREFIX##_node_release(pv->root); pv->root = root; return 1; } \
+    if (root != pv->root) { PREFIX##_node_release(pv->root); pv->root = root; } return 1; } \
 static void PREFIX##_append(PREFIX* pv, ITEM item) { \
     int cap = 1; for (int i = 0; i <= pv->shift; i++) cap *= 32; \
     if (!pv->root) { pv->shift = 0; cap = 32; } \
@@ -540,7 +583,7 @@ static void PREFIX##_append(PREFIX* pv, ITEM item) { \
         root->child[0] = pv->root; root->count = 1; \
         pv->root = root; pv->shift++; } \
     PREFIX##Node* root = PREFIX##_set_rec(pv->root, pv->shift, pv->len, item); \
-    PREFIX##_node_release(pv->root); pv->root = root; pv->len++; } \
+    if (root != pv->root) { PREFIX##_node_release(pv->root); pv->root = root; } pv->len++; } \
 static PREFIX##Node* PREFIX##_build_rec(ITEM* items, int n, int level) { \
     PREFIX##Node* node = PREFIX##_node_new(level); \
     if (level == 0) { node->count = n; \
@@ -676,13 +719,13 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
                 out.push_str("static int laghu_cmp_string(LaghuStr* a, LaghuStr* b) { return strcmp(laghu_str_cstr(a), laghu_str_cstr(b)); }\n");
                 out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)laghu_xmalloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ LaghuStr* it = {pv}_get(pv, i); if (pred(laghu_str_cstr(it))) {{ laghu_str_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
                 out.push_str(&format!("static int {pv}_map({pv}* pv, const char* (*fn)(const char*)) {{ int n = pv->len; LaghuStr** items = (LaghuStr**)laghu_xmalloc(sizeof(LaghuStr*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = laghu_str_new(fn(laghu_str_cstr({pv}_get(pv, i)))); {pv}_rebuild(pv, items, n); return n; }}\n"));
-                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)(const char*, const char*) = NULL; static int {pv}_sort_adapt(LaghuStr* a, LaghuStr* b) {{ long long r = g_{pv}_sort_fn(laghu_str_cstr(a), laghu_str_cstr(b)); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)(const char*, const char*)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }}\n"));
+                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)(const char*, const char*) = NULL; static int {pv}_sort_adapt(LaghuStr* a, LaghuStr* b) {{ long long r = g_{pv}_sort_fn(laghu_str_cstr(a), laghu_str_cstr(b)); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)(const char*, const char*)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }} static _Thread_local long long (*g_{pv}_sort_ctx_fn)(void*, const char*, const char*) = NULL; static _Thread_local void* g_{pv}_sort_ctx = NULL; static int {pv}_sort_ctx_adapt(LaghuStr* a, LaghuStr* b) {{ long long r = g_{pv}_sort_ctx_fn(g_{pv}_sort_ctx, laghu_str_cstr(a), laghu_str_cstr(b)); return (r > 0) - (r < 0); }} static int {pv}_sort_with_ctx({pv}* pv, long long (*fn)(void*, const char*, const char*), void* ctx) {{ g_{pv}_sort_ctx_fn = fn; g_{pv}_sort_ctx = ctx; int n = {pv}_sort_cmp(pv, {pv}_sort_ctx_adapt); g_{pv}_sort_ctx_fn = NULL; g_{pv}_sort_ctx = NULL; return n; }}\n"));
             }
             "Int" => {
                 out.push_str("static int laghu_cmp_int(long long a, long long b) { return (a > b) - (a < b); }\n");
                 out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)(long long)) {{ int n = pv->len; long long* items = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ long long it = {pv}_get(pv, i); if (pred(it)) items[m++] = it; }} {pv}_rebuild(pv, items, m); return m; }}\n"));
                 out.push_str(&format!("static int {pv}_map({pv}* pv, long long (*fn)(long long)) {{ int n = pv->len; long long* items = (long long*)laghu_xmalloc(sizeof(long long) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) items[i] = fn({pv}_get(pv, i)); {pv}_rebuild(pv, items, n); return n; }}\n"));
-                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)(long long, long long) = NULL; static int {pv}_sort_adapt(long long a, long long b) {{ long long r = g_{pv}_sort_fn(a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)(long long, long long)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }}\n"));
+                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)(long long, long long) = NULL; static int {pv}_sort_adapt(long long a, long long b) {{ long long r = g_{pv}_sort_fn(a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)(long long, long long)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }} static _Thread_local long long (*g_{pv}_sort_ctx_fn)(void*, long long, long long) = NULL; static _Thread_local void* g_{pv}_sort_ctx = NULL; static int {pv}_sort_ctx_adapt(long long a, long long b) {{ long long r = g_{pv}_sort_ctx_fn(g_{pv}_sort_ctx, a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with_ctx({pv}* pv, long long (*fn)(void*, long long, long long), void* ctx) {{ g_{pv}_sort_ctx_fn = fn; g_{pv}_sort_ctx = ctx; int n = {pv}_sort_cmp(pv, {pv}_sort_ctx_adapt); g_{pv}_sort_ctx_fn = NULL; g_{pv}_sort_ctx = NULL; return n; }}\n"));
             }
             other => {
                 let rf = rec_fn(other);
@@ -697,7 +740,7 @@ static int PREFIX##_shared_elements(PREFIX* a, PREFIX* b) { \
                 }
                 out.push_str(&format!("static int {pv}_filter({pv}* pv, int (*pred)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)laghu_xmalloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); int m = 0; for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); if (pred(it)) {{ {rf}_retain(it); items[m++] = it; }} }} {pv}_rebuild(pv, items, m); return m; }}\n"));
                 out.push_str(&format!("static int {pv}_map({pv}* pv, {other}* (*fn)({other}*)) {{ int n = pv->len; {other}** items = ({other}**)laghu_xmalloc(sizeof({other}*) * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) {{ {other}* it = {pv}_get(pv, i); {other}* r = fn(it); items[i] = r ? r : {rf}_clone(it); }} {pv}_rebuild(pv, items, n); return n; }}\n"));
-                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)({other}*, {other}*) = NULL; static int {pv}_sort_adapt({other}* a, {other}* b) {{ long long r = g_{pv}_sort_fn(a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)({other}*, {other}*)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }}\n"));
+                out.push_str(&format!("static _Thread_local long long (*g_{pv}_sort_fn)({other}*, {other}*) = NULL; static int {pv}_sort_adapt({other}* a, {other}* b) {{ long long r = g_{pv}_sort_fn(a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with({pv}* pv, long long (*fn)({other}*, {other}*)) {{ g_{pv}_sort_fn = fn; int n = {pv}_sort_cmp(pv, {pv}_sort_adapt); g_{pv}_sort_fn = NULL; return n; }} static _Thread_local long long (*g_{pv}_sort_ctx_fn)(void*, {other}*, {other}*) = NULL; static _Thread_local void* g_{pv}_sort_ctx = NULL; static int {pv}_sort_ctx_adapt({other}* a, {other}* b) {{ long long r = g_{pv}_sort_ctx_fn(g_{pv}_sort_ctx, a, b); return (r > 0) - (r < 0); }} static int {pv}_sort_with_ctx({pv}* pv, long long (*fn)(void*, {other}*, {other}*), void* ctx) {{ g_{pv}_sort_ctx_fn = fn; g_{pv}_sort_ctx = ctx; int n = {pv}_sort_cmp(pv, {pv}_sort_ctx_adapt); g_{pv}_sort_ctx_fn = NULL; g_{pv}_sort_ctx = NULL; return n; }}\n"));
             }
         }
     }

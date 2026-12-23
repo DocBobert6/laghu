@@ -455,7 +455,7 @@ pub(crate) fn intrinsic_sig(name: &str) -> Option<(&'static [&'static str], &'st
         "codepointCount" => (&["String"], "Int"),
         "codepointAt" => (&["String", "Int"], "Int"),
         "substring" => (&["String", "Int", "Int"], "String"),
-        "lowercase" | "uppercase" | "foldCase" => (&["String"], "String"),
+        "lowercase" | "uppercase" | "foldCase" | "recompose" => (&["String"], "String"),
         "startsWith" | "endsWith" => (&["String", "String"], "Bool"),
         "indexOfText" => (&["String", "String"], "Int"),
         "parseIntOr" => (&["String", "Int"], "Int"),

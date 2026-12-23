@@ -24,7 +24,7 @@ pub(crate) fn builtin_effects(name: &str) -> Option<&'static [&'static str]> {
         // SAF document pickers are foreground io performed by the host.
         "shareText" | "pickFile" | "createFile" | "saveToDownloads"
         | "pickLibraryFolder" | "rescanLibraryFolder" | "launchAtomic" => &["io"],
-        "containsText" | "codepointCount" | "codepointAt" | "substring" | "lowercase" | "uppercase" | "foldCase" | "startsWith" | "endsWith" | "indexOfText" | "parseIntOr" | "parseF64Or" | "pow" | "fieldInt" | "fieldText" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
+        "containsText" | "codepointCount" | "codepointAt" | "substring" | "recompose" | "lowercase" | "uppercase" | "foldCase" | "startsWith" | "endsWith" | "indexOfText" | "parseIntOr" | "parseF64Or" | "pow" | "fieldInt" | "fieldText" | "todayDay" | "nowEpochMs" | "localEpochMs" | "epochLocalDay" | "epochLocalMinute" | "ok" | "err" | "some" | "none" => &[],
         "holdWakeLock" => &["wakeLock"],
         "allocateList" | "loadImage" => &["allocate"],
         "log" | "now" => &[],
@@ -163,13 +163,14 @@ pub(crate) struct CollInfo {
     pub(crate) field_ty: BTreeMap<String, String>,
     pub(crate) funs: BTreeMap<String, (Vec<Param>, Option<TypeExpr>)>,
     pub(crate) records: BTreeMap<String, Vec<Field>>,
+    pub(crate) state_types: BTreeSet<String>,
 }
 pub(crate) fn coll_info(decls: &[Decl]) -> CollInfo {
     let mut info = CollInfo { field_elem: BTreeMap::new(), field_map: BTreeMap::new(), field_set: BTreeMap::new(), field_ty: BTreeMap::new(),
-        funs: BTreeMap::new(), records: BTreeMap::new() };
+        funs: BTreeMap::new(), records: BTreeMap::new(), state_types: BTreeSet::new() };
     for d in decls {
         match d {
-            Decl::State { fields, .. } => for f in fields {
+            Decl::State { name, fields, .. } => { info.state_types.insert(name.clone()); for f in fields {
                 info.field_ty.insert(f.name.clone(), f.ty.name.clone());
                 info.field_elem.insert(f.name.clone(),
                     if f.ty.name == "List" { f.ty.args.first().map(|a| a.name.clone()) } else { None });
@@ -179,7 +180,7 @@ pub(crate) fn coll_info(decls: &[Decl]) -> CollInfo {
                     } else { None });
                 info.field_set.insert(f.name.clone(),
                     if f.ty.name == "Set" { f.ty.args.first().map(|a| a.name.clone()) } else { None });
-            },
+            } },
             Decl::Record { name, fields, .. } => { info.records.insert(name.clone(), fields.clone()); }
             Decl::Fun { name, params, ret, .. } => { info.funs.insert(name.clone(), (params.clone(), ret.clone())); }
             _ => {}
@@ -426,13 +427,26 @@ pub(crate) fn coll_expr(e: &Expr, info: &CollInfo, in_draw: bool, diags: &mut Ve
                                             format!("sortWith({}) names no declared function", fname), *l, *c,
                                             format!("declare fun {}(a: {}, b: {}) -> Int first", fname, elem, elem))),
                                         Some((params, ret)) => {
-                                            let sig_ok = params.len() == 2
-                                                && params.iter().all(|p| p.kind == ParamKind::Normal && p.ty.name == elem)
+                                            // 0.30.3 state-aware comparator:
+                                            // fun cmp(state: S, a: T, b: T) -> Int
+                                            // reads resident state (scores,
+                                            // records) without precomputing
+                                            // keys into elements. State param
+                                            // is Normal (read-only): inout is
+                                            // rejected, effects/mutation are
+                                            // checked in collection_effect_diags.
+                                            let plain_ok = params.len() == 2
+                                                && params.iter().all(|p| p.kind == ParamKind::Normal && p.ty.name == elem);
+                                            let state_ok = params.len() == 3
+                                                && params[0].kind == ParamKind::Normal
+                                                && info.state_types.contains(&params[0].ty.name)
+                                                && params[1..].iter().all(|p| p.kind == ParamKind::Normal && p.ty.name == elem);
+                                            let sig_ok = (plain_ok || state_ok)
                                                 && ret.as_ref().map(|r| r.name.as_str()) == Some("Int");
                                             if !sig_ok {
                                                 diags.push(Diag::new("E3106",
-                                                    format!("sortWith({}) needs fun {}(a: {}, b: {}) -> Int (two plain element parameters, negative/zero/positive result), so the order is a total value comparison", fname, fname, elem, elem),
-                                                    *l, *c, format!("change {} to take two {} values and return Int", fname, elem)));
+                                                    format!("sortWith({}) needs fun {}(a: {}, b: {}) -> Int, or the state-aware fun {}(state: S, a: {}, b: {}) -> Int with a plain (read-only, not inout) state parameter, so the order is a total value comparison over resident state", fname, fname, elem, elem, fname, elem, elem),
+                                                    *l, *c, format!("change {} to take two {} values (optionally after a read-only state parameter) and return Int", fname, elem)));
                                             }
                                         }
                                     },
@@ -823,14 +837,14 @@ pub(crate) fn collection_effect_diags(decls: &[Decl], effects: &BTreeMap<String,
         match e {
             Expr::Call(f, args, l, c) => {
                 if let Expr::Field(base, m) = &**f {
-                    if matches!(m.as_str(), "filter" | "map") && coll_state_field(base).is_some() {
+                    if matches!(m.as_str(), "filter" | "map" | "sortWith") && coll_state_field(base).is_some() {
                         if let Some(Expr::Ident(fname, _, _)) = args.first().map(|a| &a.expr) {
                             if let Some(eff) = effects.get(fname) {
                                 if !eff.is_empty() {
                                     let effs: Vec<&str> = eff.iter().map(|s| s.as_str()).collect();
                                     diags.push(Diag::new("E3105",
-                                        format!("{}({}) must be pure, but {} has effects [{}] — a value transform runs per element and cannot do io/block/gps work", m, fname, fname, effs.join(", ")),
-                                        *l, *c, "move the effectful work into a handler; keep the filter/map function a plain value function"));
+                                        format!("{}({}) must be pure, but {} has effects [{}] — a value transform/comparator runs per element and cannot do io/block/gps work", m, fname, fname, effs.join(", ")),
+                                        *l, *c, "move the effectful work into a handler; keep the filter/map/sortWith function a plain value function (a state-aware comparator may read state, never mutate it)"));
                                 }
                             }
                         }
@@ -878,6 +892,106 @@ pub(crate) fn collection_effect_diags(decls: &[Decl], effects: &BTreeMap<String,
                 walk_stmts(body, effects, &mut diags),
             Decl::Screen { body, .. } | Decl::Widget { body, .. } => walk_ui(body, effects, &mut diags),
             _ => {}
+        }
+    }
+    // State-aware sortWith comparator (0.30.3): reading resident
+    // state is the point; mutating it mid-sort would make the order
+    // depend on comparison sequence. Reject assignments and
+    // collection mutations rooted at the comparator state parameter.
+    fn mutates_state(stmts: &[Stmt], var: &str) -> bool {
+        fn expr_mut(e: &Expr, var: &str) -> bool {
+            match e {
+                Expr::Call(f, args, _, _) => {
+                    if let Expr::Field(base, m) = &**f {
+                        if matches!(m.as_str(), "append"|"remove"|"insert"|"sort"|"sortBy"|"sortWith"|"filter"|"map"|"set"|"add") {
+                            let mut b = &**base;
+                            loop { match b { Expr::Field(bb, _) => b = bb, Expr::Index(bb, _) => b = bb, _ => break } }
+                            if matches!(b, Expr::Ident(v, _, _) if v == var) { return true; }
+                        }
+                    }
+                    expr_mut(f, var) || args.iter().any(|a| expr_mut(&a.expr, var))
+                }
+                Expr::Field(b, _) | Expr::Unary(_, b) => expr_mut(b, var),
+                Expr::Index(b, i) | Expr::Binary(b, _, i) => expr_mut(b, var) || expr_mut(i, var),
+                Expr::List(items) => items.iter().any(|i| expr_mut(i, var)),
+                Expr::When { subject, branches, .. } => expr_mut(subject, var)
+                    || branches.iter().any(|(_, body, _, _)| mutates_state(body, var)),
+                _ => false,
+            }
+        }
+        stmts.iter().any(|st| match st {
+            Stmt::Assign(a, b) => {
+                let mut root = a;
+                loop { match root { Expr::Field(bb, _) => root = bb, Expr::Index(bb, _) => root = bb, _ => break } }
+                matches!(root, Expr::Ident(v, _, _) if v == var) || expr_mut(b, var)
+            }
+            Stmt::Val(_, _, e) | Stmt::Expr(e) => expr_mut(e, var),
+            Stmt::Return(Some(e)) => expr_mut(e, var),
+            Stmt::Return(None) => false,
+            Stmt::If { cond, then, els } => expr_mut(cond, var) || mutates_state(then, var) || mutates_state(els, var),
+            Stmt::While { cond, body } => expr_mut(cond, var) || mutates_state(body, var),
+            Stmt::Spawn { call, .. } => expr_mut(call, var),
+            Stmt::Parallel { body, .. } | Stmt::Arena { body, .. } => mutates_state(body, var),
+            Stmt::WithTimeout { ms, body, .. } => expr_mut(ms, var) || mutates_state(body, var),
+        })
+    }
+    {
+        let info = coll_info(decls);
+        // comparator names used by sortWith anywhere
+        fn collect_sortwith_expr(e: &Expr, out: &mut Vec<String>) {
+            match e {
+                Expr::Call(f, args, _, _) => {
+                    if let Expr::Field(_, m) = &**f {
+                        if m == "sortWith" {
+                            if let Some(Expr::Ident(n, _, _)) = args.first().map(|a| &a.expr) { out.push(n.clone()); }
+                        }
+                    }
+                    collect_sortwith_expr(f, out);
+                    for a in args { collect_sortwith_expr(&a.expr, out); }
+                }
+                Expr::Field(b, _) | Expr::Unary(_, b) => collect_sortwith_expr(b, out),
+                Expr::Index(b, i) | Expr::Binary(b, _, i) => { collect_sortwith_expr(b, out); collect_sortwith_expr(i, out); }
+                Expr::List(items) => for i in items { collect_sortwith_expr(i, out); },
+                Expr::When { subject, branches, .. } => { collect_sortwith_expr(subject, out);
+                    for (_, body, _, _) in branches { collect_sortwith_stmts(body, out); } }
+                _ => {}
+            }
+        }
+        fn collect_sortwith_stmts(stmts: &[Stmt], out: &mut Vec<String>) {
+            for st in stmts { match st {
+                Stmt::Val(_, _, e) | Stmt::Expr(e) => collect_sortwith_expr(e, out),
+                Stmt::Assign(a, b) => { collect_sortwith_expr(a, out); collect_sortwith_expr(b, out); }
+                Stmt::Return(Some(e)) => collect_sortwith_expr(e, out),
+                Stmt::Return(None) => {}
+                Stmt::If { cond, then, els } => { collect_sortwith_expr(cond, out); collect_sortwith_stmts(then, out); collect_sortwith_stmts(els, out); }
+                Stmt::While { cond, body } => { collect_sortwith_expr(cond, out); collect_sortwith_stmts(body, out); }
+                Stmt::Spawn { call, .. } => collect_sortwith_expr(call, out),
+                Stmt::Parallel { body, .. } | Stmt::Arena { body, .. } => collect_sortwith_stmts(body, out),
+                Stmt::WithTimeout { ms, body, .. } => { collect_sortwith_expr(ms, out); collect_sortwith_stmts(body, out); }
+            } }
+        }
+        let mut cmps: Vec<String> = Vec::new();
+        for d in decls { match d {
+            Decl::Fun { body, .. } | Decl::Background { body, .. } | Decl::Task { body, .. } => collect_sortwith_stmts(body, &mut cmps),
+            Decl::Screen { body, .. } | Decl::Widget { body, .. } => {
+                fn walk_ui2(nodes: &[UiNode], out: &mut Vec<String>) {
+                    for n in nodes { for a in &n.args { collect_sortwith_expr(&a.expr, out); }
+                        collect_sortwith_stmts(&n.handler, out); walk_ui2(&n.children, out); }
+                }
+                walk_ui2(body, &mut cmps);
+            }
+            _ => {}
+        } }
+        for d in decls {
+            if let Decl::Fun { name, params, body, line, col, .. } = d {
+                if cmps.contains(name) && params.len() == 3
+                    && info.state_types.contains(&params[0].ty.name)
+                    && mutates_state(body, &params[0].name) {
+                    diags.push(Diag::new("E3106",
+                        format!("sortWith comparator {} mutates its state parameter — a state-aware comparator reads resident state only, or the order would depend on comparison sequence", name),
+                        *line, *col, "move the mutation into the handler before/after the sort; keep the comparator a read-only ranking"));
+                }
+            }
         }
     }
     diags
@@ -1434,7 +1548,7 @@ pub(crate) fn mutation_lint_diags(decls: &[Decl]) -> Vec<Diag> {
             Expr::Call(f, args, l, c) => {
                 if depth > 0 {
                     if let Expr::Field(base, m) = &**f {
-                        if matches!(m.as_str(), "append" | "insert" | "remove" | "sort" | "sortBy" | "sortWith" | "filter" | "map" | "set" | "add") {
+                        if matches!(m.as_str(), "insert" | "remove" | "sort" | "sortBy" | "sortWith" | "filter" | "map" | "set" | "add") {
                             if let Some(field) = coll_field_of(base, coll) {
                                 diags.push(Diag::warn("E4009",
                                     format!("state.{}.{}() inside a loop path-copies the collection leaf every iteration — correct, but the mutation cost model charges a leaf copy per call", field, m),
@@ -1465,8 +1579,10 @@ pub(crate) fn mutation_lint_diags(decls: &[Decl]) -> Vec<Diag> {
                 Stmt::Assign(path, e) => {
                     if depth > 0 {
                         // state.items[i] = x and state.items[i].f = x
+                        // Indexed assignment itself is in-place
+                        // on unshared nodes since 0.30.3; only a
+                        // record-field write still clones the record.
                         let target = match path {
-                            Expr::Index(base, _) => coll_field_of(base, coll),
                             Expr::Field(base, _) => match &**base {
                                 Expr::Index(b2, _) => coll_field_of(b2, coll),
                                 _ => None,
@@ -1476,7 +1592,7 @@ pub(crate) fn mutation_lint_diags(decls: &[Decl]) -> Vec<Diag> {
                         if let Some(field) = target {
                             let (l, c) = expr_span(path, (1, 1));
                             diags.push(Diag::warn("E4009",
-                                format!("indexed assignment into state.{} inside a loop clones the record and path-copies the leaf every iteration — correct, but expensive for wide records", field),
+                                format!("record-field assignment into state.{} inside a loop clones the record every iteration — correct, but expensive for wide records; assign a whole record or batch into a scratch list", field),
                                 l, c,
                                 "collect scores/results in a scratch list, or rebuild the list once after the loop (map/filter/sortWith)"));
                         }

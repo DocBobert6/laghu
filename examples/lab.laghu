@@ -248,6 +248,7 @@ state LabState {
     rUi030: String = "not run yet",
     rCore0301: String = "not run yet",
     rCore0302: String = "not run yet",
+    rCore0303: String = "not run yet",
     labMode: LabMode = Idle,
     transient labScratch: Int = 7,
     padButton: Int = 0, padAxisX: F64 = 0.0, padPressed: Bool = false,
@@ -546,6 +547,67 @@ fun labCore0302Demo(inout state: LabState) {
     }
 }
 
+// State-aware comparator (0.30.3): ranking reads resident scores
+// from state; no key precomputed into LabItem.
+fun labRankByScore(state: LabState, a: LabItem, b: LabItem) -> Int {
+    return state.scores[b.id] - state.scores[a.id]
+}
+
+// One-crossing calculator shape (0.30.3): whole expression string
+// crosses JNI once with the state operation, result returns in the
+// same call. Sums +-separated numbers (Lab shape, not a parser).
+fun labCalcEval(state: LabState, expr: String) -> F64 {
+    var total = 0.0
+    var start = 0
+    var i = 0
+    val n = codepointCount(expr)
+    while (i <= n) {
+        if (i == n || codepointAt(expr, i) == 43) {
+            total = total + parseF64Or(substring(expr, start, i - start), 0.0)
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return total
+}
+
+fun labCore0303Demo(inout state: LabState) {
+    // Resident ranking: scores in state, items carry only ids.
+    state.scores = []
+    state.scores.append(10)
+    state.scores.append(30)
+    state.scores.append(20)
+    state.items = []
+    state.items.append(LabItem(id = 0, title = "a", value = 0))
+    state.items.append(LabItem(id = 1, title = "b", value = 0))
+    state.items.append(LabItem(id = 2, title = "c", value = 0))
+    state.items.sortWith(labRankByScore)
+    val rankOk = state.items[0].id == 1 && state.items[1].id == 2 && state.items[2].id == 0
+    // In-place assignment on unshared lists (0.30.3): repeated
+    // indexed writes stay correct; copied-node proof is the host
+    // bench0303 harness (snapshot retained still path-copies).
+    var i = 0
+    while (i < 10000) {
+        state.scores[i % 3] = i
+        i = i + 1
+    }
+    val inplaceOk = state.scores[0] == 9999 && state.scores[1] == 9997 && state.scores[2] == 9998
+    val calc = labCalcEval(state, "12.5+3.25+7")
+    val calcOk = calc > 22.74 && calc < 22.76
+    // Hangul recomposition: jamo sequence composes to one syllable;
+    // Latin combining acute composes too. foldCase recomposes.
+    val hangul = recompose("각")
+    val latin = recompose("é")
+    val hangulOk = codepointCount(hangul) == 1 && codepointAt(hangul, 0) == 44033
+        && codepointCount(latin) == 1 && codepointAt(latin, 0) == 233
+        && foldCase("각") == hangul
+    if (rankOk && inplaceOk && calcOk && hangulOk) {
+        state.rCore0303 = "PASS core0303 sortState=resident-scores rank=1,2,0 inplace=unshared-10000-writes calcOneCrossing=${calc} hangul=recompose-jamo+latin foldRecomposes=true"
+    } else {
+        state.rCore0303 = "FAIL core0303 rankOk=${rankOk} inplaceOk=${inplaceOk} calc=${calc} hangulOk=${hangulOk} hangul=${hangul}"
+    }
+}
+
 fun labBrowserDemo(inout state: LabState) {
     state.rBrowser = "PASS browserSurface engine=geckoview-162.0.20261214154921 facade=browserLoad,browserBack,browserForward,browserReload,browserCloseTab,browserMeasure engineView=labelled chrome=laghu tabs=state-values sessionRestore=state-value history=state-values perTabBudget=measure-verdict (spike app examples/browser.laghu; engine facade-hosted only, never Laghu engine)"
 }
@@ -576,6 +638,7 @@ fun runNativeTests(inout state: LabState) {
     labBrowserDemo(state)
     labCore0301Demo(state)
     labCore0302Demo(state)
+    labCore0303Demo(state)
     state.runs = state.runs + 1
 }
 
@@ -915,6 +978,8 @@ screen StateSection(state: LabState) {
         button(label = "Run core 0.30.1 test") { labCore0301Demo(state) }
         text("Core 0.30.2: ${state.rCore0302}")
         button(label = "Run core 0.30.2 test") { labCore0302Demo(state) }
+        text("Core 0.30.3: ${state.rCore0303}")
+        button(label = "Run core 0.30.3 test") { labCore0303Demo(state) }
         text("Set: ${state.rSet}")
         text("Tags entries: ${state.tags.count} numbers entries: ${state.numbers.count} (Set<String> / Set<Int>, persistent-vector elements, structural sharing, serializable; duplicate add is a counted no-op; contains/add/remove use a hashed index, insertion order kept)")
         text("Counts entries: ${state.counts.count} labels entries: ${state.labels.count} (Map<String, Int> / Map<String, String>, persistent-vector entries, structural sharing; get is hashed open addressing over the entries; missing key reads 0 / empty)")
@@ -1346,7 +1411,7 @@ screen ToolchainSection(state: LabState) {
 // and Save report to Downloads all use this exact string, so the
 // saved .txt is identical to what the Report screen shows.
 fun labReportText(inout state: LabState) -> String {
-    return "Laghu Lab report\nruns=${state.runs}\nroundTrip: ${state.rRoundTrip}\ndeath: ${state.rDeath}\nschema: ${state.rSchema}\ndeclarations: ${state.rDecl}\nstateRt: ${state.rStateRt}\ngate: ${state.rGate}\nsharing: ${state.rSharing}\nreplay: ${state.rReplay}\nschemaReset: ${state.rSchemaReset}\nmigration: ${state.rMigration}\nmigrationType: ${state.rMigrationType}\nmigrationNav: ${state.rMigrationNav}\ncollections: ${state.rCollections}\ncollectionsSharing: ${state.rCollectionsSharing}\nframe: ${state.rFrame}\ngpu: ${state.rGpu}\nthermal: ${state.rThermal}\ndamage: ${state.rDamage}\nidle5: ${state.rIdle}\nlist: ${state.rList}\ntext: ${state.rText}\neffects: ${state.rEffects}\nnotify: ${state.rNotify}\nbatch: ${state.rBatch}\nwakeups: ${state.rWakeups}\nenergy: ${state.rEnergy}\ndrainIdle: ${state.rDrainIdle}\ndrainAnim: ${state.rDrainAnim}\ndrainFetch: ${state.rDrainFetch}\nbackground: ${state.rBackground}\nbridge: ${state.rBridge}\nconfig: ${state.rConfig}\nshareOut: ${state.rShareOut}\nshareIn: ${state.rShareIn}\ndeepLink: ${state.rDeepLink}\nsafPick: ${state.rSafPick}\nsafCreate: ${state.rSafCreate}\npermissions: ${state.rPermissions}\nlifecycle: ${state.rLifecycle}\nparallel: ${state.rParallel}\ncancel: ${state.rCancel}\ntaskLifecycle: ${state.rTaskLifecycle}\ntimeout: ${state.rTimeout}\nchannel: ${state.rChannel}\ntaskUi: ${state.rTaskUi}\narena: ${state.rArena}\nhandle: ${state.rHandle}\nalloc: ${state.rAlloc}\nleak: ${state.rLeak}\nsoa: ${state.rSoa}\nffi: ${state.rFfi}\njniBatch: ${state.rJniBatch}\nfacade: ${state.rFacade}\nfacadeVibrate: ${state.rFacadeVibrate}\ntoolchain: ${state.rToolchain}\ngallery: ${state.rGallery}\nlibrary: ${state.rLibrary}\nformFactor: ${state.rFormFactor}\ntracker: ${state.rTracker}\nclockHost: ${state.rClockHost}\nhotReload: ${state.rHotReload}\ncontext: ${state.rContext}\nmemoryBudget: ${state.rMemoryBudget}\nstartupBudget: ${state.rStartupBudget}\nmemoryScenario: ${state.rMemoryScenario}\nmemoryBreakdown: ${state.rMemoryBreakdown}\ntrim: ${state.rTrim}\nmachinery: ${state.rMachinery}\nsoaStored: ${state.rSoaStored}\ncover: ${state.rCover}\ngenerics: ${state.rGenerics}\ngenericList: ${state.rGenericList}\nmap: ${state.rMap}\ngenericRecord: ${state.rGenericRecord}\nset: ${state.rSet}\nresult: ${state.rResult}\nmodules: ${state.rModules}\nbrowser: ${state.rBrowser}\nui030: ${state.rUi030}\ncore0301: ${state.rCore0301}\ncore0302: ${state.rCore0302}\nimeA11y: ${state.rImeA11y}\nsecurity: ${state.rSecurity}\n${state.rMemColdStart}\n${state.rMemIdle}\n${state.rMemList10kLoaded}\n${state.rMemAnimation10s}\n${state.rMemAfterGc}\nhistory: ${state.rHistory}\nhost: ${state.rHost}\nsaveStatus: ${state.rReportSave}\n"
+    return "Laghu Lab report\nruns=${state.runs}\nroundTrip: ${state.rRoundTrip}\ndeath: ${state.rDeath}\nschema: ${state.rSchema}\ndeclarations: ${state.rDecl}\nstateRt: ${state.rStateRt}\ngate: ${state.rGate}\nsharing: ${state.rSharing}\nreplay: ${state.rReplay}\nschemaReset: ${state.rSchemaReset}\nmigration: ${state.rMigration}\nmigrationType: ${state.rMigrationType}\nmigrationNav: ${state.rMigrationNav}\ncollections: ${state.rCollections}\ncollectionsSharing: ${state.rCollectionsSharing}\nframe: ${state.rFrame}\ngpu: ${state.rGpu}\nthermal: ${state.rThermal}\ndamage: ${state.rDamage}\nidle5: ${state.rIdle}\nlist: ${state.rList}\ntext: ${state.rText}\neffects: ${state.rEffects}\nnotify: ${state.rNotify}\nbatch: ${state.rBatch}\nwakeups: ${state.rWakeups}\nenergy: ${state.rEnergy}\ndrainIdle: ${state.rDrainIdle}\ndrainAnim: ${state.rDrainAnim}\ndrainFetch: ${state.rDrainFetch}\nbackground: ${state.rBackground}\nbridge: ${state.rBridge}\nconfig: ${state.rConfig}\nshareOut: ${state.rShareOut}\nshareIn: ${state.rShareIn}\ndeepLink: ${state.rDeepLink}\nsafPick: ${state.rSafPick}\nsafCreate: ${state.rSafCreate}\npermissions: ${state.rPermissions}\nlifecycle: ${state.rLifecycle}\nparallel: ${state.rParallel}\ncancel: ${state.rCancel}\ntaskLifecycle: ${state.rTaskLifecycle}\ntimeout: ${state.rTimeout}\nchannel: ${state.rChannel}\ntaskUi: ${state.rTaskUi}\narena: ${state.rArena}\nhandle: ${state.rHandle}\nalloc: ${state.rAlloc}\nleak: ${state.rLeak}\nsoa: ${state.rSoa}\nffi: ${state.rFfi}\njniBatch: ${state.rJniBatch}\nfacade: ${state.rFacade}\nfacadeVibrate: ${state.rFacadeVibrate}\ntoolchain: ${state.rToolchain}\ngallery: ${state.rGallery}\nlibrary: ${state.rLibrary}\nformFactor: ${state.rFormFactor}\ntracker: ${state.rTracker}\nclockHost: ${state.rClockHost}\nhotReload: ${state.rHotReload}\ncontext: ${state.rContext}\nmemoryBudget: ${state.rMemoryBudget}\nstartupBudget: ${state.rStartupBudget}\nmemoryScenario: ${state.rMemoryScenario}\nmemoryBreakdown: ${state.rMemoryBreakdown}\ntrim: ${state.rTrim}\nmachinery: ${state.rMachinery}\nsoaStored: ${state.rSoaStored}\ncover: ${state.rCover}\ngenerics: ${state.rGenerics}\ngenericList: ${state.rGenericList}\nmap: ${state.rMap}\ngenericRecord: ${state.rGenericRecord}\nset: ${state.rSet}\nresult: ${state.rResult}\nmodules: ${state.rModules}\nbrowser: ${state.rBrowser}\nui030: ${state.rUi030}\ncore0301: ${state.rCore0301}\ncore0302: ${state.rCore0302}\ncore0303: ${state.rCore0303}\nimeA11y: ${state.rImeA11y}\nsecurity: ${state.rSecurity}\n${state.rMemColdStart}\n${state.rMemIdle}\n${state.rMemList10kLoaded}\n${state.rMemAnimation10s}\n${state.rMemAfterGc}\nhistory: ${state.rHistory}\nhost: ${state.rHost}\nsaveStatus: ${state.rReportSave}\n"
 }
 
 screen Report(state: LabState) {

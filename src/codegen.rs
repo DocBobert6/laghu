@@ -106,10 +106,10 @@ impl<'a> Gen<'a> {
         let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
             Decl::App { package, version_name, version_code, .. } => Some((
                 package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
-                version_name.clone().unwrap_or_else(|| "0.30.2".into()),
-                version_code.unwrap_or(54),
+                version_name.clone().unwrap_or_else(|| "0.30.3".into()),
+                version_code.unwrap_or(55),
             )), _ => None,
-        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.2".into(), 54));
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.3".into(), 55));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
@@ -639,18 +639,50 @@ impl<'a> Gen<'a> {
         }) || ["ok", "err", "some", "none"].iter().any(|n| self.uses_intrinsic(n))
     }
     pub(crate) fn exposed_funs(&self) -> Vec<(&String, &Vec<Param>, Cat)> {
-        // Functions callable from the host: params only state/cap.
+        // Functions callable from the host: a state parameter plus
+        // optional plain scalar parameters (0.30.3). Before this, a
+        // calculator expression crossed JNI once per codepoint
+        // (append-code setters) plus evaluate plus get-value; now
+        // fun evaluate(state: S, expr: String) -> F64 is one
+        // crossing carrying the whole input. Pure helpers without a
+        // state parameter stay unexposed, so comparators and
+        // filter/map functions do not flood the bridge.
         let mut out = Vec::new();
         for d in &self.prog.decls {
             if let Decl::Fun { name, params, ret, type_params, .. } = d {
-                if type_params.is_empty()
-                    && !ret.as_ref().map(|r| matches!(r.name.as_str(), "Result" | "Option")).unwrap_or(false)
-                    && params.iter().all(|p| p.kind == ParamKind::Cap || self.state_types.contains(&p.ty.name)) {
+                let has_state = params.iter().any(|p| self.state_types.contains(&p.ty.name));
+                let scalar_ok = params.iter().all(|p| p.kind == ParamKind::Cap
+                    || self.state_types.contains(&p.ty.name)
+                    || (p.kind == ParamKind::Normal
+                        && matches!(p.ty.name.as_str(), "Int" | "String" | "Bool" | "F64")
+                        && p.ty.args.is_empty() && !p.ty.optional));
+                if type_params.is_empty() && has_state && scalar_ok
+                    && !ret.as_ref().map(|r| matches!(r.name.as_str(), "Result" | "Option")).unwrap_or(false) {
                     out.push((name, params, ret.as_ref().map(cat_of_type).unwrap_or(Cat::Unit)));
                 }
             }
         }
         out
+    }
+    /// Kotlin parameter list for an exposed fun: scalar params only,
+    /// state/cap are supplied natively.
+    pub(crate) fn exposed_kotlin_params(&self, params: &[Param]) -> String {
+        params.iter()
+            .filter(|p| p.kind == ParamKind::Normal && !self.state_types.contains(&p.ty.name))
+            .map(|p| format!("{}: {}", p.name, match p.ty.name.as_str() {
+                "String" => "String", "Bool" => "Boolean", "F64" => "Double", _ => "Long",
+            }))
+            .collect::<Vec<_>>().join(", ")
+    }
+    /// JNI parameter declarations + forwarding args for exposed scalars.
+    pub(crate) fn exposed_jni_params(&self, params: &[Param]) -> (String, String) {
+        let mut decls = Vec::new(); let mut args = Vec::new();
+        for p in params.iter().filter(|p| p.kind == ParamKind::Normal && !self.state_types.contains(&p.ty.name)) {
+            let jt = match p.ty.name.as_str() { "String" => "jstring", "Bool" => "jboolean", "F64" => "jdouble", _ => "jlong" };
+            decls.push(format!(", {} {}", jt, p.name));
+            args.push(format!(", {}", p.name));
+        }
+        (decls.join(""), args.join(""))
     }
     // `fun onBack(inout state: S)` (Channel 3L slice 1.0): Laghu-owned
     // Back policy at the navigation root. Declared = system Back is
@@ -807,6 +839,25 @@ pub(crate) struct CCtx<'a> {
 }
 
 impl<'a> CCtx<'a> {
+    /// sortWith call shape (0.30.3): a comparator declaring a
+    /// leading read-only state parameter receives the resident
+    /// state value as context, so ranking can read scores/records
+    /// in state instead of precomputing keys into elements. The
+    /// plain two-argument comparator keeps the old shape exactly.
+    pub(crate) fn sort_with_expr(&self, pv: &str, access: &str, fname: &str, elem: &str) -> String {
+        let state_aware = self.gen.prog.decls.iter().any(|d| matches!(d,
+            Decl::Fun { name, params, .. } if name == fname && params.len() == 3
+                && params[0].kind == ParamKind::Normal
+                && self.gen.state_types.contains(&params[0].ty.name)));
+        if !state_aware {
+            return format!("{}_sort_with(&{}, laghu_{})", pv, access, fname);
+        }
+        let elem_c = match elem { "String" => "const char*".to_string(), "Int" => "long long".to_string(),
+            other => format!("{}*", other) };
+        let ctx = self.state_var.clone().unwrap_or_else(|| "&g_state".into());
+        format!("{}_sort_with_ctx(&{}, (long long (*)(void*, {}, {}))laghu_{}, (void*){})",
+            pv, access, elem_c, elem_c, fname, ctx)
+    }
     pub(crate) fn state_access(&self, field: &str) -> String {
         match &self.state_var {
             Some(v) => format!("{}->{}", v, field),
@@ -1154,7 +1205,7 @@ impl<'a> CCtx<'a> {
                                 "insert" => format!("{}_insert(&{}, (int)({}), {})", pv, v, arg(0).map(|e| self.expr(e)).unwrap_or_else(|| "0".into()), arg(1).map(|e| self.elem_expr(&elem, e)).unwrap_or_else(|| "0".into())),
                                 "sort" => format!("{}_sort_cmp(&{}, {})", pv, v, if elem=="String" {"laghu_cmp_string"} else {"laghu_cmp_int"}),
                                 "sortBy" => { let fname = match arg(0) { Some(Expr::Ident(n,_,_)) => n.clone(), _ => String::new() }; format!("{}_sort_cmp(&{}, {})", pv, v, cmp_name(&elem,&fname)) }
-                                "sortWith" => { let fname = match arg(0) { Some(Expr::Ident(n,_,_)) => n.clone(), _ => String::new() }; format!("{}_sort_with(&{}, laghu_{})", pv, v, fname) }
+                                "sortWith" => { let fname = match arg(0) { Some(Expr::Ident(n,_,_)) => n.clone(), _ => String::new() }; self.sort_with_expr(&pv, v, &fname, &elem) }
                                 "filter"|"map" => { let fname = match arg(0) { Some(Expr::Ident(n,_,_)) => n.clone(), _ => String::new() }; format!("{}_{}(&{}, laghu_{})", pv, m, v, fname) }
                                 _ => "0".into(),
                             };
@@ -1214,7 +1265,7 @@ impl<'a> CCtx<'a> {
                                         }
                                         "sortWith" => {
                                             let fname = match arg(0) { Some(Expr::Ident(n, _, _)) => n.clone(), _ => String::new() };
-                                            format!("{}_sort_with(&{}, laghu_{})", pv, access, fname)
+                                            self.sort_with_expr(&pv, &access, &fname, &elem)
                                         }
                                         "filter" | "map" => {
                                             let fname = match arg(0) { Some(Expr::Ident(n, _, _)) => n.clone(), _ => String::new() };
