@@ -511,6 +511,8 @@ fun labCore0302Demo(inout state: LabState) {
     // (0.30.2). Host vocabulary/unknown-loud and brain mode are
     // generated-host verdicts asserted in tests; here the state
     // value, transient default, and scratch list are measured.
+    // Arena arithmetic: [5,1,4] sorts to [1,4,5], xs[0]=10 gives
+    // 10+4+5+count(3)=22, plus names[0]=="a" gives arenaSum 23.
     state.labMode = Playing
     state.labScratch = 99
     var arenaSum = 0
@@ -540,10 +542,10 @@ fun labCore0302Demo(inout state: LabState) {
     val calcB = 7.0 / 2.0
     val calcC = pow(2.0, 0.5) + 0.5
     val calcOk = calcA > 3.74 && calcA < 3.76 && calcB > 3.49 && calcB < 3.51 && calcC > 1.91 && calcC < 1.92
-    if (arenaSum == 20 && aliasOk && modeOk && calcOk && state.labScratch == 99) {
+    if (arenaSum == 23 && aliasOk && modeOk && calcOk && state.labScratch == 99) {
         state.rCore0302 = "PASS core0302 enum=LabMode.Playing hostVocab=LaghuEnums.LabMode unknown=throw+setter-false brain=LaghuBrain-no-dummy-screen transient=default-on-restore arenaList=sum${arenaSum} safPush=safStatus-event padTyped=padInput-event hit48=E4011 stringAlias=self-append+nested-template f64Binary=calc-vectors"
     } else {
-        state.rCore0302 = "FAIL core0302 arenaSum=${arenaSum} s=${s} nested=${nested} modeOk=${modeOk} scratch=${state.labScratch}"
+        state.rCore0302 = "FAIL core0302 arenaSum=${arenaSum} expectedArenaSum=23 s=${s} nested=${nested} aliasOk=${aliasOk} modeOk=${modeOk} calcOk=${calcOk} scratch=${state.labScratch}"
     }
 }
 

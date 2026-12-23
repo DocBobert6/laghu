@@ -184,8 +184,8 @@ fn schema_migration_descriptor_e1404_and_lab_verdicts() {
     }
     assert!(kt.contains("state-via-descriptor-migration"));
     assert!(!kt.contains("fingerprint-mismatch-resets-all"));
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
     let src = include_str!("../examples/lab.laghu");
     for needle in ["state.rMigration = labMigration()",
                    "state.rMigrationType = labMigrationType()",
@@ -221,7 +221,7 @@ fn live_weather_and_diagnostics_generated() {
     assert!(wkt.contains("executor.execute"));
     assert!(wmanifest.contains("ACCESS_FINE_LOCATION"));
     assert!(wmanifest.contains("INTERNET"));
-    assert!(wmanifest.contains("versionCode=\"55\""));
+    assert!(wmanifest.contains("versionCode=\"56\""));
     // Diagnostics generated for weather AND hello; hello has no facade.
     assert!(wkt.contains("Run scenario"));
     assert!(wkt.contains("Simulate process death"));
@@ -496,7 +496,7 @@ fn lab_state_section_generates_persistent_vector() {
     assert!(!kt.contains("rendering capped at 50"));
     assert!(kt.contains("LaghuListAdapter"));
     assert!(kt.contains("nativeGetItemsRow"));
-    assert!(manifest.contains("versionCode=\"55\""));
+    assert!(manifest.contains("versionCode=\"56\""));
     assert!(manifest.contains("POST_NOTIFICATIONS"));
     // Weather hourly is a persistent vector now, no 16-item cap,
     // and its wire format/fingerprint are unchanged (below).
@@ -558,7 +558,7 @@ fn rendering_retained_damage_virtualized_generated() {
     assert!(kt.contains("AccessibilityNodeInfo?"));
     assert!(kt.contains("LaghuGPU-GLES"));
     assert!(!kt.contains("RadarView"));
-    assert!(manifest.contains("versionCode=\"55\""));
+    assert!(manifest.contains("versionCode=\"56\""));
     assert!(manifest.contains("POST_NOTIFICATIONS"));
     // Weather: radar display list + virtualized hourly, fingerprint
     // and permissions unchanged.
@@ -643,8 +643,8 @@ fn effects_energy_budget_notification_generated() {
     assert!(kt.contains("energyVerdict()"));
     assert!(kt.contains("point-in-time read, not a drain claim"));
     assert!(manifest.contains("POST_NOTIFICATIONS"));
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
     // Weather: no notification surface, fingerprint/permissions hold.
     let (wc, wkt, wmanifest) = generate(&weather).unwrap();
     assert!(wc.contains("laghustate1:9aaeda4f4e286ca0"));
@@ -722,8 +722,8 @@ fn lab_verdict_fields_are_distinct_per_test() {
     // nativeSetLabResult appears only in the fallback branch.
     assert_eq!(kt.matches("getMethod(\"nativeSetLabResult\"").count(), 1);
     assert!(kt.contains("only the\n            // fallback") || kt.contains("fallback for a host test"));
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
 }
 
 
@@ -786,8 +786,8 @@ fn drain_scenarios_generated_lab_only() {
                    "nativeSetRDrainFetch"] {
         assert!(c.contains(setter), "native setter {}", setter);
     }
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
     assert!(manifest.contains("INTERNET"));
     // Weather/hello: no drain code, fields, or strings; weather
     // fingerprint and hello permission-free state held.
@@ -799,7 +799,7 @@ fn drain_scenarios_generated_lab_only() {
         assert!(!wkt.contains(needle) && !wc.contains(needle),
                 "weather carries no {}", needle);
     }
-    assert!(wm.contains("versionCode=\"55\""));
+    assert!(wm.contains("versionCode=\"56\""));
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
     let (hc, hkt, hm) = generate(&hello).unwrap();
     for needle in ["runDrainTest", "drainVerdictLabel", "RDrainIdle",
@@ -808,7 +808,7 @@ fn drain_scenarios_generated_lab_only() {
                 "hello carries no {}", needle);
     }
     assert!(!hm.contains("uses-permission"));
-    assert!(hm.contains("versionName=\"0.30.3\""));
+    assert!(hm.contains("versionName=\"0.30.4\""));
 }
 
 #[test]
@@ -918,8 +918,8 @@ fn concurrency_structured_tasks_generated() {
     assert!(kt.contains("startTaskPoller"));
     assert!(kt.contains("runTaskUiTest"));
     assert!(kt.contains("taskLifecycleVerdict"));
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
     // Hello/weather: no task runtime, no poller externals;
     // weather fingerprint and fetch path held.
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
@@ -975,8 +975,8 @@ fn memory_interop_slice() {
     assert!(!kt.contains("work.invoke(this, 1L)"));
     assert!(kt.contains("jniBatchVerdict"));
     assert!(kt.contains("nativeLabAllocStats()"));
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
     // Hello/weather: no arena/handle/extern surface at all;
     // weather fingerprint held.
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
@@ -1041,14 +1041,14 @@ fn run_all_interaction_defects_fixed() {
     assert!(kt.contains("saved=Downloads/"));
     assert!(kt.contains("\"reportSave\" -> \"nativeSetRReportSave\""));
     assert!(kt.contains("unescapePending"));
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
     // Weather/hello: no task surface, fingerprints/permissions held.
     let weather = check_source(include_str!("../examples/weather.laghu")).unwrap();
     let (wc, wkt, wm) = generate(&weather).unwrap();
     assert!(wc.contains("laghustate1:9aaeda4f4e286ca0"));
     assert!(!wkt.contains("nativeTaskActive"));
-    assert!(wm.contains("versionCode=\"55\""));
+    assert!(wm.contains("versionCode=\"56\""));
     let hello = check_source(include_str!("../examples/hello.laghu")).unwrap();
     let (_hc, hkt, hm) = generate(&hello).unwrap();
     assert!(!hkt.contains("nativeTaskActive"));
@@ -1060,7 +1060,7 @@ fn phase2_dev_reload_history_preview_replay_docs() {
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).unwrap();
     let (c, kt, manifest) = generate_dev(&lab, true).unwrap();
     assert!(manifest.contains("ReloadActivity") && manifest.contains(":reload"));
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     assert!(kt.contains("nativeReloadProbe") && kt.contains("pickReloadBundle"));
     assert!(kt.contains("stages=coldStart,idle,list10kLoaded,animation10s,afterGc"));
     assert!(kt.contains("forcedGc=false") && kt.contains("recordHistory"));
@@ -1110,7 +1110,7 @@ fn phase26_memory_diet_history_chain_matched() {
     // baseline breakdown, cheap wins, matched comparison app.
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).unwrap();
     let (_c, kt, manifest) = generate_dev(&lab, true).unwrap();
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     // History: inter-process file lock, fresh read, caps.
     for needle in ["raf.channel.lock()", "fullStateCapBytes=16384",
                    "fileCapBytes=262144", "serialized.length <= 16384",
@@ -1190,8 +1190,8 @@ fn native_extern_audit_declared_vs_defined() {
     ] {
         let prog = if app.starts_with("lab") { load_program_file("examples/lab.laghu").map(|(_, p)| p).unwrap() } else { check_source(src).unwrap() };
         let (c, kt, manifest) = generate_dev(&prog, dev).unwrap();
-        assert!(manifest.contains("versionCode=\"55\"")
-            && manifest.contains("versionName=\"0.30.3\""), "{} version", app);
+        assert!(manifest.contains("versionCode=\"56\"")
+            && manifest.contains("versionName=\"0.30.4\""), "{} version", app);
         let (main_kt, bridge_kt) = match kt.split_once("object LaghuBridge") {
             Some((a, b)) => (a, b),
             None => (kt.as_str(), ""),
@@ -1304,7 +1304,7 @@ fn phase3_library_surface() {
     }
     assert!(manifest.contains("Laghu Library"));
     assert!(!manifest.contains("uses-permission"), "library: SAF grant, no permissions");
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     // Host scan must never open game bytes: only cover decode
     // opens an input stream, in the adapter.
     assert_eq!(kt.matches("openInputStream").count(), 3, "cover bounds+decode + unreachable pickFile host stub; scan opens nothing");
@@ -1416,8 +1416,8 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     assert!(kt.contains("contextVerdict()"));
     assert!(kt.contains("hotReload devBuild="));
     assert!(c.contains("nativeSetRToolchain"));
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""));
     let (wc, _wkt, wm) = generate(&weather).unwrap();
     assert!(wc.contains("laghustate1:9aaeda4f4e286ca0"), "weather fingerprint held");
     assert!(!wm.contains("POST_NOTIFICATIONS"));
@@ -1537,8 +1537,8 @@ fn facade_extension_points_phase15() {
     }
     assert_eq!(manifest.matches("android.permission.VIBRATE").count(), 1,
         "declared facade permission generated exactly once");
-    assert!(manifest.contains("versionCode=\"55\""));
-    assert!(manifest.contains("versionName=\"0.30.3\""), "version 0.14.0 Phase 1");
+    assert!(manifest.contains("versionCode=\"56\""));
+    assert!(manifest.contains("versionName=\"0.30.4\""), "version 0.14.0 Phase 1");
 
     // Hello/weather declare no facade: no bridge, dispatch, slot,
     // or permission is generated for them.
@@ -1645,7 +1645,7 @@ fn phase3_memory_machinery_trim_pool_async_cover() {
         "trimCoverCache", "nativeSetRTrim"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     let lib = check_source(include_str!("../examples/library.laghu")).expect("library checks");
     let (_c2, kt2, _m2) = generate(&lib).unwrap();
     assert!(kt2.contains("loadCoverAsync"), "detail/row async cover");
@@ -1677,7 +1677,7 @@ fn phase3_tracker_form_factors() {
     assert!(!manifest.contains("INTERNET"));
     assert!(manifest.contains("LEANBACK_LAUNCHER"));
     assert!(manifest.contains("android.hardware.touchscreen"));
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).expect("lab checks");
     let (_lc, lkt, _lm) = generate(&lab).unwrap();
     assert!(lkt.contains("nativeSetRFormFactor") && lkt.contains("nativeSetRTracker"));
@@ -1705,7 +1705,7 @@ fn phase4_generics_result_modules_ime_security() {
         "focusOrderNodes", "imeA11yVerdict", "securityVerdict", "usesCleartextTraffic=false"] {
         assert!(kt.contains(needle) || manifest.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     assert!(manifest.contains("android:usesCleartextTraffic=\"false\""));
     let report = security_report(&lab);
     assert!(report.contains("exportedCount=") && report.contains("cleartext=refused"), "{}", report);
@@ -1824,7 +1824,7 @@ fn phase4_consolidation_ime_vendored_generic_list_map() {
                    "external fun nativeGetLabelsCount(): Int"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     let layout = layout_report_text(&lab);
     assert!(layout.contains("Map<String,Int>") && layout.contains("hashed open-addressing"),
         "layout map line: {}", layout);
@@ -1865,7 +1865,7 @@ fn phase3_consolidation_soa_error_paths_cover() {
         "coverDecodeFailures", "coverStats"] {
         assert!(c.contains(needle) || kt.contains(needle), "missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     let layout = layout_report_text(&lab);
     assert!(layout.contains("storage=soa-columns"), "layout: {}", layout);
     let lib = check_source(include_str!("../examples/library.laghu")).expect("library checks");
@@ -1909,8 +1909,8 @@ fn depth_slice_generic_records_set_hashed_map() {
                    "external fun nativeGetNumbers(v: Long): Boolean"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"55\"")
-        && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"")
+        && manifest.contains("versionName=\"0.30.4\""));
     let layout = layout_report_text(&lab);
     assert!(layout.contains("Set<String>") && layout.contains("hashed open-addressing"),
         "layout depth lines: {}", layout);
@@ -1996,7 +1996,7 @@ fn phase5_gpu_renderer_crt_thermal() {
                    "nativeSetRGpu", "nativeSetRThermal"] {
         assert!(kt.contains(needle), "host missing {}", needle);
     }
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     let crt = check_source(include_str!("../examples/crt.laghu")).expect("crt checks");
     let (cc, ckt, _cm) = generate(&crt).unwrap();
     assert!(cc.contains("crt\\t%d"), "crt flags encoded: {}", &cc[..cc.len().min(200)]);
@@ -2065,7 +2065,7 @@ fn task_runtime_calloc_and_nav_depth_guards() {
     let emit = include_str!("emit_c.rs");
     assert!(emit.contains("static int laghu_current_screen(void)"));
     assert!(emit.contains("return laghu_current_screen(); }"));
-    assert_eq!(env!("CARGO_PKG_VERSION"), "0.30.3");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "0.30.4");
 }
 
 #[test]
@@ -2077,7 +2077,7 @@ fn audit_truncation_sizing_and_malloc_guards() {
     // and node allocation is checked.
     let lab = load_program_file("examples/lab.laghu").map(|(_, p)| p).expect("lab checks");
     let (c, _kt, manifest) = generate(&lab).unwrap();
-    assert!(manifest.contains("versionCode=\"55\"") && manifest.contains("versionName=\"0.30.3\""));
+    assert!(manifest.contains("versionCode=\"56\"") && manifest.contains("versionName=\"0.30.4\""));
     for needle in ["laghu_str_copy", "...[truncated]", "laghu_trunc_mark",
                    "laghu_xmalloc", "laghu_xcalloc", "laghu_oom",
                    "char rLayout[32768]", "char rMap[4096]", "char rSet[2048]",
@@ -2109,7 +2109,7 @@ fn app_identity_package_version_and_manifest_fragments() {
     // Defaults unchanged.
     let plain = check_source("state S { n: Int = 0 }\nscreen Main(state: S) { column { text(\"x\") } }").unwrap();
     let (c2, kt2, m2) = generate(&plain).unwrap();
-    assert!(m2.contains("package=\"app.laghu.proto\"") && m2.contains("versionName=\"0.30.3\""));
+    assert!(m2.contains("package=\"app.laghu.proto\"") && m2.contains("versionName=\"0.30.4\""));
     assert!(kt2.contains("\npackage app.laghu.proto\n"));
     assert!(c2.contains("Java_app_laghu_proto_MainActivity_nativeSerialize"));
     // Invalid identity is E3904.
@@ -3156,6 +3156,11 @@ fn core0302_enum_brain_transient_arena_hit() {
     assert!(codes(include_str!("../examples/bad-arena-list-escape.laghu")).contains(&"E1801"));
     assert!(include_str!("../examples/lab.laghu").contains("rCore0302"));
     assert!(include_str!("../examples/lab.laghu").contains("enum LabMode"));
+    // Device report 2026-12-22: arenaSum was 23, verdict expected
+    // 20. [5,1,4] sorts to [1,4,5]; xs[0]=10; 10+4+5+3+1 = 23.
+    let lab = include_str!("../examples/lab.laghu");
+    assert!(lab.contains("arenaSum == 23"), "core0302 expected arenaSum regressed");
+    assert!(!lab.contains("arenaSum == 20"), "stale core0302 expectation returned");
 }
 
 #[test]
