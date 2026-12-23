@@ -410,8 +410,8 @@ if grep -q 'rDrainIdle: String = "not run yet"' examples/lab.laghu \
    && grep -q 'workload=animTickCanvasEveryVsync' "$drain_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'drain600s excluded from run-all' "$drain_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'nativeSetRDrainIdle' "$drain_tmp/lab-gen/native.c" \
-   && grep -q 'versionCode="56"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.30.4"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$drain_tmp/lab-gen/AndroidManifest.xml" \
    && grep -q 'laghustate1:9aaeda4f4e286ca0' "$drain_tmp/weather-gen/native.c" \
    && ! grep -q 'runDrainTest' "$drain_tmp/weather-gen/MainActivity.kt" \
    && ! grep -q 'RDrainIdle' "$drain_tmp/weather-gen/MainActivity.kt" \
@@ -476,8 +476,8 @@ if grep -q "laghu_task_spawn" "$conc_tmp/lab-gen/native.c" \
    && grep -q "startTaskPoller" "$conc_tmp/lab-gen/MainActivity.kt" \
    && grep -q "runTaskUiTest" "$conc_tmp/lab-gen/MainActivity.kt" \
    && grep -q "taskLifecycleVerdict" "$conc_tmp/lab-gen/MainActivity.kt" \
-   && grep -q 'versionCode="56"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.30.4"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$conc_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q "laghu_task_spawn" "$conc_tmp/hello-gen/native.c" \
    && ! grep -q "nativeTaskPoll" "$conc_tmp/hello-gen/MainActivity.kt" \
    && ! grep -q "uses-permission" "$conc_tmp/hello-gen/AndroidManifest.xml" \
@@ -519,8 +519,8 @@ if grep -q "laghu_arena_begin" "$mem_tmp/lab-gen/native.c" \
    && grep -q "laghu_builtin_labJniWork(long long start, long long count)" "$mem_tmp/lab-gen/native.c" \
    && grep -q "nativeLabJniWork" "$mem_tmp/lab-gen/MainActivity.kt" \
    && grep -q "nativeLabAllocStats" "$mem_tmp/lab-gen/MainActivity.kt" \
-   && grep -q 'versionCode="56"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.30.4"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$mem_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q "laghu_arena_begin" "$mem_tmp/hello-gen/native.c" \
    && ! grep -q "LAGHU_POOL_CAPACITY" "$mem_tmp/hello-gen/native.c" \
    && ! grep -q "labCrc32" "$mem_tmp/hello-gen/native.c" \
@@ -569,8 +569,8 @@ if grep -q 'rMigration: String = "not run yet"' examples/lab.laghu \
    && grep -q 'foreignHeaderWithDescriptor->preservedByNameType=' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'f:items:List<LabItem(id:Int;title:String;value:Int)>' "$mig_tmp/lab-gen/native.c" \
    && grep -q 'nativeSetRMigration' "$mig_tmp/lab-gen/native.c" \
-   && grep -q 'versionCode="56"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.30.4"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$mig_tmp/lab-gen/AndroidManifest.xml" \
    && grep -q 'laghustate1:9aaeda4f4e286ca0' "$mig_tmp/weather-gen/native.c" \
    && ! grep -q 'rMigration' "$mig_tmp/weather-gen/native.c" \
    && ! grep -q 'rMigration' "$mig_tmp/hello-gen/native.c" \
@@ -620,8 +620,8 @@ if echo "$fix_out" | grep -q "now checks clean" \
    && grep -q "galleryVerdict" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "PARTIAL hotReload" "$tool_tmp/lab-gen/MainActivity.kt" \
    && grep -q "nativeSetRToolchain" "$tool_tmp/lab-gen/native.c" \
-   && grep -q 'versionCode="56"' "$tool_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.30.4"' "$tool_tmp/lab-gen/AndroidManifest.xml"; then
+   && grep -q 'versionCode="57"' "$tool_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$tool_tmp/lab-gen/AndroidManifest.xml"; then
     echo "ok   toolchain fix/context/preview/fmt/cache/reload-sim/gallery"
 else
     echo "FAIL toolchain commands"; fail=1
@@ -667,8 +667,8 @@ if grep -q 'facade fun labDeviceInfo() -> String into rFacade effects \[\]' exam
    && echo "$facade_effects" | grep -q 'screen.handler InteropSection \[facade, ffi, io\]' \
    && echo "$facade_effects" | grep -q 'screen.draw InteropSection \[\]' \
    && grep -q 'galleryCodes=100' "$facade_tmp/build-report.txt" \
-   && grep -q 'versionCode="56"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.30.4"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$facade_tmp/lab-gen/AndroidManifest.xml" \
    && ! grep -q 'LaghuFacade' "$facade_tmp/hello-gen/MainActivity.kt" \
    && ! grep -q 'LaghuFacade' "$facade_tmp/weather-gen/MainActivity.kt" \
    && ! grep -q 'handleFacadeRequest' "$facade_tmp/hello-gen/MainActivity.kt" \
@@ -708,8 +708,8 @@ if grep -q 'com.android.tools.r8.R8' build.sh \
    && grep -q 'hostShrink=r8' "$diet_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'dex/apkBytes in build.sh size report' "$diet_tmp/lab-gen/MainActivity.kt" \
    && grep -q 'Host size diet' examples/lab.laghu \
-   && grep -q 'versionCode="56"' "$diet_tmp/lab-gen/AndroidManifest.xml" \
-   && grep -q 'versionName="0.30.4"' "$diet_tmp/lab-gen/AndroidManifest.xml"; then
+   && grep -q 'versionCode="57"' "$diet_tmp/lab-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$diet_tmp/lab-gen/AndroidManifest.xml"; then
     echo "ok   phase 1.4 host size diet wiring (R8 keep rules + size report + Lab constant)"
 else
     echo "FAIL phase 1.4 host size diet wiring"; fail=1
@@ -989,7 +989,7 @@ p26_tmp="$(mktemp -d)"
 "$LAGHU" build --dev examples/lab.laghu -o "$p26_tmp/lab-dev" > /dev/null
 "$LAGHU" build examples/matched.laghu -o "$p26_tmp/matched-gen" > /dev/null
 "$LAGHU" check examples/matched.laghu > /dev/null
-if grep -q 'versionName="0.30.4"' "$p26_tmp/lab-dev/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.5"' "$p26_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'raf.channel.lock()' "$p26_tmp/lab-dev/MainActivity.kt" \
    && grep -q 'fullStateCapBytes=16384' "$p26_tmp/lab-dev/MainActivity.kt" \
    && grep -q 'summary.graphics' "$p26_tmp/lab-dev/MainActivity.kt" \
@@ -1010,7 +1010,7 @@ rm -rf "$p26_tmp"
 audit_tmp="$(mktemp -d)"
 "$LAGHU" build examples/matched.laghu -o "$audit_tmp/matched-gen" > /dev/null
 "$LAGHU" build examples/hello.laghu -o "$audit_tmp/hello-gen" > /dev/null
-if grep -q 'versionName="0.30.4"' "$audit_tmp/matched-gen/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.5"' "$audit_tmp/matched-gen/AndroidManifest.xml" \
    && grep -q 'external fun nativeLabAllocStats' "$audit_tmp/matched-gen/MainActivity.kt" \
    && grep -q 'Java_app_laghu_proto_MainActivity_nativeLabAllocStats(' "$audit_tmp/matched-gen/native.c" \
    && grep -q 'external fun nativeLabClearItems' "$audit_tmp/matched-gen/MainActivity.kt" \
@@ -1055,8 +1055,8 @@ rm -rf "$race_tmp"
 p3_tmp="$(mktemp -d)"
 "$LAGHU" build examples/library.laghu -o "$p3_tmp/library-gen" > /dev/null
 "$LAGHU" build --dev examples/lab.laghu -o "$p3_tmp/lab-dev" > /dev/null
-if grep -q 'versionName="0.30.4"' "$p3_tmp/library-gen/AndroidManifest.xml" \
-   && grep -q 'versionCode="56"' "$p3_tmp/library-gen/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.5"' "$p3_tmp/library-gen/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && grep -q 'Laghu Library' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && ! grep -q 'uses-permission' "$p3_tmp/library-gen/AndroidManifest.xml" \
    && grep -q 'ACTION_OPEN_DOCUMENT_TREE' "$p3_tmp/library-gen/MainActivity.kt" \
@@ -1109,7 +1109,7 @@ rm -rf "$p33_tmp"
 p34_tmp=$(mktemp -d)
 "$LAGHU" build examples/tracker.laghu -o "$p34_tmp/tracker-gen" > /dev/null
 "$LAGHU" build --dev examples/lab.laghu -o "$p34_tmp/lab-dev" > /dev/null
-if grep -q 'versionName="0.30.4"' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.5"' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
    && grep -q 'POST_NOTIFICATIONS' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
    && ! grep -q 'ACCESS_NETWORK_STATE' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
    && grep -q 'LEANBACK_LAUNCHER' "$p34_tmp/tracker-gen/AndroidManifest.xml" \
@@ -1130,8 +1130,8 @@ p35_tmp=$(mktemp -d)
 "$LAGHU" build --dev examples/lab.laghu -o "$p35_tmp/lab-dev" > /dev/null
 "$LAGHU" build examples/library.laghu -o "$p35_tmp/library-gen" > /dev/null
 "$LAGHU" build examples/tracker.laghu -o "$p35_tmp/tracker-gen" > /dev/null
-if grep -q 'versionName="0.30.4"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
-   && grep -q 'versionCode="56"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.5"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$p35_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'value\[32\]' "$p35_tmp/lab-dev/native.c" \
    && grep -q 'LaghuPVLabItem_scan_value' "$p35_tmp/lab-dev/native.c" \
    && grep -q 'labSoaStored' "$p35_tmp/lab-dev/native.c" \
@@ -1160,7 +1160,7 @@ for pair in "bad-generic-decl E3401" "bad-generic-op E3402" "bad-generic-infer E
 done
 p4_tmp=$(mktemp -d)
 "$LAGHU" build --dev examples/lab.laghu -o "$p4_tmp/lab-dev" > "$p4_tmp/build-report.txt"
-if grep -q 'versionName="0.30.4"' "$p4_tmp/lab-dev/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.5"' "$p4_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'usesCleartextTraffic="false"' "$p4_tmp/lab-dev/AndroidManifest.xml" \
    && grep -q 'laghu_labIdentity_int' "$p4_tmp/lab-dev/native.c" \
    && ! grep -q 'LaghuBox' "$p4_tmp/lab-dev/native.c" \
@@ -1225,8 +1225,8 @@ rustc --edition=2021 -O -C panic=abort --crate-type staticlib \
 DEPTH_FFI_LIBS="examples/lab_native.c $depth_tmp/librust_ffi.a -ldl -pthread -lm"
 "$LAGHU" build examples/lab.laghu -o "$depth_tmp/lab" > /dev/null
 "$LAGHU" build examples/weather.laghu -o "$depth_tmp/weather" > /dev/null
-if grep -q 'versionName="0.30.4"' "$depth_tmp/lab/AndroidManifest.xml" \
-   && grep -q 'versionCode="56"' "$depth_tmp/lab/AndroidManifest.xml" \
+if grep -q 'versionName="0.30.5"' "$depth_tmp/lab/AndroidManifest.xml" \
+   && grep -q 'versionCode="57"' "$depth_tmp/lab/AndroidManifest.xml" \
    && grep -q 'laghu_labIdentity_rec_labitem' "$depth_tmp/lab/native.c" \
    && grep -q 'laghu_labSame_rec_labitem' "$depth_tmp/lab/native.c" \
    && ! grep -q 'LaghuBox' "$depth_tmp/lab/native.c" \
@@ -1312,7 +1312,7 @@ br_tmp=$(mktemp -d)
 if grep -q 'geckoview-arm64-v8a:162.0.20261214154921' "$br_tmp/browser-gen/engine.txt" \
    && grep -q 'org.mozilla.geckoview.GeckoView' "$br_tmp/browser-gen/MainActivity.kt" \
    && grep -q 'browserVerdict' "$br_tmp/browser-gen/MainActivity.kt" \
-   && grep -q 'versionName="0.30.4"' "$br_tmp/browser-gen/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$br_tmp/browser-gen/AndroidManifest.xml" \
    && grep -q 'MODIFY_AUDIO_SETTINGS' "$br_tmp/browser-gen/AndroidManifest.xml" \
    && grep -q 'OnApplyWindowInsetsListener' build.sh \
    && grep -q 'androidx.core:core:1.19.1' geckoview-deps.txt \
@@ -1333,7 +1333,7 @@ if grep -q 'LaghuGPU-GLES' "$p5_tmp/lab/MainActivity.kt" \
    && grep -q 'RENDERMODE_WHEN_DIRTY' "$p5_tmp/lab/MainActivity.kt" \
    && grep -q 'LaghuHwuiCanvasView' "$p5_tmp/lab/MainActivity.kt" \
    && grep -q 'thermal10s' "$p5_tmp/lab/MainActivity.kt" \
-   && grep -q 'versionName="0.30.4"' "$p5_tmp/lab/AndroidManifest.xml" \
+   && grep -q 'versionName="0.30.5"' "$p5_tmp/lab/AndroidManifest.xml" \
    && grep -q 'crt\\t%d' "$p5_tmp/crt/native.c"; then
   echo "ok   phase 5 gpu renderer/crt/thermal wiring"
 else

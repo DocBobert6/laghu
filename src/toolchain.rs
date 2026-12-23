@@ -115,7 +115,7 @@ pub(crate) const ERROR_CODE_FIXES: &[(&str, &str)] = &[
 pub(crate) fn expr_summary(e: &Expr) -> String {
     match e {
         Expr::Int(n) => n.to_string(),
-        Expr::Float(f) => format!("{}", f),
+        Expr::Float(f) => float_lit(*f),
         Expr::Str(s) => format!("\"{}\"", s),
         Expr::Bool(b) => b.to_string(),
         Expr::Dp(v) => format!("{}.dp", *v as i64),

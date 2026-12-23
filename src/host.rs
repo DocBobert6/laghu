@@ -57,7 +57,7 @@ pub(crate) fn kotlin_expr(gen: &Gen, e: &Expr) -> String {
     match e {
         Expr::Str(s) => kotlin_template(gen, s),
         Expr::Int(n) => format!("{}L", n),
-        Expr::Float(f) => format!("{}", f),
+        Expr::Float(f) => float_lit(*f),
         Expr::Bool(b) => b.to_string(),
         Expr::Dp(v) => format!("{}", *v as i64),
         Expr::Ident(name, _, _) => name.clone(),

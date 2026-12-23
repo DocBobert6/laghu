@@ -28,6 +28,14 @@ pub(crate) fn cat_of_type(ty: &TypeExpr) -> Cat {
     }
 }
 
+// F64 literals must stay floating in generated C/Kotlin: Rust
+// prints 7.0 as "7", and 7 / 2 is integer division (device
+// core0302 calcOk=0, 0.30.5). Always emit a decimal point.
+pub(crate) fn float_lit(f: f64) -> String {
+    let s = format!("{}", f);
+    if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") { s } else { format!("{}.0", s) }
+}
+
 pub(crate) struct Gen<'a> {
     pub(crate) prog: &'a Program,
     pub(crate) state_name: String,          // C struct / decl name of screen state
@@ -106,10 +114,10 @@ impl<'a> Gen<'a> {
         let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
             Decl::App { package, version_name, version_code, .. } => Some((
                 package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
-                version_name.clone().unwrap_or_else(|| "0.30.4".into()),
-                version_code.unwrap_or(56),
+                version_name.clone().unwrap_or_else(|| "0.30.5".into()),
+                version_code.unwrap_or(57),
             )), _ => None,
-        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.4".into(), 56));
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.5".into(), 57));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
@@ -1063,7 +1071,7 @@ impl<'a> CCtx<'a> {
     pub(crate) fn expr(&self, e: &Expr) -> String {
         match e {
             Expr::Int(n) => n.to_string(),
-            Expr::Float(f) => format!("{}", f),
+            Expr::Float(f) => float_lit(*f),
             Expr::Dp(v) => format!("{}", *v as i64),
             Expr::Bool(b) => if *b { "1".into() } else { "0".into() },
             Expr::Str(s) => {
@@ -1624,7 +1632,7 @@ impl<'a> CCtx<'a> {
                     (Some(Expr::Str(s)), _) => format!("\"{}\"", c_escape(&strip_templates(s))),
                     (Some(Expr::Int(n)), _) => n.to_string(),
                     (Some(Expr::Bool(b)), _) => if *b { "1".into() } else { "0".into() },
-                    (Some(Expr::Float(v)), _) => format!("{}", v),
+                    (Some(Expr::Float(v)), _) => float_lit(*v),
                     (_, Cat::Str) => "\"\"".into(),
                     _ => "0".into(),
                 }),

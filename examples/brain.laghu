@@ -1,7 +1,7 @@
 // Brain/library mode (0.30.2): no screen, no dummy UI. The
 // generated LaghuBrain bridge carries typed setters/getters,
 // enum vocabulary validation, exposed funs, serialize/restore.
-app "Brain" package "app.laghu.brain" version "0.30.4" code 56
+app "Brain" package "app.laghu.brain" version "0.30.5" code 57
 brain
 enum Mode { Idle, Playing, Paused }
 state S { mode: Mode = Idle, count: Int = 0, transient scratch: Int = 7, label: String = "x" }

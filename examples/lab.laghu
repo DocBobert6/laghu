@@ -545,7 +545,7 @@ fun labCore0302Demo(inout state: LabState) {
     if (arenaSum == 23 && aliasOk && modeOk && calcOk && state.labScratch == 99) {
         state.rCore0302 = "PASS core0302 enum=LabMode.Playing hostVocab=LaghuEnums.LabMode unknown=throw+setter-false brain=LaghuBrain-no-dummy-screen transient=default-on-restore arenaList=sum${arenaSum} safPush=safStatus-event padTyped=padInput-event hit48=E4011 stringAlias=self-append+nested-template f64Binary=calc-vectors"
     } else {
-        state.rCore0302 = "FAIL core0302 arenaSum=${arenaSum} expectedArenaSum=23 s=${s} nested=${nested} aliasOk=${aliasOk} modeOk=${modeOk} calcOk=${calcOk} scratch=${state.labScratch}"
+        state.rCore0302 = "FAIL core0302 arenaSum=${arenaSum} expectedArenaSum=23 s=${s} nested=${nested} aliasOk=${aliasOk} modeOk=${modeOk} calcOk=${calcOk} calcA=${calcA} calcB=${calcB} calcC=${calcC} scratch=${state.labScratch}"
     }
 }
 

@@ -1606,7 +1606,7 @@ static LaghuResult laghu_option_none(void) { LaghuResult r; memset(&r,0,sizeof(r
             }
             (Some(Expr::Int(n)), _) => { let _ = writeln!(out, "    g_state.{} = {};", f.name, n); }
             (Some(Expr::Bool(b)), _) => { let _ = writeln!(out, "    g_state.{} = {};", f.name, if *b { 1 } else { 0 }); }
-            (Some(Expr::Float(v)), _) => { let _ = writeln!(out, "    g_state.{} = {};", f.name, v); }
+            (Some(Expr::Float(v)), _) => { let _ = writeln!(out, "    g_state.{} = {};", f.name, float_lit(*v)); }
             (Some(Expr::Ident(variant, _, _)), _) => {
                 let mut idx = 0;
                 for d in &gen.prog.decls {
@@ -2111,7 +2111,7 @@ static void laghu_unescape_inplace(char* s) {
     out.push_str("    if (out_len) *out_len = b.len;\n    return b.buf;\n}\n");
     out.push_str("static int laghu_serialize_into(char* buf, size_t cap) {\n    size_t n = 0; char* all = laghu_serialize_alloc(&n);\n    size_t c = cap > 0 ? (n < cap - 1 ? n : cap - 1) : 0;\n    if (c) memcpy(buf, all, c);\n    if (cap) buf[c] = 0;\n    free(all);\n    return (int)n;\n}\n");
     if gen.dev_reload {
-        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.30.4\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
+        out.push_str("#ifndef LAGHU_RELOAD_PROBE\n#define LAGHU_RELOAD_PROBE base-0.30.5\n#endif\n#define LAGHU_STR2(x) #x\n#define LAGHU_STR(x) LAGHU_STR2(x)\nJNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeReloadProbe(JNIEnv* env, jobject thiz) { (void)thiz; return (*env)->NewStringUTF(env, LAGHU_STR(LAGHU_RELOAD_PROBE)); }\n");
     }
     out.push_str("JNIEXPORT jstring JNICALL Java_app_laghu_proto_MainActivity_nativeSerialize(JNIEnv* env, jobject thiz) {\n    (void)thiz; LAGHU_JNI_GUARD;\n    char* buf = laghu_serialize_alloc(NULL);\n    jstring r = (*env)->NewStringUTF(env, buf);\n    free(buf);\n    return r;\n}\n");
     out.push_str("JNIEXPORT jint JNICALL Java_app_laghu_proto_MainActivity_nativeCurrentScreen(JNIEnv* env, jobject thiz) { (void)env; (void)thiz; LAGHU_JNI_GUARD; return laghu_current_screen(); }\n");
