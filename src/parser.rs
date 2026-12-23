@@ -74,8 +74,9 @@ impl Parser {
         let mut layout_ann: Option<String> = None;
         let mut specialize = false;
         let mut private = false;
+        let mut public = false;
         if self.eat_ident("private") { private = true; }
-        else { self.eat_ident("pub"); }
+        else if self.eat_ident("pub") { public = true; }
         if self.eat_sym("@") {
             let (ann, aline, acol) = self.expect_ident()?;
             if ann == "layout" {
@@ -211,7 +212,7 @@ impl Parser {
                 self.parse_block()?
             };
             let is_draw = draw || name.starts_with("draw") || name.starts_with("view");
-            Ok(Decl::Fun { name, params, ret, declared_effects, draw: is_draw, polling_reason, body, line, col, type_params, specialize, private })
+            Ok(Decl::Fun { name, params, ret, declared_effects, draw: is_draw, polling_reason, body, line, col, type_params, specialize, private, public })
         } else if self.eat_ident("screen") {
             let (name, line, col) = self.expect_ident()?;
             let params = self.parse_params()?;

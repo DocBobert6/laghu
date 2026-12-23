@@ -19,7 +19,7 @@ fun bump(inout state: S) -> Int {
 
 // One-crossing exposed fun (0.30.3): scalar parameter crosses with
 // the state operation; host calls nativeEvaluate(expr) once.
-fun evaluate(inout state: S, expr: String) -> F64 {
+pub fun evaluate(inout state: S, expr: String) -> F64 {
     state.count = state.count + codepointCount(expr)
     return parseF64Or(expr, 0.0)
 }

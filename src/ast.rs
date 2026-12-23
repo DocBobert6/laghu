@@ -71,7 +71,7 @@ pub(crate) enum Decl {
     // serializable element type for List<LabItem> (0.6.0 collections).
     Record { name: String, fields: Vec<Field>, layout: Option<String>, line: usize, col: usize, private: bool },
     Enum { name: String, variants: Vec<String> },
-    Fun { name: String, params: Vec<Param>, ret: Option<TypeExpr>, declared_effects: Vec<String>, draw: bool, polling_reason: Option<String>, body: Vec<Stmt>, line: usize, col: usize, type_params: Vec<String>, specialize: bool, private: bool },
+    Fun { name: String, params: Vec<Param>, ret: Option<TypeExpr>, declared_effects: Vec<String>, draw: bool, polling_reason: Option<String>, body: Vec<Stmt>, line: usize, col: usize, type_params: Vec<String>, specialize: bool, private: bool, public: bool },
     // Phase 4.3 modules: `import "modules/math.laghu"` (vendored deps
     // under vendor/ counted transitively); `module name` labels a file.
     Import { path: String, line: usize, col: usize },

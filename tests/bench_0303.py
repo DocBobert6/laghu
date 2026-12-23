@@ -67,7 +67,7 @@ fun benchIndexSelection(inout state: S) -> Int {
     while (k < 500) { sum = sum + state.apps[k].id * (k + 1); k = k + 1 }
     return sum
 }
-fun evaluateCalc(inout state: S, expr: String) -> F64 {
+pub fun evaluateCalc(inout state: S, expr: String) -> F64 {
     var total = 0.0
     var start = 0
     var i = 0

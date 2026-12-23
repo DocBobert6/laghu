@@ -556,7 +556,7 @@ fun labRankByScore(state: LabState, a: LabItem, b: LabItem) -> Int {
 // One-crossing calculator shape (0.30.3): whole expression string
 // crosses JNI once with the state operation, result returns in the
 // same call. Sums +-separated numbers (Lab shape, not a parser).
-fun labCalcEval(state: LabState, expr: String) -> F64 {
+pub fun labCalcEval(state: LabState, expr: String) -> F64 {
     var total = 0.0
     var start = 0
     var i = 0

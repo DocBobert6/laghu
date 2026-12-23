@@ -649,14 +649,20 @@ impl<'a> Gen<'a> {
         // filter/map functions do not flood the bridge.
         let mut out = Vec::new();
         for d in &self.prog.decls {
-            if let Decl::Fun { name, params, ret, type_params, .. } = d {
+            if let Decl::Fun { name, params, ret, type_params, public, .. } = d {
                 let has_state = params.iter().any(|p| self.state_types.contains(&p.ty.name));
                 let scalar_ok = params.iter().all(|p| p.kind == ParamKind::Cap
                     || self.state_types.contains(&p.ty.name)
                     || (p.kind == ParamKind::Normal
                         && matches!(p.ty.name.as_str(), "Int" | "String" | "Bool" | "F64")
                         && p.ty.args.is_empty() && !p.ty.optional));
-                if type_params.is_empty() && has_state && scalar_ok
+                // Scalar-parameter exposure is explicit (`pub fun`):
+                // internal state+scalar helpers stay internal, so a
+                // helper named setZoomProminent cannot collide with
+                // the generated field setter (Channel 3L, 0.30.3 CI).
+                let has_scalar = params.iter().any(|p| p.kind == ParamKind::Normal
+                    && !self.state_types.contains(&p.ty.name));
+                if type_params.is_empty() && has_state && scalar_ok && (!has_scalar || *public)
                     && !ret.as_ref().map(|r| matches!(r.name.as_str(), "Result" | "Option")).unwrap_or(false) {
                     out.push((name, params, ret.as_ref().map(cat_of_type).unwrap_or(Cat::Unit)));
                 }

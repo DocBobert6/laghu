@@ -464,7 +464,7 @@ mutating/effectful comparator E3106. Plain cmp(a,b) unchanged.
 List append/indexed assignment in-place when nodes unshared
 (ref==1); shared snapshot path-copies, snapshot never mutated.
 E4009 no longer warns append/indexed assignment in loops.
-Exposed fun scalar params: fun evaluate(state: S, expr: String)
+Exposed fun scalar params (pub only): pub fun evaluate(state: S, expr: String)
 -> F64 crosses JNI once whole-input + return; Int/String/Bool/F64
 params beside state; no-state helpers unexposed.
 recompose(s): Hangul jamo L+V/LV+T algorithmic + Latin combining

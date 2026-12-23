@@ -1943,8 +1943,8 @@ zero nodes, a retained snapshot forces copies and stays unchanged.
 Append and indexed assignment in a loop no longer draw the E4009
 warning; collection rebuilds and record-field writes still do.
 
-An exposed function may take plain scalar parameters beside its
-state parameter: `fun evaluate(state: S, expr: String) -> F64`
+A `pub` exposed function may take plain scalar parameters beside
+its state parameter: `pub fun evaluate(state: S, expr: String) -> F64`
 crosses JNI once carrying the whole input and returns in the same
 call, instead of one crossing per codepoint plus evaluate plus
 get-value. Pure helpers without a state parameter stay unexposed.

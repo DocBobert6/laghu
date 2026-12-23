@@ -3171,13 +3171,14 @@ fn f64_binary_temp_not_truncated() {
 fn core0303_state_sort_inplace_calc_hangul() {
     // State-aware comparator reads resident scores; mutation and
     // inout state params are rejected; plain comparator still ok.
-    let src = "record App { id: Int = 0 }\nstate S { apps: List<App> = [], scores: List<Int> = [], r: String = \"\" }\nfun rank(state: S, a: App, b: App) -> Int { return state.scores[b.id] - state.scores[a.id] }\nfun eval(state: S, expr: String) -> F64 { return parseF64Or(expr, 0.0) }\nscreen M(state: S) { column { button(label = \"Go\") { state.apps.sortWith(rank) } } }";
+    let src = "record App { id: Int = 0 }\nstate S { apps: List<App> = [], scores: List<Int> = [], r: String = \"\" }\nfun rank(state: S, a: App, b: App) -> Int { return state.scores[b.id] - state.scores[a.id] }\npub fun eval(state: S, expr: String) -> F64 { return parseF64Or(expr, 0.0) }\nfun helperSet(state: S, v: String) { }\nscreen M(state: S) { column { button(label = \"Go\") { state.apps.sortWith(rank) } } }";
     let prog = check_source(src).expect("state-aware sortWith checks clean");
     let (c, kt, _m) = generate(&prog).unwrap();
     assert!(c.contains("_sort_with_ctx(&g_state.apps"), "state comparator ctx wiring missing");
     assert!(c.contains("laghu_builtin_recompose"), "recompose intrinsic missing");
     assert!(c.contains("n->ref == 1"), "in-place unshared set missing");
     assert!(kt.contains("external fun nativeEval(expr: String): Double"), "one-crossing exposed decl missing: {}", kt);
+    assert!(!kt.contains("nativeHelperSet"), "internal state+scalar helper must stay unexposed");
     let bad_mut = src.replace("return state.scores[b.id] - state.scores[a.id]",
         "state.scores[0] = 1\n return state.scores[b.id] - state.scores[a.id]");
     assert!(check_source(&bad_mut).is_err(), "mutating comparator must be rejected");
