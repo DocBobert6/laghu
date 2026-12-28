@@ -8,12 +8,17 @@ tree; every `laghu-fail E####` block is a complete program the
 compiler must reject with that code. If a snippet here and the
 compiler disagree, the compiler wins and the snippet is a bug.
 
-Laghu is an Android-only native language built on three pillars:
-Android correctness (permissions as capabilities, lifecycle handled
-by the generated host), performance and energy contracts (effects and
+Laghu is a small native language for Android apps and app cores.
+Build a complete app in Laghu, or embed a Laghu brain inside a
+Kotlin or Compose host. It is built on three pillars: Android
+correctness (permissions as capabilities, lifecycle handled by the
+generated host), performance and energy contracts (effects and
 budgets checked at compile time), and state as a value (one
-serializable state value per app; restore is migration, not
-reconstruction). There are no closures, no classes, no inheritance,
+serializable state value per app or brain; restore is migration,
+not reconstruction). Kotlin remains stronger for deep framework
+integration and large component ecosystems. Laghu does not provide
+a widget-hosting launcher interface; a Laghu logic core inside an
+existing launcher is supported territory. There are no closures, no classes, no inheritance,
 and no null. Functions are named and top-level; behaviour that other
 languages pass as a lambda is a named pure function here.
 

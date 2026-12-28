@@ -219,3 +219,6 @@ creation, cold-contestant vibe benchmark before any public token
 claim, longer drain runs before any drain claim.
 
 Addendum, 2026-12-18: the maintainer decided the open items. MIT licence adopted. Private repository created, public later. Register screen stands as the trademark basis. Vendored dependencies only, registry if demand appears. ARM64 and API 29 stay. Thermal verdict has since run. Generics now specialize by default, Set exists with a hashed index, and Map lookup is hashed; the ceilings in the README are the current list.
+
+Addendum, 2026-12-27: the public repository now carries the plain MIT License with copyright holder DocBobert6. The old draft licence text was removed from the repository root. The register screen remains the recorded name basis; it is not an attorney opinion. Current positioning covers complete Laghu apps and embedded Laghu brains inside Kotlin or Compose hosts. A widget-hosting launcher interface remains refused, while a Laghu logic core inside an existing launcher is proven territory.
+

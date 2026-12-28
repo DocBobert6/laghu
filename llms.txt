@@ -1,10 +1,15 @@
 # Laghu — dense reference for language models
 
-Laghu is an Android-only native language. Three pillars: Android
+Laghu is a small native language for Android apps and app cores.
+Complete-app mode builds the whole app. Brain mode embeds a Laghu
+core inside a Kotlin or Compose host. Three pillars: Android
 correctness (permissions as capabilities, lifecycle in the generated
 host), performance/energy contracts (inferred effects + declared
 budgets, compile-checked), state as a value (one serializable state
-value per app; restore migrates by field name+type). No closures, no
+value per app or brain; restore migrates by field name+type).
+Kotlin remains stronger for deep framework integration and large
+component ecosystems. No widget-hosting launcher interface; a Laghu
+logic core inside an existing launcher is supported. No closures, no
 classes/inheritance, no null, no exceptions. Named top-level
 functions only. Full examples: docs/COOKBOOK.md (every snippet
 compiler-verified by tests/verify_cookbook.py). Errors:
@@ -403,7 +408,8 @@ never renumber. Ceilings are labelled, never silent fallbacks:
 facade delivery into fields, dictionary-fallback generics,
 exact Set/Map shapes above, one background/Int-channel per
 app, no exact alarms, no background GPS. Android-only: no
-cross-platform, server, launcher, or accessibility-service use.
+cross-platform, server, widget-hosting launcher UI, or
+accessibility-service use.
 
 ## 0.30.0 UI and seams
 
@@ -470,3 +476,11 @@ params beside state; no-state helpers unexposed.
 recompose(s): Hangul jamo L+V/LV+T algorithmic + Latin combining
 composition; lowercase/uppercase/foldCase recompose result.
 Other-script composition ceiling labelled.
+
+## 0.30.5 literal fix
+
+Whole-number F64 literals always emit a decimal point in generated
+C, generated Kotlin, defaults, and formatted output. `7.0 / 2.0`
+stays floating division; it never degrades to integer `7 / 2`.
+Current release 0.30.5. Lab device report: 55 PASS, 0 FAIL,
+4 PARTIAL manual lines, gate 45.6ms, startup budget 64ms.

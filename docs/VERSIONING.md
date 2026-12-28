@@ -14,15 +14,14 @@ regeneration.
   `AndroidManifest.xml` (`versionName`), the reload probe
   (`base-<version>`), generated `User-Agent` strings, `Cargo.toml`,
   and every test grep/assert that pins the manifest version.
-  Historical release sections in README/CHECKLIST keep the version
+  Historical entries in CHANGELOG.md keep the version
   they shipped with.
 - `versionCode` is a plain integer, incremented by one for every
   build handed to a device, never reused and never decreased, so
   an older APK can never silently replace a newer install.
-- 1.0 is not a date: it requires the v1 definition in
-  `../REMAINDER-PLAN.md` (Lab device-proven, gate vs Kotlin
-  on-device, a real app without hand-written Kotlin, Spec §14.2
-  closed) plus the maintainer's explicit word. Until then every release
+- 1.0 is not a date. It requires the maintainer's explicit word
+  after the remaining device, ecosystem, and compatibility ceilings
+  are judged acceptable for a stable surface. Until then every release
   is pre-1.0 and may break the language surface between MINORs;
   PATCH releases must not.
 
@@ -31,7 +30,7 @@ regeneration.
 - **State schema:** fingerprint + descriptor; restore migrates by
   field name+type (added=default, removed=dropped, type-changed=
   reset that field only). A schema change that cannot migrate is
-  labelled in the release notes and the CHECKLIST gate; silent
+  labelled in the release notes and device gate; silent
   state loss is a defect, never a versioning feature.
 - **Diagnostics:** E-codes are stable once shipped; new codes
   append, never renumber, never reuse a retired code for a new
@@ -56,8 +55,8 @@ regeneration.
   native lib, budgetCaps verdict) before it reaches the maintainer.
 - Nothing is called proven until the maintainer's device verdict; host
   and CI evidence is labelled as such.
-- Public claims follow evidence gates: no token-efficiency claim
-  before the cold-contestant vibe benchmark, no drain claim
-  before longer drain runs, no public launch before attorney
-  trademark search, licence adoption, and the maintainer's explicit word
-  (see `../DECISIONS-14.2.md` and `LICENSE-DRAFT.md`).
+- Public claims follow evidence gates. Token-source claims carry
+  their iteration counts and method limits. No battery-saving claim
+  is made before longer unplugged drain runs. The repository is
+  public under the MIT License in `../LICENSE`. The name basis is
+  the recorded register screen, not an attorney opinion.

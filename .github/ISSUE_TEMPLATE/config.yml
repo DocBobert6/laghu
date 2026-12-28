@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/DocBobert6/laghu/security/policy
+    about: Read the security policy before reporting a vulnerability.
+  - name: Cookbook
+    url: https://github.com/DocBobert6/laghu/blob/main/docs/COOKBOOK.md
+    about: Compiler-checked examples and current language shapes.

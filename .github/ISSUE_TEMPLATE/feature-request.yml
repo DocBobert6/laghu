@@ -1,0 +1,38 @@
+name: Feature request
+description: Propose a language, compiler, host, or tooling change.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Describe the app or app-core problem first. Name the current ceiling if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed shape
+      description: Show the smallest source-level shape that would solve it. Note state, effect, budget, and migration effects.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Intended mode
+      options:
+        - Complete Laghu app
+        - Embedded Laghu brain
+        - Both
+        - Tooling only
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence or workload
+      description: Link a workload, benchmark, or real app shape. Label host numbers as host numbers.
+    validations:
+      required: false
