@@ -477,6 +477,20 @@ recompose(s): Hangul jamo L+V/LV+T algorithmic + Latin combining
 composition; lowercase/uppercase/foldCase recompose result.
 Other-script composition ceiling labelled.
 
+## 0.31.0 discrete controls and token colours
+
+segmented(label, bind = state.<Int>, options = "Need|Have|All"),
+stepper(label, bind = state.<Int>, min, max, step),
+chip(label, selected = <Bool expr>), progress(label, value, max,
+style = "bar"|"ring"). Colour args accept String expressions over
+state (semantic tokens). textfield error = state.<String> inline
+error contract + change handler. Styled list rows (per-item
+colour/background/bold/header/hideWhenEmpty), sticky = true
+headers, full-row refresh signature. fun onLaunch(inout state)
+once per process start; event appearance: Bool into <field>
+delivers system night mode. Negative defaults honoured; manifest
+label XML-escaped. Host/CI evidence only until a device gate.
+
 ## 0.30.5 literal fix
 
 Whole-number F64 literals always emit a decimal point in generated
