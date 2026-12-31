@@ -477,19 +477,50 @@ recompose(s): Hangul jamo L+V/LV+T algorithmic + Latin combining
 composition; lowercase/uppercase/foldCase recompose result.
 Other-script composition ceiling labelled.
 
-## 0.31.0 discrete controls and token colours
+## 0.31.0 discrete controls, token colours, material/spacing
 
 segmented(label, bind = state.<Int>, options = "Need|Have|All"),
 stepper(label, bind = state.<Int>, min, max, step),
 chip(label, selected = <Bool expr>), progress(label, value, max,
 style = "bar"|"ring"). Colour args accept String expressions over
 state (semantic tokens). textfield error = state.<String> inline
-error contract + change handler. Styled list rows (per-item
-colour/background/bold/header/hideWhenEmpty), sticky = true
+error contract + change handler. Styled list rows, sticky = true
 headers, full-row refresh signature. fun onLaunch(inout state)
 once per process start; event appearance: Bool into <field>
 delivers system night mode. Negative defaults honoured; manifest
-label XML-escaped. Host/CI evidence only until a device gate.
+label XML-escaped.
+
+Material tokens on surface primitives: radius, elevation,
+shadowColor, shadowAlpha (0..1), shadowDx, shadowDy,
+shadowSoftness (0..1), shadowDirection
+(none|down|downRight|downLeft|right|left|up|upRight|upLeft),
+topEdgeColor, topEdgeWidth, borderColor, borderWidth;
+selectedElevation on chip/segmented overrides elevation when
+selected. Numeric tokens are literals, .dp, Int/F64 state fields,
+numeric functions of state, or arithmetic. Positive elevation
+derives a lighter top edge when none is declared, so dark
+elevation is not colour-only. Android owns final shadow blur;
+direction offsets the casting outline, softness balances
+ambient/spot alpha.
+
+Spacing scale 4/8/12/16/24/32dp: gap, rowGap, columnGap,
+flow(columnGap,rowGap) wraps chips with gaps; padding, paddingX,
+paddingY, paddingStart/End/Top/Bottom; weight; align
+start|center|end|fill. Containers/lists/rows/root do not clip
+children or padding (reserve shadow room at screen edge). Lists
+never show a visible scrollbar; scrollbar = true is E4012.
+Switch thumbColor/checkedThumbColor/trackColor/
+checkedTrackColor from skin tokens. windowBackground +
+statusBarIcons = "auto"|"dark"|"light" beside it: token paints
+decor/root/system bars, auto picks icon tone by measured
+contrast; literal pins under 3:1 are E4012. Row template takes
+card material + padding/gap/actionGap; text(..., tag = true)
+wraps as a tag and cannot overlap actions; row part values are
+literals or item fields. Unknown/duplicate primitive arguments
+and discrete-control shape errors are E4012; sheet/dialog/switch
+shape stays E4007. 0.31.0 is untagged main (versionCode 58);
+latest tagged release is 0.30.5. Pin an exact commit for apps.
+Host/CI evidence only until a device gate.
 
 ## 0.30.5 literal fix
 

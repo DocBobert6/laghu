@@ -4568,6 +4568,8 @@ __BG_SCENARIO_STEP__
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             if (laghuFullscreen) setBackgroundColor(0xFF000000.toInt())
             // Form factors (Phase 3.4): compact 16dp, medium 32dp,
             // expanded/TV/car 64dp side padding (overscan-safe).
@@ -4576,7 +4578,11 @@ __BG_SCENARIO_STEP__
             if (laghuFullscreen) setPadding(0, 0, 0, 0) else setPadding(side, dp(16), side, dp(16))
         }
         __THEME_ROOT__rootView = root
-        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
         screenContainer = screen
         root.addView(screen)
         val diag = TextView(this).apply {
@@ -4607,7 +4613,16 @@ __BG_SCENARIO_STEP__
         root.viewTreeObserver.addOnDrawListener { draws++ }
         // targetSdk 36 keeps edge-to-edge enforcement (since 35): pad the root scroll view by
         // the system-bar insets so content clears status/navigation bars.
-        val scroll = ScrollView(this).apply { addView(root) }
+        val scroll = ScrollView(this).apply {
+            // No visible scrollbar, ever: generated scroll
+            // surfaces hide both axes and the fading indicator.
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            isScrollbarFadingEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            addView(root)
+        }
         scroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
             for ((layer, factor, shift) in sceneLayers) {
                 layer.translationY =

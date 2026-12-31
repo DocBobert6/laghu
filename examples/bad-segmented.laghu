@@ -1,4 +1,4 @@
-// Negative: segmented without options (E4007) and without a label (E1001).
+// Negative: segmented without options (E4012) and without a label (E1001).
 state S { segment: Int = 0 }
 screen Main(state: S) {
     column {

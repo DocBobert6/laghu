@@ -1,0 +1,7 @@
+// Negative: unknown primitive argument (E4012), never silently ignored.
+state S { title: String = "Items" }
+screen Main(state: S) {
+    column(gap = 12, sparkle = true) {
+        text(state.title, radius = 12, shadowDirection = "sideways")
+    }
+}

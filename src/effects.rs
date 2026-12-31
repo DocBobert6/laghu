@@ -314,14 +314,14 @@ pub(crate) fn check_ui(
                         node.line, node.col, "add label = \"...\" describing it"));
                 }
             }
-            "column" | "row" | "text" | "list" | "background" => {}
+            "column" | "row" | "flow" | "text" | "list" | "background" => {}
             // Draw commands are only meaningful inside canvas (checked
             // above); their argument expressions are draw code, so the
             // E2001 io/block check below applies to them too.
             "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" | "image" | "layer" | "hit" => {}
             other => {
                 diags.push(Diag::new("E1304", format!("'{}' is not a known UI element", other),
-                    node.line, node.col, "use column, row, text, button, switch, slider, segmented, chip, stepper, progress, pad, hostui, textfield, list, imagePlaceholder, cover, canvas, scene, sheet, dialog, or engineView"));
+                    node.line, node.col, "use column, row, flow, text, button, switch, slider, segmented, chip, stepper, progress, pad, hostui, textfield, list, imagePlaceholder, cover, canvas, scene, sheet, dialog, or engineView"));
             }
         }
         // UI argument expressions are draw code (pillar 2).

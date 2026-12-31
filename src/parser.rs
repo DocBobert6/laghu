@@ -714,7 +714,7 @@ impl Parser {
             match kind.as_str() {
                 // Canvas children are draw commands (rect/circle/line/
                 // drawText), compiled to a native display list (0.7.0).
-                "column" | "row" | "list" | "canvas" | "engineView" | "scene" | "background" | "layer" | "sheet" | "dialog" => {
+                "column" | "row" | "flow" | "list" | "canvas" | "engineView" | "scene" | "background" | "layer" | "sheet" | "dialog" => {
                     self.expect_sym("{")?;
                     while !self.at_sym("}") { children.push(self.parse_ui()?); }
                     self.expect_sym("}")?;

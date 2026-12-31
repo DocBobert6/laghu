@@ -363,6 +363,57 @@ impl<'a> Gen<'a> {
         }
         self.screens.iter().any(|(_, _, body)| walk(body))
     }
+    /// Material/spacing/window helper (0.31.0 generic update):
+    /// generated only when a screen actually uses a surface that
+    /// needs it, so plain hello/weather hosts do not grow. Lists
+    /// always carry it because the row adapter shares the same
+    /// material, switch-colour and spacing code.
+    pub(crate) fn has_material_ui(&self) -> bool {
+        const MATERIAL_ARGS: &[&str] = &[
+            "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+            "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth",
+            "borderColor", "borderWidth", "selectedElevation", "windowBackground",
+            "statusBarIcons", "gap", "rowGap", "columnGap", "paddingX", "paddingY",
+            "paddingStart", "paddingEnd", "paddingTop", "paddingBottom",
+            "thumbColor", "checkedThumbColor", "trackColor", "checkedTrackColor",
+            "stickyRadius", "stickyElevation", "stickyShadowColor", "stickyTopEdgeColor",
+            "stickyInset", "stickyTopInset", "background", "bg", "padding", "actionGap", "dividerHeight",
+        ];
+        fn walk(nodes: &[UiNode]) -> bool {
+            nodes.iter().any(|n| {
+                matches!(n.kind.as_str(), "list" | "switch" | "flow" | "segmented" | "chip" | "stepper" | "progress" | "sheet" | "dialog" | "textfield" | "slider" | "scene")
+                    || n.args.iter().any(|a| a.name.as_deref().map(|name| MATERIAL_ARGS.contains(&name)).unwrap_or(false))
+                    || (n.kind != "canvas" && walk(&n.children))
+            })
+        }
+        self.screens.iter().any(|(_, _, body)| walk(body))
+    }
+    /// The row/column template node itself for a list field, so
+    /// row-level material and spacing arguments can be encoded
+    /// beside the parts. None when rows are direct list children.
+    pub(crate) fn list_row_template(&self, field: &str) -> Option<UiNode> {
+        fn walk(nodes: &[UiNode], field: &str) -> Option<UiNode> {
+            for n in nodes {
+                if n.kind == "list" {
+                    if let Some(f) = n.args.first().and_then(|a| coll_state_field(&a.expr)) {
+                        if f == field {
+                            if n.children.len() == 1
+                                && matches!(n.children[0].kind.as_str(), "row" | "column") {
+                                return Some(n.children[0].clone());
+                            }
+                            return None;
+                        }
+                    }
+                }
+                if let Some(p) = walk(&n.children, field) { return Some(p); }
+            }
+            None
+        }
+        for (_, _, body) in &self.screens {
+            if let Some(p) = walk(body, field) { return Some(p); }
+        }
+        None
+    }
     /// Row template parts bound to a list field (Phase 1.2): the
     /// text/imagePlaceholder children of list(state.field) { ... },
     /// or None when no list UI binds the field (legacy row join).

@@ -98,7 +98,326 @@ pub(crate) fn kotlin_expr(gen: &Gen, e: &Expr) -> String {
     }
 }
 
-pub(crate) struct KGen<'a> { pub(crate) gen: &'a Gen<'a>, pub(crate) counter: usize, pub(crate) event_idx: usize, pub(crate) canvas_idx: usize, pub(crate) row_action_idx: usize }
+/// Material, spacing, switch-colour and window-appearance host
+/// support (0.31.0 generic update). Generated only for apps using
+/// those surfaces. Android's platform shadow light cannot be
+/// moved: direction is expressed by offsetting the view outline
+/// that casts the shadow, softness by the ambient/spot balance
+/// plus effective elevation. That ceiling is documented rather
+/// than hidden behind a fake blur radius.
+pub(crate) const MATERIAL_HOST: &str = r##"
+// Laghu material host: surface, border, top-edge light, outline
+// shadow direction/softness, stack/flow gaps, switch token
+// colours, and the windowBackground status-icon contract.
+class LaghuMaterialDrawable : android.graphics.drawable.Drawable() {
+    var surface: Int = 0
+    var radiusPx: Float = 0f
+    var topEdge: Int = 0
+    var topEdgePx: Float = 0f
+    var border: Int = 0
+    var borderPx: Float = 0f
+    private var alphaValue: Int = 255
+    private var colorFilterValue: android.graphics.ColorFilter? = null
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    override fun draw(canvas: android.graphics.Canvas) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0) return
+        val r = radiusPx.coerceIn(0f, minOf(b.width(), b.height()) / 2f)
+        if (android.graphics.Color.alpha(surface) > 0) {
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = surface
+            paint.alpha = (android.graphics.Color.alpha(surface) * alphaValue) / 255
+            paint.colorFilter = colorFilterValue
+            canvas.drawRoundRect(android.graphics.RectF(b), r, r, paint)
+        }
+        if (borderPx > 0f && android.graphics.Color.alpha(border) > 0) {
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = borderPx
+            paint.color = border
+            paint.alpha = (android.graphics.Color.alpha(border) * alphaValue) / 255
+            paint.colorFilter = colorFilterValue
+            val inset = borderPx / 2f
+            canvas.drawRoundRect(
+                android.graphics.RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset),
+                (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), paint)
+        }
+        if (topEdgePx > 0f && android.graphics.Color.alpha(topEdge) > 0) {
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = topEdgePx * 2f
+            paint.color = topEdge
+            paint.alpha = (android.graphics.Color.alpha(topEdge) * alphaValue) / 255
+            paint.colorFilter = colorFilterValue
+            val save = canvas.save()
+            // Clip to the top band so only the upper arc/edge is
+            // lit; the rest of the rounded rect stays unlit.
+            canvas.clipRect(b.left, b.top, b.right, b.top + maxOf(topEdgePx, r * 0.72f).toInt() + 1)
+            val inset = topEdgePx
+            canvas.drawRoundRect(
+                android.graphics.RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset),
+                (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), paint)
+            canvas.restoreToCount(save)
+        }
+        paint.colorFilter = null
+    }
+    override fun setAlpha(alpha: Int) { alphaValue = alpha.coerceIn(0, 255); invalidateSelf() }
+    override fun getAlpha(): Int = alphaValue
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+        colorFilterValue = colorFilter; invalidateSelf()
+    }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int =
+        if (android.graphics.Color.alpha(surface) == 255) android.graphics.PixelFormat.OPAQUE
+        else android.graphics.PixelFormat.TRANSLUCENT
+}
+class LaghuMaterialOutline(
+    private val radiusPx: Float,
+    private val dxPx: Int,
+    private val dyPx: Int
+) : android.view.ViewOutlineProvider() {
+    override fun getOutline(view: View, outline: android.graphics.Outline) {
+        outline.setRoundRect(dxPx, dyPx, view.width + dxPx, view.height + dyPx, radiusPx)
+        outline.alpha = 1f
+    }
+}
+class LaghuFlowLayout(context: Context) : ViewGroup(context) {
+    var gapXPx: Int = 0
+    var gapYPx: Int = 0
+    init {
+        clipChildren = false
+        clipToPadding = false
+    }
+    fun setGaps(xPx: Int, yPx: Int) {
+        if (gapXPx != xPx || gapYPx != yPx) {
+            gapXPx = xPx.coerceAtLeast(0); gapYPx = yPx.coerceAtLeast(0); requestLayout()
+        }
+    }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val widthSize = MeasureSpec.getSize(widthMeasureSpec)
+        val available = if (widthMode == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE / 4
+            else (widthSize - paddingLeft - paddingRight).coerceAtLeast(0)
+        var x = 0
+        var y = 0
+        var rowHeight = 0
+        var widest = 0
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == View.GONE) continue
+            val lp = child.layoutParams
+            val margins = lp as? MarginLayoutParams
+            val ml = margins?.leftMargin ?: 0
+            val mr = margins?.rightMargin ?: 0
+            val mt = margins?.topMargin ?: 0
+            val mb = margins?.bottomMargin ?: 0
+            val childWidthSpec = when {
+                lp.width >= 0 -> MeasureSpec.makeMeasureSpec(lp.width, MeasureSpec.EXACTLY)
+                lp.width == LayoutParams.MATCH_PARENT && available < Int.MAX_VALUE / 8 ->
+                    MeasureSpec.makeMeasureSpec((available - ml - mr).coerceAtLeast(0), MeasureSpec.EXACTLY)
+                available < Int.MAX_VALUE / 8 ->
+                    MeasureSpec.makeMeasureSpec((available - ml - mr).coerceAtLeast(0), MeasureSpec.AT_MOST)
+                else -> MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            }
+            val childHeightSpec = if (lp.height >= 0)
+                MeasureSpec.makeMeasureSpec(lp.height, MeasureSpec.EXACTLY)
+            else MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            child.measure(childWidthSpec, childHeightSpec)
+            val childWidth = child.measuredWidth + ml + mr
+            val childHeight = child.measuredHeight + mt + mb
+            if (x > 0 && x + gapXPx + childWidth > available) {
+                widest = maxOf(widest, x)
+                y += rowHeight + gapYPx
+                x = 0
+                rowHeight = 0
+            }
+            x += (if (x > 0) gapXPx else 0) + childWidth
+            rowHeight = maxOf(rowHeight, childHeight)
+            widest = maxOf(widest, x)
+        }
+        val desiredWidth = widest + paddingLeft + paddingRight
+        val desiredHeight = y + rowHeight + paddingTop + paddingBottom
+        setMeasuredDimension(
+            resolveSize(desiredWidth, widthMeasureSpec),
+            resolveSize(desiredHeight, heightMeasureSpec))
+    }
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val available = (right - left - paddingLeft - paddingRight).coerceAtLeast(0)
+        var x = paddingLeft
+        var y = paddingTop
+        var rowHeight = 0
+        var firstInRow = true
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == View.GONE) continue
+            val margins = child.layoutParams as? MarginLayoutParams
+            val ml = margins?.leftMargin ?: 0
+            val mr = margins?.rightMargin ?: 0
+            val mt = margins?.topMargin ?: 0
+            val mb = margins?.bottomMargin ?: 0
+            val childWidth = child.measuredWidth + ml + mr
+            val childHeight = child.measuredHeight + mt + mb
+            if (!firstInRow && x - paddingLeft + gapXPx + childWidth > available) {
+                y += rowHeight + gapYPx
+                x = paddingLeft
+                rowHeight = 0
+                firstInRow = true
+            }
+            if (!firstInRow) x += gapXPx
+            child.layout(x + ml, y + mt, x + ml + child.measuredWidth, y + mt + child.measuredHeight)
+            x += childWidth
+            rowHeight = maxOf(rowHeight, childHeight)
+            firstInRow = false
+        }
+    }
+}
+object LaghuMaterial {
+    fun dp(view: View, value: Float): Int =
+        (value.coerceAtLeast(0f) * view.resources.displayMetrics.density + 0.5f).toInt()
+    fun dpSigned(view: View, value: Float): Int =
+        (value * view.resources.displayMetrics.density).toInt()
+    private fun withAlpha(color: Int, alpha: Float): Int {
+        val a = (alpha.coerceIn(0f, 1f) * 255f).toInt()
+        return (a shl 24) or (color and 0x00FFFFFF)
+    }
+    private fun luminance(color: Int): Double {
+        fun lin(c: Int): Double {
+            val v = c / 255.0
+            return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(android.graphics.Color.red(color)) +
+            0.7152 * lin(android.graphics.Color.green(color)) +
+            0.0722 * lin(android.graphics.Color.blue(color))
+    }
+    private fun lighten(color: Int, amount: Float): Int {
+        fun mix(c: Int): Int = (c + (255 - c) * amount).toInt().coerceIn(0, 255)
+        return android.graphics.Color.argb(
+            android.graphics.Color.alpha(color),
+            mix(android.graphics.Color.red(color)),
+            mix(android.graphics.Color.green(color)),
+            mix(android.graphics.Color.blue(color)))
+    }
+    fun apply(
+        view: View, drawable: LaghuMaterialDrawable, surface: Int,
+        radiusDp: Float, elevationDp: Float, shadowColor: Int, shadowAlpha: Float,
+        shadowDxDp: Float, shadowDyDp: Float, shadowSoftness: Float,
+        shadowDirection: String, topEdgeColor: Int, topEdgeWidthDp: Float,
+        borderColor: Int, borderWidthDp: Float
+    ) {
+        val density = view.resources.displayMetrics.density
+        val radius = radiusDp.coerceAtLeast(0f)
+        val elevation = elevationDp.coerceAtLeast(0f)
+        val softness = shadowSoftness.coerceIn(0f, 1f)
+        drawable.surface = surface
+        drawable.radiusPx = radius * density
+        drawable.border = borderColor
+        drawable.borderPx = borderWidthDp.coerceAtLeast(0f) * density
+        // Dark elevation is never colour-only: an elevated surface
+        // with no explicit top edge gets a derived lighter edge.
+        drawable.topEdge = when {
+            topEdgeColor != 0 -> topEdgeColor
+            elevation > 0f && android.graphics.Color.alpha(surface) > 0 ->
+                lighten(surface, if (luminance(surface) < 0.35) 0.30f else 0.55f)
+            else -> 0
+        }
+        drawable.topEdgePx = when {
+            topEdgeWidthDp > 0f -> topEdgeWidthDp * density
+            drawable.topEdge != 0 -> density
+            else -> 0f
+        }
+        if (view.background !== drawable) view.background = drawable
+        drawable.invalidateSelf()
+        view.clipToOutline = false
+        if (view is android.widget.Button) view.stateListAnimator = null
+        val directionDistance = elevation * 0.38f
+        var dx = shadowDxDp
+        var dy = shadowDyDp
+        if (dx == 0f && dy == 0f) {
+            when (shadowDirection) {
+                "down" -> dy = directionDistance
+                "downRight" -> { dx = directionDistance * 0.72f; dy = directionDistance }
+                "downLeft" -> { dx = -directionDistance * 0.72f; dy = directionDistance }
+                "right" -> dx = directionDistance
+                "left" -> dx = -directionDistance
+                "up" -> dy = -directionDistance
+                "upRight" -> { dx = directionDistance * 0.72f; dy = -directionDistance }
+                "upLeft" -> { dx = -directionDistance * 0.72f; dy = -directionDistance }
+            }
+        }
+        view.outlineProvider = LaghuMaterialOutline(
+            radius * density, (dx * density).toInt(), (dy * density).toInt())
+        view.elevation = elevation * (0.78f + 0.44f * softness) * density
+        if (Build.VERSION.SDK_INT >= 28) {
+            val base = if (shadowColor == 0) android.graphics.Color.BLACK else shadowColor
+            val alpha = shadowAlpha.coerceIn(0f, 1f)
+            // Softness shifts weight from the harder spot shadow
+            // to the diffuse ambient shadow. Android still owns
+            // the final blur and theme shadow alphas.
+            view.outlineAmbientShadowColor = withAlpha(base, alpha * (0.30f + 0.70f * softness))
+            view.outlineSpotShadowColor = withAlpha(base, alpha * (1f - 0.58f * softness))
+        }
+    }
+    fun gap(layout: LinearLayout, gapDp: Float, vertical: Boolean) {
+        val px = dp(layout, gapDp)
+        if (px <= 0) {
+            layout.showDividers = LinearLayout.SHOW_DIVIDER_NONE
+            layout.dividerDrawable = null
+            return
+        }
+        val divider = android.graphics.drawable.GradientDrawable()
+        divider.setColor(0)
+        if (vertical) divider.setSize(1, px) else divider.setSize(px, 1)
+        layout.dividerDrawable = divider
+        layout.dividerPadding = 0
+        layout.showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+    }
+    private fun stateList(checked: Int, unchecked: Int): android.content.res.ColorStateList {
+        val disabled = withAlpha(unchecked, 0.45f)
+        return android.content.res.ColorStateList(
+            arrayOf(
+                intArrayOf(android.R.attr.state_checked),
+                intArrayOf(-android.R.attr.state_enabled),
+                intArrayOf()
+            ),
+            intArrayOf(checked, disabled, unchecked))
+    }
+    fun switchColors(
+        view: android.widget.Switch,
+        thumbColor: Int, checkedThumbColor: Int,
+        trackColor: Int, checkedTrackColor: Int
+    ) {
+        view.thumbTintList = stateList(checkedThumbColor, thumbColor)
+        view.trackTintList = stateList(checkedTrackColor, trackColor)
+    }
+    fun window(activity: Activity, root: View?, color: Int, mode: String) {
+        activity.window.decorView.setBackgroundColor(color)
+        root?.setBackgroundColor(color)
+        activity.window.statusBarColor = color
+        activity.window.navigationBarColor = color
+        val lum = luminance(color)
+        val blackContrast = (lum + 0.05) / 0.05
+        val whiteContrast = 1.05 / (lum + 0.05)
+        val darkIcons = when (mode) {
+            "dark" -> true
+            "light" -> false
+            else -> blackContrast >= whiteContrast
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            activity.window.insetsController?.setSystemBarsAppearance(if (darkIcons) mask else 0, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = activity.window.decorView.systemUiVisibility
+            @Suppress("DEPRECATION")
+            val lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            flags = if (darkIcons) flags or lightFlags else flags and lightFlags.inv()
+            @Suppress("DEPRECATION")
+            activity.window.decorView.systemUiVisibility = flags
+        }
+    }
+}
+"##;
+
+pub(crate) struct KGen<'a> { pub(crate) gen: &'a Gen<'a>, pub(crate) counter: usize, pub(crate) event_idx: usize, pub(crate) canvas_idx: usize, pub(crate) row_action_idx: usize, pub(crate) parent_stack: Vec<String> }
 impl<'a> KGen<'a> {
     pub(crate) fn fresh(&mut self) -> String { self.counter += 1; format!("v{}", self.counter) }
     pub(crate) fn arg_str(&self, node: &UiNode, name: &str) -> Option<String> {
@@ -125,9 +444,158 @@ impl<'a> KGen<'a> {
             Expr::Int(n) => Some(*n), Expr::Dp(v) => Some(*v as i64), _ => None,
         })
     }
-    /// Apply color/background/radius/elevation/visible/hideWhenEmpty
-    /// to a generated view, with retained updaters for dynamic
-    /// values. `text_color` false for containers (no setTextColor).
+    pub(crate) fn has_arg(&self, node: &UiNode, name: &str) -> bool {
+        node.args.iter().any(|a| a.name.as_deref() == Some(name))
+    }
+    /// Numeric token expression (0.31.0 generic update): radius,
+    /// elevation, gaps and padding accept literals, Int/F64 state
+    /// fields, numeric functions of state, and arithmetic over
+    /// them. The checker rejects non-numeric shapes (E4012).
+    pub(crate) fn num_expr(&self, node: &UiNode, name: &str, default: f64) -> String {
+        match node.args.iter().find(|a| a.name.as_deref() == Some(name)) {
+            Some(a) => format!("(({}) as Number).toFloat()", kotlin_expr(self.gen, &a.expr)),
+            None => format!("{}f", default),
+        }
+    }
+    pub(crate) fn num_expr_first(&self, node: &UiNode, names: &[&str], default: f64) -> String {
+        for name in names {
+            if self.has_arg(node, name) { return self.num_expr(node, name, default); }
+        }
+        format!("{}f", default)
+    }
+    pub(crate) fn has_material_args(&self, node: &UiNode) -> bool {
+        ["radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+         "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth",
+         "borderColor", "borderWidth"].iter().any(|name| self.has_arg(node, name))
+    }
+    /// One LaghuMaterial.apply call for a view/drawable pair.
+    /// `surface` is a Kotlin colour expression; absent optional
+    /// colours pass 0, which the helper reads as derived/default.
+    pub(crate) fn material_call(&self, node: &UiNode, v: &str, drawable: &str,
+                                 surface: &str, radius_default: f64,
+                                 elevation_default: f64) -> String {
+        self.material_call_elevation(node, v, drawable, surface, radius_default,
+            &self.num_expr(node, "elevation", elevation_default))
+    }
+    pub(crate) fn material_call_elevation(&self, node: &UiNode, v: &str, drawable: &str,
+                                 surface: &str, radius_default: f64,
+                                 elevation_expr: &str) -> String {
+        let direction = self.arg_str(node, "shadowDirection").unwrap_or_else(|| "down".into());
+        format!(
+            "LaghuMaterial.apply({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \"{}\", {}, {}, {}, {})",
+            v, drawable, surface,
+            self.num_expr(node, "radius", radius_default),
+            elevation_expr,
+            self.color_expr(node, "shadowColor").unwrap_or_else(|| "0".into()),
+            self.num_expr(node, "shadowAlpha", 0.32),
+            self.num_expr(node, "shadowDx", 0.0),
+            self.num_expr(node, "shadowDy", 0.0),
+            self.num_expr(node, "shadowSoftness", 0.5),
+            c_escape(&direction),
+            self.color_expr(node, "topEdgeColor").unwrap_or_else(|| "0".into()),
+            self.num_expr(node, "topEdgeWidth", 0.0),
+            self.color_expr(node, "borderColor").unwrap_or_else(|| "0".into()),
+            self.num_expr(node, "borderWidth", 0.0))
+    }
+    /// Create a persistent material drawable for `v` and keep it
+    /// current from token expressions. Used directly by controls
+    /// whose surface colour is computed (chip/segmented/progress).
+    pub(crate) fn apply_material_surface(&mut self, node: &UiNode, v: &str, surface: &str,
+                                          radius_default: f64, elevation_default: f64,
+                                          out: &mut String, indent: &str) -> String {
+        let drawable = self.fresh();
+        let _ = writeln!(out, "{}val {} = LaghuMaterialDrawable()", indent, drawable);
+        let call = self.material_call(node, v, &drawable, surface, radius_default, elevation_default);
+        let _ = writeln!(out, "{}{}", indent, call);
+        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, call);
+        drawable
+    }
+    /// Directional padding from the spacing scale. Defaults are
+    /// (start, top, end, bottom) in dp and only apply when the
+    /// primitive declares a padding argument.
+    pub(crate) fn apply_padding(&mut self, node: &UiNode, v: &str, defaults: (f64, f64, f64, f64),
+                                 out: &mut String, indent: &str) {
+        if !["padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop", "paddingBottom"]
+            .iter().any(|name| self.has_arg(node, name)) { return; }
+        let start = self.num_expr_first(node, &["paddingStart", "paddingX", "padding"], defaults.0);
+        let top = self.num_expr_first(node, &["paddingTop", "paddingY", "padding"], defaults.1);
+        let end = self.num_expr_first(node, &["paddingEnd", "paddingX", "padding"], defaults.2);
+        let bottom = self.num_expr_first(node, &["paddingBottom", "paddingY", "padding"], defaults.3);
+        let stmt = format!("{}.setPaddingRelative(LaghuMaterial.dp({}, {}), LaghuMaterial.dp({}, {}), LaghuMaterial.dp({}, {}), LaghuMaterial.dp({}, {}))",
+            v, v, start, v, top, v, end, v, bottom);
+        let _ = writeln!(out, "{}{}", indent, stmt);
+        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, stmt);
+    }
+    /// Stack gap for a LinearLayout. `vertical` selects rowGap,
+    /// otherwise columnGap; plain `gap` works for both.
+    pub(crate) fn apply_gap(&mut self, node: &UiNode, v: &str, vertical: bool, default: f64,
+                             out: &mut String, indent: &str) {
+        let names: &[&str] = if vertical { &["rowGap", "gap"] } else { &["columnGap", "gap"] };
+        if default <= 0.0 && !names.iter().any(|name| self.has_arg(node, name)) { return; }
+        let gap = self.num_expr_first(node, names, default);
+        let stmt = format!("LaghuMaterial.gap({}, {}, {})", v, gap, vertical);
+        let _ = writeln!(out, "{}{}", indent, stmt);
+        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, stmt);
+    }
+    pub(crate) fn apply_no_clip(&self, v: &str, out: &mut String, indent: &str) {
+        let _ = writeln!(out, "{}{}.clipChildren = false; {}.clipToPadding = false", indent, v, v);
+    }
+    /// Child layout after addView: `weight` in a row/column and
+    /// `align = "start|center|end|fill"` / `tag = true` wrap-width
+    /// placement. This is what lets a title push a Settings button
+    /// to the far edge instead of crowding it.
+    pub(crate) fn apply_child_layout(&mut self, node: &UiNode, v: &str, out: &mut String, indent: &str) {
+        let tag = matches!(node.args.iter().find(|a| a.name.as_deref() == Some("tag")).map(|a| &a.expr),
+            Some(Expr::Bool(true)));
+        let align = self.arg_str(node, "align");
+        if !self.has_arg(node, "weight") && !tag && align.is_none() { return; }
+        let parent = self.parent_stack.last().map(|s| s.as_str()).unwrap_or("");
+        let weight = self.num_expr(node, "weight", 0.0);
+        let gravity = match align.as_deref() {
+            Some("center") => "android.view.Gravity.CENTER",
+            Some("end") => "android.view.Gravity.END",
+            Some("fill") => "android.view.Gravity.FILL",
+            _ => "android.view.Gravity.START",
+        };
+        if self.has_arg(node, "weight") && parent == "row" {
+            let _ = writeln!(out, "{}{}.layoutParams = LinearLayout.LayoutParams(0, -2, {}).apply {{ gravity = {} }}",
+                indent, v, weight, gravity);
+        } else if self.has_arg(node, "weight") && parent == "column" {
+            let _ = writeln!(out, "{}{}.layoutParams = LinearLayout.LayoutParams(-1, 0, {}).apply {{ gravity = {} }}",
+                indent, v, weight, gravity);
+        } else {
+            let width = if align.as_deref() == Some("fill") { -1 } else { -2 };
+            let _ = writeln!(out, "{}{}.layoutParams = LinearLayout.LayoutParams({}, -2).apply {{ gravity = {} }}",
+                indent, v, width, gravity);
+        }
+    }
+    /// Switch token colours: thumb/track in checked and
+    /// unchecked states. Explicit arguments win; selected* and
+    /// color/background are fallbacks so a skinned switch never
+    /// falls back to the platform teal.
+    pub(crate) fn apply_switch_colors(&mut self, node: &UiNode, v: &str, out: &mut String, indent: &str) {
+        let thumb = self.color_expr(node, "thumbColor")
+            .or_else(|| self.color_expr(node, "background"))
+            .unwrap_or_else(|| "0xFFFFFFFF.toInt()".into());
+        let checked_thumb = self.color_expr(node, "checkedThumbColor")
+            .or_else(|| self.color_expr(node, "selectedColor"))
+            .unwrap_or_else(|| "0xFFFFFFFF.toInt()".into());
+        let track = self.color_expr(node, "trackColor")
+            .or_else(|| self.color_expr(node, "background"))
+            .unwrap_or_else(|| "0xFF9E9E9E.toInt()".into());
+        let checked_track = self.color_expr(node, "checkedTrackColor")
+            .or_else(|| self.color_expr(node, "selectedBackground"))
+            .or_else(|| self.color_expr(node, "color"))
+            .or_else(|| self.color_expr(node, "background"))
+            .unwrap_or_else(|| "0xFF22356E.toInt()".into());
+        let stmt = format!("LaghuMaterial.switchColors({}, {}, {}, {}, {})",
+            v, thumb, checked_thumb, track, checked_track);
+        let _ = writeln!(out, "{}{}", indent, stmt);
+        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, stmt);
+    }
+    /// Apply colour, material surface, window contract and
+    /// visibility to a generated view, with retained updaters for
+    /// dynamic token values. `text_color` false for containers.
     pub(crate) fn apply_style(&mut self, node: &UiNode, v: &str, out: &mut String, indent: &str, text_color: bool) {
         if text_color {
             if let Some(c) = self.color_expr(node, "color") {
@@ -136,27 +604,20 @@ impl<'a> KGen<'a> {
             }
         }
         let bg = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg"));
-        if let Some(c) = bg {
-            if let Some(r) = self.arg_int(node, "radius") {
-                let bv = self.fresh();
-                let _ = writeln!(out, "{}val {} = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}",
-                    indent, bv, r, c);
-                let _ = writeln!(out, "{}{}.background = {}", indent, v, bv);
-                let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setColor({}) }}", indent, bv, c);
-            } else {
-                let _ = writeln!(out, "{}{}.setBackgroundColor({})", indent, v, c);
-                let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setBackgroundColor({}) }}", indent, v, c);
-            }
+        if bg.is_some() || self.has_material_args(node) {
+            let surface = bg.unwrap_or_else(|| "0".into());
+            self.apply_material_surface(node, v, &surface, 0.0, 0.0, out, indent);
         }
-        // Window background (0.31.0): token colour for the
-        // activity window + root, so a themed screen has no
-        // unthemed margins. Declared once on the screen column.
+        // Window background + status-bar icon contrast contract:
+        // windowBackground paints decor/root and both system bars;
+        // icons are dark on a light bar and light on a dark bar,
+        // chosen by measured contrast unless statusBarIcons pins
+        // "dark" or "light" (the checker proves literal pins).
         if let Some(c) = self.color_expr(node, "windowBackground") {
-            let _ = writeln!(out, "{}window.decorView.setBackgroundColor({}); rootView?.setBackgroundColor({})", indent, c, c);
-            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; window.decorView.setBackgroundColor({}); rootView?.setBackgroundColor({}) }}", indent, c, c);
-        }
-        if let Some(e) = self.arg_int(node, "elevation") {
-            let _ = writeln!(out, "{}{}.elevation = dp({}).toFloat()", indent, v, e);
+            let mode = self.arg_str(node, "statusBarIcons").unwrap_or_else(|| "auto".into());
+            let stmt = format!("LaghuMaterial.window(this, rootView, {}, \"{}\")", c, c_escape(&mode));
+            let _ = writeln!(out, "{}{}", indent, stmt);
+            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, stmt);
         }
         if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("visible")) {
             let e = kotlin_expr(self.gen, &a.expr);
@@ -237,12 +698,38 @@ impl<'a> KGen<'a> {
                 "column" | "row" => {
                     let orient = if node.kind == "column" { "VERTICAL" } else { "HORIZONTAL" };
                     let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.{} }}", indent, v, orient);
-                    if let Some(p) = self.arg_int(node, "padding") {
-                        let _ = writeln!(out, "{}{}.setPadding(dp({}), dp({}), dp({}), dp({}))", indent, v, p, p, p, p);
-                    }
+                    self.apply_no_clip(&v, out, indent);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    self.apply_gap(node, &v, node.kind == "column", 0.0, out, indent);
                     self.apply_style(node, &v, out, indent, false);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
+                    self.parent_stack.push(node.kind.clone());
                     self.ui(&node.children, &v, out, indent);
+                    self.parent_stack.pop();
+                }
+                "flow" => {
+                    // Wrapping flow (0.31.0 generic update): chips
+                    // and other compact controls wrap with real
+                    // horizontal/vertical gaps instead of touching
+                    // or clipping each other's shadows.
+                    let _ = writeln!(out, "{}val {} = LaghuFlowLayout(this)", indent, v);
+                    if let Some(label) = self.arg_str(node, "label") {
+                        let _ = writeln!(out, "{}{}.contentDescription = \"{}\"", indent, v, c_escape(&label));
+                    }
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    let gap_x = self.num_expr_first(node, &["columnGap", "gap"], 8.0);
+                    let gap_y = self.num_expr_first(node, &["rowGap", "gap"], 8.0);
+                    let stmt = format!("{}.setGaps(LaghuMaterial.dp({}, {}), LaghuMaterial.dp({}, {}))", v, v, gap_x, v, gap_y);
+                    let _ = writeln!(out, "{}{}", indent, stmt);
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, stmt);
+                    self.apply_style(node, &v, out, indent, false);
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
+                    self.parent_stack.push(node.kind.clone());
+                    self.ui(&node.children, &v, out, indent);
+                    self.parent_stack.pop();
                 }
                 "text" => {
                     let expr = node.args.first().map(|a| kotlin_expr(self.gen, &a.expr)).unwrap_or_else(|| "\"\"".into());
@@ -261,6 +748,12 @@ impl<'a> KGen<'a> {
                     }
                     self.apply_font(node, &v, out, indent);
                     self.apply_style(node, &v, out, indent, true);
+                    self.apply_padding(node, &v, (16.0, 8.0, 16.0, 8.0), out, indent);
+                    if self.has_arg(node, "size") {
+                        let size_expr = self.num_expr(node, "size", size);
+                        let _ = writeln!(out, "{}{}.textSize = {}", indent, v, size_expr);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.textSize = {} }}", indent, v, size_expr);
+                    }
                     if matches!(node.args.iter().find(|a| a.name.as_deref() == Some("bold")).map(|a| &a.expr), Some(Expr::Bool(true))) {
                         let _ = writeln!(out, "{}{}.setTypeface({}.typeface, android.graphics.Typeface.BOLD)", indent, v, v);
                     }
@@ -282,6 +775,7 @@ impl<'a> KGen<'a> {
                     }
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                     // Retained diff (0.7.0): updater touches this view
                     // only when its bound value actually changed.
                     let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = {}.toString(); if ({}.text.toString() != nv) {{ {}.text = nv; {}.invalidate(); viewUpdates++ }} }}",
@@ -303,10 +797,12 @@ impl<'a> KGen<'a> {
                     }
                     self.apply_font(node, &v, out, indent);
                     self.apply_style(node, &v, out, indent, true);
+                    self.apply_padding(node, &v, (16.0, 8.0, 16.0, 8.0), out, indent);
                     self.apply_a11y(node, &v, out, indent);
                     let hap = self.haptic_stmt(node, &v);
                     let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeEvent{}(); afterEvent() }}", indent, v, hap, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "switch" => {
                     let label = match arg("label").map(|a| &a.expr) {
@@ -328,10 +824,13 @@ impl<'a> KGen<'a> {
                     }
                     self.apply_font(node, &v, out, indent);
                     self.apply_style(node, &v, out, indent, true);
+                    self.apply_switch_colors(node, &v, out, indent);
+                    self.apply_padding(node, &v, (16.0, 8.0, 16.0, 8.0), out, indent);
                     self.apply_a11y(node, &v, out, indent);
                     let hap = self.haptic_stmt(node, &v);
                     let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeEvent{}(); afterEvent() }}", indent, v, hap, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "slider" => {
                     // Slider (seam 0.1): SeekBar 0..1000 bound to an
@@ -365,6 +864,14 @@ impl<'a> KGen<'a> {
                         indent, sv, c_escape(&label));
                     let _ = writeln!(out, "{}{}.addView({})", indent, v, sv);
                     let _ = writeln!(out, "{}var {} = false", indent, dv);
+                    self.apply_no_clip(&v, out, indent);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    self.apply_gap(node, &v, true, 0.0, out, indent);
+                    self.apply_style(node, &v, out, indent, false);
+                    if let Some(c) = self.color_expr(node, "color") {
+                        let _ = writeln!(out, "{}{}.setTextColor({})", indent, tv, c);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setTextColor({}) }}", indent, tv, c);
+                    }
                     self.apply_a11y(node, &sv, out, indent);
                     if let Some(field) = &bind_field {
                         let cap = cap_first(field);
@@ -380,6 +887,7 @@ impl<'a> KGen<'a> {
                             indent, dv, cap, mn, mx - mn, sv, sv);
                     }
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "segmented" => {
                     // Segmented control (0.31.0): pipe-separated
@@ -396,7 +904,7 @@ impl<'a> KGen<'a> {
                     };
                     let idx = self.event_idx; self.event_idx += 1;
                     let ov = self.fresh();
-                    let radius = self.arg_int(node, "radius").unwrap_or(12);
+                    let odv = self.fresh();
                     let sel_bg = self.color_expr(node, "selectedBackground")
                         .unwrap_or_else(|| "0xFF22356E.toInt()".into());
                     let sel_fg = self.color_expr(node, "selectedColor")
@@ -408,12 +916,13 @@ impl<'a> KGen<'a> {
                         .unwrap_or_else(|| "0xFF1C2438.toInt()".into());
                     let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.HORIZONTAL; contentDescription = \"{}\"; setPadding(dp(4), dp(4), dp(4), dp(4)) }}",
                         indent, v, c_escape(&label));
-                    // Track background/radius via apply_style on the
-                    // container would fight the option colours, so
-                    // the track uses background only when no
-                    // selectedBackground token pair is declared.
+                    self.apply_no_clip(&v, out, indent);
+                    self.apply_padding(node, &v, (4.0, 4.0, 4.0, 4.0), out, indent);
+                    self.apply_gap(node, &v, false, 4.0, out, indent);
+                    // Track material: background/radius/elevation/
+                    // shadow/top-edge tokens on the container.
                     self.apply_style(node, &v, out, indent, false);
-                    let _ = writeln!(out, "{}val {} = mutableListOf<Button>()", indent, ov);
+                    let _ = writeln!(out, "{}val {} = mutableListOf<Button>(); val {} = mutableListOf<LaghuMaterialDrawable>()", indent, ov, odv);
                     let hap = self.haptic_stmt(node, &v);
                     for (i, opt) in options.iter().enumerate() {
                         let bv = self.fresh();
@@ -425,19 +934,27 @@ impl<'a> KGen<'a> {
                             let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeSet{}({}L); nativeEvent{}(); afterEvent() }}",
                                 indent, bv, hap, cap, i, idx);
                         }
+                        let dv = self.fresh();
+                        let _ = writeln!(out, "{}val {} = LaghuMaterialDrawable(); {}.add({})", indent, dv, odv, dv);
                         let _ = writeln!(out, "{}{}.add({}); {}.addView({}, LinearLayout.LayoutParams(0, -2, 1f))",
                             indent, ov, bv, v, bv);
                     }
                     if let Some(field) = &bind_field {
                         let cap = cap_first(field);
-                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val sel = nativeGet{}().toInt(); for ((i, b) in {}.withIndex()) {{ val on = i == sel; b.isSelected = on; b.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; b.setTextColor(if (on) {} else {}) }} }}",
-                            indent, cap, ov, radius, sel_bg, bg, sel_fg, fg);
-                        // Initial paint before first refresh diff.
-                        let _ = writeln!(out, "run {{ val sel = nativeGet{}().toInt(); for ((i, b) in {}.withIndex()) {{ val on = i == sel; b.isSelected = on; b.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; b.setTextColor(if (on) {} else {}) }} }}",
-                            cap, ov, radius, sel_bg, bg, sel_fg, fg);
+                        let surface = format!("if (on) {} else {}", sel_bg, bg);
+                        let base_elevation = self.num_expr(node, "elevation", 0.0);
+                        let elevation_expr = if self.has_arg(node, "selectedElevation") {
+                            format!("if (on) {} else {}", self.num_expr(node, "selectedElevation", 0.0), base_elevation)
+                        } else { base_elevation };
+                        let call = self.material_call_elevation(node, "b", "d", &surface, 12.0, &elevation_expr);
+                        let paint = format!("val sel = nativeGet{}().toInt(); for ((i, b) in {}.withIndex()) {{ val on = i == sel; val d = {}[i]; b.isSelected = on; {}; b.setTextColor(if (on) {} else {}) }}",
+                            cap, ov, odv, call, sel_fg, fg);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, paint);
+                        let _ = writeln!(out, "run {{ {} }}", paint);
                     }
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "chip" => {
                     // Chip (0.31.0): a toggle-shaped button. Selected
@@ -455,28 +972,43 @@ impl<'a> KGen<'a> {
                         .unwrap_or_else(|| "0x00000000".into());
                     let fg = self.color_expr(node, "color")
                         .unwrap_or_else(|| "0xFF1C2438.toInt()".into());
-                    let radius = self.arg_int(node, "radius").unwrap_or(24);
                     let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = {}; contentDescription = {}; minHeight = dp(48); isAllCaps = false; isFocusable = true; setPadding(dp(16), dp(8), dp(16), dp(8)) }}",
                         indent, v, label_expr, label_expr);
                     self.apply_font(node, &v, out, indent);
-                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val on = {}; {}.isSelected = on; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; {}.setTextColor(if (on) {} else {}); {} }}",
-                        indent, sel_expr, v, v, radius, sel_bg, bg, v, sel_fg, fg,
+                    let drawable = self.fresh();
+                    let _ = writeln!(out, "{}val {} = LaghuMaterialDrawable()", indent, drawable);
+                    let surface = format!("if (on) {} else {}", sel_bg, bg);
+                    // elevation is the base lift; selectedElevation
+                    // overrides it for the selected chip only, and
+                    // goes through material apply so the shadow
+                    // outline and top edge follow the lift.
+                    let base_elevation = self.num_expr(node, "elevation", 0.0);
+                    let elevation_expr = if self.has_arg(node, "selectedElevation") {
+                        format!("if (on) {} else {}", self.num_expr(node, "selectedElevation", 0.0), base_elevation)
+                    } else { base_elevation };
+                    let call = self.material_call_elevation(node, &v, &drawable, &surface, 24.0, &elevation_expr);
+                    let paint = format!("val on = {}; {}.isSelected = on; {}; {}.setTextColor(if (on) {} else {})",
+                        sel_expr, v, call, v, sel_fg, fg);
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}; {} }}", indent, paint,
                         if label_dynamic { format!("val nv = {}; if ({}.text.toString() != nv) {{ {}.text = nv; {}.contentDescription = nv }}", label_expr, v, v, v) } else { String::new() });
-                    let _ = writeln!(out, "run {{ val on = {}; {}.isSelected = on; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; {}.setTextColor(if (on) {} else {}) }}",
-                        sel_expr, v, v, radius, sel_bg, bg, v, sel_fg, fg);
-                    if let Some(e) = self.arg_int(node, "elevation") {
-                        let _ = writeln!(out, "{}{}.elevation = dp({}).toFloat()", indent, v, e);
-                    }
+                    let _ = writeln!(out, "run {{ {} }}", paint);
+                    self.apply_padding(node, &v, (16.0, 8.0, 16.0, 8.0), out, indent);
                     // visible/hideWhenEmpty without colour fight.
                     if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("visible")) {
                         let e = kotlin_expr(self.gen, &a.expr);
                         let _ = writeln!(out, "{}{}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE", indent, v, e);
                         let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE }}", indent, v, e);
                     }
+                    if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("hideWhenEmpty")) {
+                        let e = kotlin_expr(self.gen, &a.expr);
+                        let _ = writeln!(out, "{}{}.visibility = if ({}.toString().isEmpty()) android.view.View.GONE else android.view.View.VISIBLE", indent, v, e);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.visibility = if ({}.toString().isEmpty()) android.view.View.GONE else android.view.View.VISIBLE }}", indent, v, e);
+                    }
                     self.apply_a11y(node, &v, out, indent);
                     let hap = self.haptic_stmt(node, &v);
                     let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeEvent{}(); afterEvent() }}", indent, v, hap, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "stepper" => {
                     // Stepper (0.31.0): minus/value/plus bound to an
@@ -500,20 +1032,22 @@ impl<'a> KGen<'a> {
                     let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = \"+\"; contentDescription = \"Increase {}\"; minHeight = dp(48); minWidth = dp(56); isAllCaps = false }}",
                         indent, pv, c_escape(&label));
                     self.apply_font(node, &tv, out, indent);
+                    self.apply_no_clip(&v, out, indent);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    self.apply_gap(node, &v, false, 8.0, out, indent);
                     // Token colours: color = value ink,
                     // background = button fill, selectedColor =
-                    // button ink.
+                    // button ink. Material tokens shape the buttons.
                     if let Some(c) = self.color_expr(node, "color") {
                         let _ = writeln!(out, "{}{}.setTextColor({})", indent, tv, c);
                         let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setTextColor({}) }}", indent, tv, c);
                     }
-                    if let Some(c) = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg")) {
-                        let radius = self.arg_int(node, "radius").unwrap_or(12);
+                    {
+                        let surface = self.color_expr(node, "background")
+                            .or_else(|| self.color_expr(node, "bg"))
+                            .unwrap_or_else(|| "0".into());
                         for b in [&mv, &pv] {
-                            let _ = writeln!(out, "{}{}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}",
-                                indent, b, radius, c);
-                            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; ({}.background as? android.graphics.drawable.GradientDrawable)?.setColor({}) }}",
-                                indent, b, c);
+                            self.apply_material_surface(node, b, &surface, 12.0, 0.0, out, indent);
                         }
                     }
                     if let Some(c) = self.color_expr(node, "selectedColor") {
@@ -536,6 +1070,7 @@ impl<'a> KGen<'a> {
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.addView({}); {}.addView({}); {}.addView({})", indent, v, mv, v, tv, v, pv);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "progress" => {
                     // Progress (0.31.0): bar (default) or ring.
@@ -554,7 +1089,7 @@ impl<'a> KGen<'a> {
                         .unwrap_or_else(|| "0xFFD8C3A5.toInt()".into());
                     let style = self.arg_str(node, "style").unwrap_or_else(|| "bar".into());
                     if style == "ring" {
-                        let size = self.arg_int(node, "height").unwrap_or(72);
+                        let size_expr = self.num_expr(node, "height", 72.0);
                         let fv = self.fresh(); let tv2 = self.fresh(); let bv2 = self.fresh();
                         let _ = writeln!(out, "{}var {} = 0f; var {} = {}; var {} = {}",
                             indent, fv, tv2, track, bv2, fill);
@@ -564,25 +1099,34 @@ impl<'a> KGen<'a> {
                             indent, max_expr, fv, value_expr, tv2, track, bv2, fill, v);
                         let _ = writeln!(out, "run {{ val mx = ({}).toFloat().coerceAtLeast(1f); {} = (({}).toFloat() / mx).coerceIn(0f, 1f) }}",
                             max_expr, fv, value_expr);
+                        self.apply_material_surface(node, &v, "0", 36.0, 0.0, out, indent);
+                        self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
                         self.apply_a11y(node, &v, out, indent);
-                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(dp({}), dp({})))",
-                            indent, parent, v, size, size);
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(LaghuMaterial.dp({}, {}), LaghuMaterial.dp({}, {})))",
+                            indent, parent, v, v, size_expr, v, size_expr);
+                        self.apply_child_layout(node, &v, out, indent);
                     } else {
-                        let height = self.arg_int(node, "height").unwrap_or(10);
-                        let radius = self.arg_int(node, "radius").unwrap_or(5);
+                        let height_expr = self.num_expr(node, "height", 10.0);
                         let fv = self.fresh(); let sv = self.fresh();
                         let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.HORIZONTAL; contentDescription = \"{}\" }}",
                             indent, v, c_escape(&label));
+                        self.apply_no_clip(&v, out, indent);
+                        self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                        // Track is the container material; fill is
+                        // its own material surface over it.
+                        self.apply_material_surface(node, &v, &track, 5.0, 0.0, out, indent);
                         let _ = writeln!(out, "{}val {} = View(this)", indent, fv);
                         let _ = writeln!(out, "{}val {} = View(this)", indent, sv);
-                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(0, dp({}), 0f)); {}.addView({}, LinearLayout.LayoutParams(0, dp({}), 1f))",
-                            indent, v, fv, height, v, sv, height);
-                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val mx = ({}).toFloat().coerceAtLeast(1f); val frac = (({}).toFloat() / mx).coerceIn(0f, 1f); ({}.layoutParams as LinearLayout.LayoutParams).weight = frac; ({}.layoutParams as LinearLayout.LayoutParams).weight = 1f - frac; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}; {}.requestLayout() }}",
-                            indent, max_expr, value_expr, fv, sv, fv, radius, fill, v, radius, track, v);
-                        let _ = writeln!(out, "run {{ val mx = ({}).toFloat().coerceAtLeast(1f); val frac = (({}).toFloat() / mx).coerceIn(0f, 1f); ({}.layoutParams as LinearLayout.LayoutParams).weight = frac; ({}.layoutParams as LinearLayout.LayoutParams).weight = 1f - frac; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }} }}",
-                            max_expr, value_expr, fv, sv, fv, radius, fill, v, radius, track);
+                        self.apply_material_surface(node, &fv, &fill, 5.0, 0.0, out, indent);
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(0, LaghuMaterial.dp({}, {}), 0f)); {}.addView({}, LinearLayout.LayoutParams(0, LaghuMaterial.dp({}, {}), 1f))",
+                            indent, v, fv, fv, height_expr, v, sv, sv, height_expr);
+                        let weights = format!("val mx = ({}).toFloat().coerceAtLeast(1f); val frac = (({}).toFloat() / mx).coerceIn(0f, 1f); ({}.layoutParams as LinearLayout.LayoutParams).weight = frac; ({}.layoutParams as LinearLayout.LayoutParams).weight = 1f - frac; ({}.layoutParams as LinearLayout.LayoutParams).height = LaghuMaterial.dp({}, {}); ({}.layoutParams as LinearLayout.LayoutParams).height = LaghuMaterial.dp({}, {})",
+                            max_expr, value_expr, fv, sv, fv, fv, height_expr, sv, sv, height_expr);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}; {}.requestLayout() }}", indent, weights, v);
+                        let _ = writeln!(out, "run {{ {} }}", weights);
                         self.apply_a11y(node, &v, out, indent);
                         let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                        self.apply_child_layout(node, &v, out, indent);
                     }
                 }
                 "pad" => {
@@ -652,6 +1196,8 @@ impl<'a> KGen<'a> {
                     } else {
                         let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
                     }
+                    self.apply_style(node, &v, out, indent, false);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
                 }
                 "hostui" => {
                     // Host UI overlay (Channel 3L hybrid, Robert
@@ -680,6 +1226,8 @@ impl<'a> KGen<'a> {
                     } else {
                         let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(203)))", indent, parent, v);
                     }
+                    self.apply_style(node, &v, out, indent, false);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
                 }
                 "textfield" => {
                     let hint = match arg("hint").map(|a| &a.expr) {
@@ -697,9 +1245,13 @@ impl<'a> KGen<'a> {
                     // counts every textfield with a handler).
                     let change_idx = if node.handler.is_empty() { None } else { let i = self.event_idx; self.event_idx += 1; Some(i) };
                     let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL }}", indent, v);
+                    self.apply_no_clip(&v, out, indent);
+                    self.apply_gap(node, &v, true, 4.0, out, indent);
                     let _ = writeln!(out, "{}val {} = EditText(this).apply {{ hint = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true; setPadding(dp(16), dp(12), dp(16), dp(12)) }}",
                         indent, ev, c_escape(&hint), c_escape(&hint));
                     let _ = writeln!(out, "{}{}.addView({})", indent, v, ev);
+                    self.apply_font(node, &ev, out, indent);
+                    self.apply_padding(node, &ev, (16.0, 12.0, 16.0, 12.0), out, indent);
                     // Token style on the field itself.
                     if let Some(c) = self.color_expr(node, "color") {
                         let _ = writeln!(out, "{}{}.setTextColor({})", indent, ev, c);
@@ -709,13 +1261,13 @@ impl<'a> KGen<'a> {
                         let _ = writeln!(out, "{}{}.setHintTextColor({})", indent, ev, c);
                         let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setHintTextColor({}) }}", indent, ev, c);
                     }
-                    if let Some(c) = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg")) {
-                        let radius = self.arg_int(node, "radius").unwrap_or(12);
-                        let bv = self.fresh();
-                        let _ = writeln!(out, "{}val {} = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}",
-                            indent, bv, radius, c);
-                        let _ = writeln!(out, "{}{}.background = {}", indent, ev, bv);
-                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setColor({}) }}", indent, bv, c);
+                    {
+                        let surface = self.color_expr(node, "background")
+                            .or_else(|| self.color_expr(node, "bg"));
+                        if surface.is_some() || self.has_material_args(node) {
+                            self.apply_material_surface(node, &ev,
+                                surface.as_deref().unwrap_or("0"), 12.0, 0.0, out, indent);
+                        }
                     }
                     if let Some(err_arg) = node.args.iter().find(|a| a.name.as_deref() == Some("error")) {
                         let err_expr = format!("{}.toString()", kotlin_expr(self.gen, &err_arg.expr));
@@ -797,7 +1349,18 @@ impl<'a> KGen<'a> {
                         let _ = writeln!(out, "{}updaters.add {{ viewChecks++; if (!{}.hasFocus()) {{ val nv = nativeGet{}(); if ({}.text.toString() != nv) {{ {}.setText(nv); viewUpdates++ }} }} }}",
                             indent, v, cap, v, v);
                     }
+                    if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("visible")) {
+                        let e = kotlin_expr(self.gen, &a.expr);
+                        let _ = writeln!(out, "{}{}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE", indent, container_v, e);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE }}", indent, container_v, e);
+                    }
+                    if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("hideWhenEmpty")) {
+                        let e = kotlin_expr(self.gen, &a.expr);
+                        let _ = writeln!(out, "{}{}.visibility = if ({}.toString().isEmpty()) android.view.View.GONE else android.view.View.VISIBLE", indent, container_v, e);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.visibility = if ({}.toString().isEmpty()) android.view.View.GONE else android.view.View.VISIBLE }}", indent, container_v, e);
+                    }
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, container_v);
+                    self.apply_child_layout(node, &container_v, out, indent);
                 }
                 "imagePlaceholder" => {
                     // Labelled text slot; real image pipeline Phase 3.
@@ -805,9 +1368,13 @@ impl<'a> KGen<'a> {
                         Some(Expr::Str(s)) => s.clone(),
                         _ => "Image".into(),
                     };
-                    let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = \"[image: {}]\"; textSize = 14f; contentDescription = \"{}\"; setPadding(16, 8, 16, 8) }}",
+                    let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = \"[image: {}]\"; textSize = 14f; contentDescription = \"{}\"; setPadding(dp(16), dp(8), dp(16), dp(8)) }}",
                         indent, v, c_escape(&label), c_escape(&label));
+                    self.apply_style(node, &v, out, indent, true);
+                    self.apply_padding(node, &v, (16.0, 8.0, 16.0, 8.0), out, indent);
+                    self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "cover" => {
                     // Detail cover (0.20.0): async decode, placeholder
@@ -822,7 +1389,12 @@ impl<'a> KGen<'a> {
                     let _ = writeln!(out, "{}var {}Uri = \"\"", indent, v);
                     let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val u = {}; if (u != {}Uri) {{ {}Uri = u; if (u.isEmpty()) {{ {}.setImageBitmap(null); {}.contentDescription = \"Cover art placeholder — no adjacent image\" }} else {{ LaghuListAdapter.coverDetailLoads++; LaghuListAdapter.loadCoverAsync({}, u) }}; viewUpdates++ }} }}",
                         indent, uri_expr, v, v, v, v, v);
-                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(240)))", indent, parent, v);
+                    self.apply_style(node, &v, out, indent, false);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    self.apply_a11y(node, &v, out, indent);
+                    let height_expr = self.num_expr(node, "height", 240.0);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, LaghuMaterial.dp({}, {})))", indent, parent, v, v, height_expr);
+                    self.apply_child_layout(node, &v, out, indent);
                 }
                 "list" => {
                     // Virtualized list (0.7.0): framework ListView with a
@@ -835,10 +1407,7 @@ impl<'a> KGen<'a> {
                         _ => String::new(),
                     };
                     let cap = cap_first(&field);
-                    let height = match arg("height").map(|a| &a.expr) {
-                        Some(Expr::Int(n)) => *n,
-                        _ => 360,
-                    };
+                    let height_expr = self.num_expr(node, "height", 360.0);
                     let av = self.fresh();
                     let sv = self.fresh();
                     let grid = matches!(arg("grid").map(|a| &a.expr), Some(Expr::Bool(true)));
@@ -871,10 +1440,10 @@ impl<'a> KGen<'a> {
                         // GridView whose column count follows width
                         // (compact 1-2 cols, expanded 3+); same recycled
                         // adapter and row binding as the list.
-                        let _ = writeln!(out, "{}val {} = GridView(this).apply {{ adapter = {}; contentDescription = \"{} grid\"; isScrollingCacheEnabled = false; cacheColorHint = 0; numColumns = when {{ resources.configuration.screenWidthDp < 600 -> 2; resources.configuration.screenWidthDp < 840 -> 3; resources.configuration.screenWidthDp < 1280 -> 4; else -> 6 }}; isFocusable = true; selector = android.graphics.drawable.ColorDrawable(__SELECTOR__); horizontalSpacing = dp(8); verticalSpacing = dp(8) }}",
+                        let _ = writeln!(out, "{}val {} = GridView(this).apply {{ adapter = {}; contentDescription = \"{} grid\"; isScrollingCacheEnabled = false; cacheColorHint = 0; numColumns = when {{ resources.configuration.screenWidthDp < 600 -> 2; resources.configuration.screenWidthDp < 840 -> 3; resources.configuration.screenWidthDp < 1280 -> 4; else -> 6 }}; isFocusable = true; selector = android.graphics.drawable.ColorDrawable(__SELECTOR__); horizontalSpacing = dp(8); verticalSpacing = dp(8); isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false; isScrollbarFadingEnabled = false; clipChildren = false; clipToPadding = false }}",
                             indent, v, av, c_escape(&field));
                     } else {
-                        let _ = writeln!(out, "{}val {} = ListView(this).apply {{ adapter = {}; contentDescription = \"{} list\"; isScrollingCacheEnabled = false; isFastScrollEnabled = false; cacheColorHint = 0; isFocusable = true; selector = android.graphics.drawable.ColorDrawable(__SELECTOR__) }}",
+                        let _ = writeln!(out, "{}val {} = ListView(this).apply {{ adapter = {}; contentDescription = \"{} list\"; isScrollingCacheEnabled = false; isFastScrollEnabled = false; cacheColorHint = 0; isFocusable = true; selector = android.graphics.drawable.ColorDrawable(__SELECTOR__); isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false; isScrollbarFadingEnabled = false; clipChildren = false; clipToPadding = false }}",
                             indent, v, av, c_escape(&field));
                     }
                     if let Some(sel) = &select_field {
@@ -886,13 +1455,40 @@ impl<'a> KGen<'a> {
                     if let Some(lbl) = self.arg_str(node, "label") {
                         let _ = writeln!(out, "{}{}.contentDescription = \"{}\"", indent, v, c_escape(&lbl));
                     }
-                    // Token background + divider (0.31.0).
-                    if let Some(c) = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg")) {
-                        let _ = writeln!(out, "{}{}.setBackgroundColor({}); {}.divider = android.graphics.drawable.ColorDrawable({}); {}.dividerHeight = dp(6)",
-                            indent, v, c, v, c, v);
-                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setBackgroundColor({}); {}.divider = android.graphics.drawable.ColorDrawable({}) }}",
-                            indent, v, c, v, c);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    // Token background/material + row gap. The
+                    // divider is transparent spacing, never a
+                    // visible rule unless the app paints the list
+                    // background and leaves the legacy 6dp gap.
+                    {
+                        let surface = self.color_expr(node, "background")
+                            .or_else(|| self.color_expr(node, "bg"));
+                        if surface.is_some() || self.has_material_args(node) {
+                            self.apply_material_surface(node, &v,
+                                surface.as_deref().unwrap_or("0"), 0.0, 0.0, out, indent);
+                        }
+                        let divider_color = surface.clone().unwrap_or_else(|| "0".into());
+                        let row_gap = self.num_expr_first(node, &["rowGap", "gap", "dividerHeight"],
+                            if surface.is_some() { 6.0 } else { 0.0 });
+                        if grid {
+                            let column_gap = self.num_expr_first(node, &["columnGap", "gap"], 8.0);
+                            let stmt = format!("{}.horizontalSpacing = LaghuMaterial.dp({}, {}); {}.verticalSpacing = LaghuMaterial.dp({}, {})",
+                                v, v, column_gap, v, v, row_gap);
+                            let _ = writeln!(out, "{}{}", indent, stmt);
+                            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, stmt);
+                        } else {
+                            let stmt = format!("{}.divider = android.graphics.drawable.ColorDrawable({}); {}.dividerHeight = LaghuMaterial.dp({}, {})",
+                                v, divider_color, v, v, row_gap);
+                            let _ = writeln!(out, "{}{}", indent, stmt);
+                            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, stmt);
+                        }
                     }
+                    if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("visible")) {
+                        let e = kotlin_expr(self.gen, &a.expr);
+                        let _ = writeln!(out, "{}{}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE", indent, v, e);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE }}", indent, v, e);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
                     let sticky = matches!(arg("sticky").map(|a| &a.expr), Some(Expr::Bool(true))) && !grid;
                     if sticky {
                         // Sticky headers (0.31.0): header rows are
@@ -906,19 +1502,45 @@ impl<'a> KGen<'a> {
                             .unwrap_or_else(|| "0xFFD8C3A5.toInt()".into());
                         let sfg = self.color_expr(node, "stickyColor")
                             .unwrap_or_else(|| "0xFF22356E.toInt()".into());
-                        let _ = writeln!(out, "{}val {} = android.widget.FrameLayout(this)", indent, fv);
+                        let _ = writeln!(out, "{}val {} = android.widget.FrameLayout(this).apply {{ clipChildren = false; clipToPadding = false }}", indent, fv);
                         let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, -1))", indent, fv, v);
                         let _ = writeln!(out, "{}val {} = TextView(this).apply {{ textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(dp(16), dp(8), dp(16), dp(8)); visibility = android.view.View.GONE }}",
                             indent, ov);
-                        let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, -2))", indent, fv, ov);
-                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setBackgroundColor({}); {}.setTextColor({}) }}",
-                            indent, ov, sbg, ov, sfg);
-                        let _ = writeln!(out, "{}{}.setBackgroundColor({}); {}.setTextColor({})", indent, ov, sbg, ov, sfg);
+                        let sticky_inset = self.num_expr_first(node, &["stickyInset", "paddingX", "padding"], 0.0);
+                        let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, -2).apply {{ leftMargin = LaghuMaterial.dp({}, {}); rightMargin = LaghuMaterial.dp({}, {}); topMargin = LaghuMaterial.dp({}, {}) }})",
+                            indent, fv, ov, ov, sticky_inset, ov, sticky_inset, ov,
+                            self.num_expr(node, "stickyTopInset", 0.0));
+                        let sticky_drawable = self.fresh();
+                        let _ = writeln!(out, "{}val {} = LaghuMaterialDrawable()", indent, sticky_drawable);
+                        let sticky_call = format!(
+                            "LaghuMaterial.apply({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \"{}\", {}, {}, {}, {}); {}.setTextColor({})",
+                            ov, sticky_drawable, sbg,
+                            self.num_expr_first(node, &["stickyRadius", "radius"], 0.0),
+                            self.num_expr_first(node, &["stickyElevation", "elevation"], 0.0),
+                            self.color_expr(node, "stickyShadowColor")
+                                .or_else(|| self.color_expr(node, "shadowColor"))
+                                .unwrap_or_else(|| "0".into()),
+                            self.num_expr(node, "shadowAlpha", 0.32),
+                            self.num_expr(node, "shadowDx", 0.0),
+                            self.num_expr(node, "shadowDy", 0.0),
+                            self.num_expr(node, "shadowSoftness", 0.5),
+                            c_escape(&self.arg_str(node, "shadowDirection").unwrap_or_else(|| "down".into())),
+                            self.color_expr(node, "stickyTopEdgeColor")
+                                .or_else(|| self.color_expr(node, "topEdgeColor"))
+                                .unwrap_or_else(|| "0".into()),
+                            self.num_expr(node, "topEdgeWidth", 0.0),
+                            self.color_expr(node, "borderColor").unwrap_or_else(|| "0".into()),
+                            self.num_expr(node, "borderWidth", 0.0),
+                            ov, sfg);
+                        let _ = writeln!(out, "{}{}", indent, sticky_call);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {} }}", indent, sticky_call);
                         let _ = writeln!(out, "{}{}.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {{ override fun onScrollStateChanged(view: android.widget.AbsListView?, s: Int) {{}}; override fun onScroll(view: android.widget.AbsListView?, first: Int, visible: Int, total: Int) {{ val h = {}.stickyHeaderFor(first); if (h.isEmpty() || {}.isHeaderRow(first)) {{ {}.visibility = android.view.View.GONE }} else {{ {}.text = h; {}.contentDescription = h; {}.visibility = android.view.View.VISIBLE }} }} }})",
                             indent, v, av, av, ov, ov, ov, ov);
-                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, fv, height);
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, LaghuMaterial.dp({}, {})))", indent, parent, fv, fv, height_expr);
+                        self.apply_child_layout(node, &fv, out, indent);
                     } else {
-                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, LaghuMaterial.dp({}, {})))", indent, parent, v, v, height_expr);
+                        self.apply_child_layout(node, &v, out, indent);
                     }
                     let _ = writeln!(out, "{}virtualLists.add({}); listAdapters.add({})", indent, v, av);
                     // Row signature (0.31.0): hash every row, not
@@ -936,12 +1558,13 @@ impl<'a> KGen<'a> {
                         Some(Expr::Str(s)) => s.clone(),
                         _ => "Web content (GeckoView engine)".into(),
                     };
-                    let height = match arg("height").map(|a| &a.expr) {
-                        Some(Expr::Int(n)) => *n,
-                        _ => 520,
-                    };
+                    let height_expr = self.num_expr(node, "height", 520.0);
                     let _ = writeln!(out, "{}val {} = org.mozilla.geckoview.GeckoView(this).apply {{ contentDescription = \"{}\" }}", indent, v, c_escape(&label));
-                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    self.apply_style(node, &v, out, indent, false);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, LaghuMaterial.dp({}, {})))", indent, parent, v, v, height_expr);
+                    self.apply_child_layout(node, &v, out, indent);
                     let _ = writeln!(out, "{}LaghuFacade.browserAttach(this, {})", indent, v);
                 }
                 "scene" => {
@@ -992,13 +1615,19 @@ impl<'a> KGen<'a> {
                     let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val cmds = nativeCanvasCommands({}); if (cmds != {}.commandsString) {{ {}.setCommands(cmds, false); viewUpdates++ }} }}",
                         indent, idx, bgv, bgv);
                     let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL }}", indent, fgv);
+                    self.apply_no_clip(&fgv, out, indent);
+                    self.apply_padding(node, &fgv, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    self.apply_gap(node, &fgv, true, 0.0, out, indent);
                     let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, -1))", indent, v, fgv);
                     self.apply_a11y(node, &v, out, indent);
                     let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    self.apply_child_layout(node, &v, out, indent);
                     // Foreground children (background is child 0,
                     // already the canvas above).
                     let fg: Vec<UiNode> = node.children.iter().skip(1).cloned().collect();
+                    self.parent_stack.push("column".into());
                     self.ui(&fg, &fgv, out, indent);
+                    self.parent_stack.pop();
                 }
                 "sheet" | "dialog" => {
                     // Sheet/dialog primitives (0.30.0): state-driven
@@ -1020,9 +1649,16 @@ impl<'a> KGen<'a> {
                     let gv = self.fresh();
                     let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)) }}",
                         indent, cv);
+                    self.apply_no_clip(&cv, out, indent);
+                    self.apply_padding(node, &cv, (16.0, 16.0, 16.0, 16.0), out, indent);
+                    self.apply_gap(node, &cv, true, 12.0, out, indent);
                     self.apply_style(node, &cv, out, indent, false);
                     let _ = writeln!(out, "{}val {} = android.app.Dialog(this).apply {{ setContentView({}); setCancelable({}); setCanceledOnTouchOutside({}) }}",
                         indent, dv, cv, cancelable, cancelable);
+                    if self.has_material_args(node) || self.color_expr(node, "background").is_some() {
+                        let _ = writeln!(out, "{}{}.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); {}.window?.decorView?.let {{ if (it is android.view.ViewGroup) {{ it.clipChildren = false; it.clipToPadding = false }} }}",
+                            indent, dv, dv);
+                    }
                     if node.kind == "dialog" {
                         let _ = writeln!(out, "{}{}.setTitle(\"{}\")", indent, dv, c_escape(&label));
                     } else {
@@ -1038,7 +1674,9 @@ impl<'a> KGen<'a> {
                             indent, cap, dv, dv, dv, gv, dv, gv);
                         let _ = writeln!(out, "{}if (nativeGet{}()) {}.show()", indent, cap, dv);
                     }
+                    self.parent_stack.push("column".into());
                     self.ui(&node.children, &cv, out, indent);
+                    self.parent_stack.pop();
                 }
                 "canvas" => {
                     let label = match arg("label").map(|a| &a.expr) {
@@ -1063,6 +1701,9 @@ impl<'a> KGen<'a> {
                             indent, v, height, cover, c_escape(&label));
                     }
                     let _ = writeln!(out, "{}{}.setCommands(nativeCanvasCommands({}), true)", indent, v, idx);
+                    self.apply_style(node, &v, out, indent, false);
+                    self.apply_padding(node, &v, (0.0, 0.0, 0.0, 0.0), out, indent);
+                    self.apply_a11y(node, &v, out, indent);
                     // Landscape fit: the logical 360xheight box is
                     // height-bound on a wide surface, so a fixed dp
                     // height letterboxes the aperture tiny in the
@@ -1074,6 +1715,7 @@ impl<'a> KGen<'a> {
                     let reserve = if self.gen.fullscreen { 0 } else { 72 };
                     let _ = writeln!(out, "{}val canvasHdp{} = if (resources.configuration.screenWidthDp > resources.configuration.screenHeightDp) maxOf({}, resources.configuration.screenHeightDp - {}) else {}", indent, idx, height, reserve, height);
                     let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp(canvasHdp{})))", indent, parent, v, idx);
+                    self.apply_child_layout(node, &v, out, indent);
                     let _ = writeln!(out, "{}canvasViews.add({})", indent, v);
                     // Retained + damage: only a changed display list
                     // invalidates, and only the changed commands' bounds.
@@ -2603,26 +3245,44 @@ class LaghuListAdapter(
             } catch (e: Exception) { null }
         }
     }
-    // Styled rows (0.31.0): a part may carry a style spec
-    // (\u0002text:<spec>:<content>, \u0002button2:<rel>:<spec>:<label>,
-    // \u0002switch2:<rel>:<0|1>:<spec>:<label>) where spec is
-    // semicolon k=v: c=color bg=background s=size b=bold h=header
-    // r=radius e=hideWhenEmpty hap=haptic. Colours are token
-    // values computed in Laghu per row; the adapter only parses.
+    // Styled rows (0.31.0 material update): the row template may
+    // carry a \u0002row:<spec>: part for the card itself; each
+    // part may carry text/button2/switch2 specs. Specs are
+    // semicolon k=v token values computed in Laghu per row; the
+    // adapter only parses and applies material/spacing.
     private fun laghuColor(s: String?): Int? =
         if (s.isNullOrEmpty()) null else try { android.graphics.Color.parseColor(s) } catch (e: Exception) { null }
     private fun laghuSpec(spec: String): Map<String, String> =
         spec.split(";").mapNotNull { kv ->
             val i = kv.indexOf('='); if (i <= 0) null else kv.substring(0, i) to kv.substring(i + 1)
         }.toMap()
-    private fun laghuApplyBg(view: View, spec: Map<String, String>) {
-        val bg = laghuColor(spec["bg"]) ?: return
-        val r = spec["r"]?.toFloatOrNull()
-        if (r != null && r > 0f) {
-            view.background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = r * view.resources.displayMetrics.density; setColor(bg)
-            }
-        } else view.setBackgroundColor(bg)
+    private fun laghuNum(spec: Map<String, String>, key: String, default: Float): Float =
+        spec[key]?.toFloatOrNull() ?: default
+    private fun laghuApplyMaterial(view: View, spec: Map<String, String>, defaultRadius: Float) {
+        val surface = laghuColor(spec["bg"]) ?: 0
+        LaghuMaterial.apply(
+            view, LaghuMaterialDrawable(), surface,
+            laghuNum(spec, "r", defaultRadius),
+            laghuNum(spec, "el", 0f),
+            laghuColor(spec["sc"]) ?: 0,
+            laghuNum(spec, "sa", 0.32f),
+            laghuNum(spec, "sx", 0f),
+            laghuNum(spec, "sy", 0f),
+            laghuNum(spec, "ss", 0.5f),
+            spec["sd"] ?: "down",
+            laghuColor(spec["tc"]) ?: 0,
+            laghuNum(spec, "tw", 0f),
+            laghuColor(spec["bc"]) ?: 0,
+            laghuNum(spec, "bw", 0f))
+    }
+    private fun laghuPadding(view: View, spec: Map<String, String>, dx: Float, dy: Float) {
+        val start = laghuNum(spec, "ps", laghuNum(spec, "px", laghuNum(spec, "p", dx)))
+        val top = laghuNum(spec, "pt", laghuNum(spec, "py", laghuNum(spec, "p", dy)))
+        val end = laghuNum(spec, "pe", laghuNum(spec, "px", laghuNum(spec, "p", dx)))
+        val bottom = laghuNum(spec, "pb", laghuNum(spec, "py", laghuNum(spec, "p", dy)))
+        view.setPaddingRelative(
+            LaghuMaterial.dp(view, start), LaghuMaterial.dp(view, top),
+            LaghuMaterial.dp(view, end), LaghuMaterial.dp(view, bottom))
     }
     fun isHeaderRow(position: Int): Boolean {
         if (position < 0 || position >= countFn()) return false
@@ -2646,30 +3306,69 @@ class LaghuListAdapter(
         }
         return ""
     }
-    // Multi-field rows (Phase 1.2): the native row string joins the
-    // declared template parts with U+001F; each part binds its own
-    // recycled TextView in a vertical row layout. A single-part row
-    // (weather hourly text(item)) is one TextView, as before.
+    // Multi-field rows: outer transparent layout reserves shadow
+    // room, inner card carries row material and part gaps. A tag
+    // part wraps its content and can never stretch over the
+    // action row; consecutive actions share one gapped row.
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         val t0 = System.nanoTime()
         val recycled = convertView is LinearLayout
         val rowLayout = (convertView as? LinearLayout) ?: LinearLayout(parent.context).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = (8 * resources.displayMetrics.density).toInt()
-            setPadding(pad * 2, pad, pad * 2, pad)
             minimumHeight = (48 * resources.displayMetrics.density).toInt()
         }
-        val parts = rowFn(position).split("\u001F")
-        // Cover parts (\u0002cover:<uri>, Phase 3.2) bind an ImageView
-        // decoded through a budget-capped LRU (16MB, downsampled to
-        // 256px); empty/failed decode is a labelled placeholder.
-        // Children rebuild per bind so recycled rows never show the
-        // previous game's cover; the row layout itself is recycled.
+        rowLayout.orientation = LinearLayout.VERTICAL
+        rowLayout.clipChildren = false
+        rowLayout.clipToPadding = false
         rowLayout.removeAllViews()
         rowLayout.background = null
-        // Consecutive action parts share one horizontal row
-        // (0.31.0): Got it / Edit sit side by side, not stacked.
+        rowLayout.elevation = 0f
+        val allParts = rowFn(position).split("\u001F")
+        val rowSpec = allParts.firstOrNull()
+            ?.takeIf { it.startsWith("\u0002row:") }
+            ?.let { laghuSpec(it.removePrefix("\u0002row:").substringBefore(":")) }
+            ?: emptyMap()
+        val hasRowSpec = allParts.firstOrNull()?.startsWith("\u0002row:") == true
+        val parts = if (hasRowSpec) allParts.drop(1) else allParts
+        val density = parent.resources.displayMetrics.density
+        if (hasRowSpec) {
+            val elevation = laghuNum(rowSpec, "el", 0f)
+            val reserveX = maxOf(4f, elevation * 0.85f + kotlin.math.abs(laghuNum(rowSpec, "sx", 0f)))
+            val reserveY = maxOf(3f, elevation * 0.65f + kotlin.math.abs(laghuNum(rowSpec, "sy", 0f)))
+            rowLayout.setPadding(
+                (reserveX * density).toInt(), (reserveY * density).toInt(),
+                (reserveX * density).toInt(), (reserveY * density).toInt())
+        } else {
+            val pad = (8 * density).toInt()
+            rowLayout.setPadding(pad * 2, pad, pad * 2, pad)
+        }
+        val cardLayout = LinearLayout(parent.context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        if (hasRowSpec) {
+            laghuPadding(cardLayout, rowSpec, 16f, 12f)
+            laghuApplyMaterial(cardLayout, rowSpec, 0f)
+        }
+        val rowGap = laghuNum(rowSpec, "rg", laghuNum(rowSpec, "g", if (hasRowSpec) 8f else 0f))
+        LaghuMaterial.gap(cardLayout, rowGap, true)
+        rowLayout.addView(cardLayout, LinearLayout.LayoutParams(-1, -2))
         var actionRow: LinearLayout? = null
+        fun ensureActionRow(): LinearLayout {
+            val existing = actionRow
+            if (existing != null) return existing
+            val created = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
+            }
+            LaghuMaterial.gap(created,
+                laghuNum(rowSpec, "ag", laghuNum(rowSpec, "cg", laghuNum(rowSpec, "g", 8f))), false)
+            cardLayout.addView(created, LinearLayout.LayoutParams(-1, -2))
+            actionRow = created
+            return created
+        }
         for (i in parts.indices) {
             val part = parts[i]
             if (part.startsWith("\u0002cover:")) {
@@ -2678,8 +3377,8 @@ class LaghuListAdapter(
                 if (uri.isNotEmpty()) {
                     val iv = ImageView(parent.context)
                     iv.contentDescription = "Cover art"
-                    val h = (120 * parent.resources.displayMetrics.density).toInt()
-                    rowLayout.addView(iv, LinearLayout.LayoutParams(-1, h))
+                    val h = (120 * density).toInt()
+                    cardLayout.addView(iv, LinearLayout.LayoutParams(-1, h))
                     loadCoverAsync(iv, uri)
                 } else {
                     coverPlaceholders++
@@ -2687,15 +3386,10 @@ class LaghuListAdapter(
                     tv.text = "[cover: placeholder — no adjacent image]"
                     tv.textSize = 14f
                     tv.contentDescription = "Cover art placeholder"
-                    rowLayout.addView(tv)
+                    cardLayout.addView(tv)
                 }
             } else if (part.startsWith("\u0002switch:") || part.startsWith("\u0002button:")
                 || part.startsWith("\u0002switch2:") || part.startsWith("\u0002button2:")) {
-                // Inline row action (0.29.0, styled 0.31.0):
-                // switch:<rel>:<0|1>:<label>, button:<rel>:<label>,
-                // switch2:<rel>:<0|1>:<spec>:<label>,
-                // button2:<rel>:<spec>:<label>; tap forwards
-                // (rel, position) to nativeRowEvent.
                 val styled = part.startsWith("\u0002switch2:") || part.startsWith("\u0002button2:")
                 val fields = part.substring(1).split(":", limit = 5)
                 val rel = fields.getOrNull(1)?.toIntOrNull() ?: -1
@@ -2707,50 +3401,51 @@ class LaghuListAdapter(
                     isSwitch -> 3
                     else -> 2
                 }) ?: ""
-                if (spec["e"] == "1" && label.isEmpty()) {
-                    // hideWhenEmpty: an empty action label is no action.
+                if ((spec["e"] == "1" && label.isEmpty()) || spec["vis"] == "0") {
+                    // Hidden/empty action: no view, no gap.
                 } else if (isSwitch) {
                     val sw = android.widget.Switch(parent.context)
                     sw.text = label
                     sw.contentDescription = label
                     sw.isChecked = fields.getOrNull(2) == "1"
-                    sw.minHeight = (48 * parent.resources.displayMetrics.density).toInt()
+                    sw.minHeight = (48 * density).toInt()
                     laghuColor(spec["c"])?.let { sw.setTextColor(it) }
-                    laghuApplyBg(sw, spec)
+                    laghuApplyMaterial(sw, spec, 12f)
+                    laghuPadding(sw, spec, 16f, 8f)
+                    LaghuMaterial.switchColors(sw,
+                        laghuColor(spec["th"]) ?: laghuColor(spec["bg"]) ?: 0xFFFFFFFF.toInt(),
+                        laghuColor(spec["cth"]) ?: laghuColor(spec["selc"]) ?: 0xFFFFFFFF.toInt(),
+                        laghuColor(spec["tr"]) ?: laghuColor(spec["bg"]) ?: 0xFF9E9E9E.toInt(),
+                        laghuColor(spec["ctr"]) ?: laghuColor(spec["selbg"])
+                            ?: laghuColor(spec["c"]) ?: laghuColor(spec["bg"]) ?: 0xFF22356E.toInt())
                     sw.setOnClickListener {
                         if (spec["hap"] == "1") sw.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                         if (rel >= 0) onRowAction(rel, position)
                     }
-                    if (actionRow == null) {
-                        actionRow = LinearLayout(parent.context).apply { orientation = LinearLayout.HORIZONTAL }
-                        rowLayout.addView(actionRow)
-                    }
-                    actionRow?.addView(sw, LinearLayout.LayoutParams(0, -2, 1f))
+                    val weight = laghuNum(spec, "wt", 1f)
+                    ensureActionRow().addView(sw, LinearLayout.LayoutParams(0, -2, weight))
                 } else {
                     val btn = Button(parent.context)
                     btn.text = label
                     btn.contentDescription = label
-                    btn.minHeight = (48 * parent.resources.displayMetrics.density).toInt()
+                    btn.minHeight = (48 * density).toInt()
                     btn.isAllCaps = false
                     laghuColor(spec["c"])?.let { btn.setTextColor(it) }
-                    laghuApplyBg(btn, spec)
+                    laghuApplyMaterial(btn, spec, 12f)
+                    laghuPadding(btn, spec, 16f, 8f)
                     btn.setOnClickListener {
                         if (spec["hap"] == "1") btn.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                         if (rel >= 0) onRowAction(rel, position)
                     }
-                    if (actionRow == null) {
-                        actionRow = LinearLayout(parent.context).apply { orientation = LinearLayout.HORIZONTAL }
-                        rowLayout.addView(actionRow)
-                    }
-                    actionRow?.addView(btn, LinearLayout.LayoutParams(0, -2, 1f))
+                    val weight = laghuNum(spec, "wt", 1f)
+                    ensureActionRow().addView(btn, LinearLayout.LayoutParams(0, -2, weight))
                 }
             } else if (part.startsWith("\u0002text:")) {
                 actionRow = null
-                // Styled row text (0.31.0): text:<spec>:<content>.
                 val rest = part.removePrefix("\u0002text:")
                 val spec = laghuSpec(rest.substringBefore(":"))
                 val content = rest.substringAfter(":", "")
-                if (!(spec["e"] == "1" && content.isEmpty())) {
+                if (!((spec["e"] == "1" && content.isEmpty()) || spec["vis"] == "0")) {
                     val tv = TextView(parent.context)
                     tv.text = content
                     tv.textSize = spec["s"]?.toFloatOrNull() ?: if (i == 0) 16f else 14f
@@ -2758,16 +3453,38 @@ class LaghuListAdapter(
                         tv.setTypeface(tv.typeface, android.graphics.Typeface.BOLD)
                     }
                     laghuColor(spec["c"])?.let { tv.setTextColor(it) }
-                    laghuApplyBg(tv, spec)
-                    if (spec["bg"] != null) {
-                        val pad = (8 * parent.resources.displayMetrics.density).toInt()
-                        tv.setPadding(pad, pad / 2, pad, pad / 2)
+                    val isTag = spec["tag"] == "1"
+                    // A part painted in the card colour is not a
+                    // slab over the card; the card already is
+                    // that surface.
+                    val sameAsCard = hasRowSpec && spec["bg"] != null && spec["bg"] == rowSpec["bg"]
+                    if (!sameAsCard && (spec["bg"] != null || spec["el"] != null || spec["bc"] != null)) {
+                        laghuApplyMaterial(tv, spec, if (isTag) 8f else 0f)
+                    }
+                    if (isTag) {
+                        laghuPadding(tv, spec, 10f, 4f)
+                        tv.gravity = android.view.Gravity.CENTER
+                    } else if (spec["bg"] != null && !sameAsCard) {
+                        laghuPadding(tv, spec, 8f, 4f)
+                    } else if (spec.keys.any { it in setOf("p", "px", "py", "ps", "pe", "pt", "pb") }) {
+                        laghuPadding(tv, spec, 0f, 0f)
                     }
                     tv.contentDescription = content
-                    rowLayout.addView(tv)
-                    // First styled background paints the whole row
-                    // card (header band / label-white card).
-                    if (i == 0) laghuApplyBg(rowLayout, spec)
+                    val gravity = when (spec["al"]) {
+                        "center" -> android.view.Gravity.CENTER
+                        "end" -> android.view.Gravity.END
+                        "fill" -> android.view.Gravity.FILL
+                        else -> android.view.Gravity.START
+                    }
+                    val width = if (isTag || spec["al"] in setOf("start", "center", "end")) -2 else -1
+                    cardLayout.addView(tv, LinearLayout.LayoutParams(width, -2).apply {
+                        this.gravity = gravity
+                    })
+                    // Legacy rows without a row spec: first styled
+                    // background still paints the whole row card.
+                    if (!hasRowSpec && i == 0 && spec["bg"] != null && !isTag) {
+                        laghuApplyMaterial(rowLayout, spec, 0f)
+                    }
                 }
             } else {
                 actionRow = null
@@ -2775,7 +3492,7 @@ class LaghuListAdapter(
                 tv.text = part
                 tv.textSize = if (i == 0) 16f else 14f
                 tv.contentDescription = part
-                rowLayout.addView(tv)
+                cardLayout.addView(tv)
             }
         }
         rowLayout.contentDescription = parts.map { part ->
@@ -2933,6 +3650,7 @@ import org.json.JSONObject
     }
     if gen.has_canvas() { out.push_str(CANVAS_VIEW); }
     if gen.has_pad() { out.push_str(PAD_VIEW); }
+    if gen.has_material_ui() { out.push_str(MATERIAL_HOST); }
     if gen.has_list_ui() { out.push_str(LIST_ADAPTER); }
     out.push_str(&gen_enums(gen));
     out.push_str(&gen_typed_records(gen));
@@ -3124,7 +3842,7 @@ import org.json.JSONObject
         || gen.uses_intrinsic("saveToDownloads"));
     // UI tree bodies, generated per screen; host renders the screen on
     // top of the native navigation stack (0.5.0 multi-screen).
-    let mut kgen = KGen { gen, counter: 0, event_idx: 0, canvas_idx: 0, row_action_idx: 0 };
+    let mut kgen = KGen { gen, counter: 0, event_idx: 0, canvas_idx: 0, row_action_idx: 0, parent_stack: Vec::new() };
     let mut body = String::new();
     body.push_str("        when (nativeCurrentScreen()) {\n");
     for (i, (_, _, sbody)) in gen.screens.iter().enumerate() {

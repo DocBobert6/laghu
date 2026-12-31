@@ -1840,7 +1840,9 @@ their bind in the host before the handler runs, like `switch`.
 button; the app owns the truth. `progress(label, value, max,
 style = "bar"|"ring")` renders Int expressions over state; show
 the same numbers as text beside it. All four need a label
-(E1001); segmented/stepper binds and options are checked (E4007).
+(E1001); segmented/stepper binds and options, chip
+selected, and progress value/max/style are checked (E4012).
+Sheet/dialog/switch shape stays E4007.
 
 Colour arguments (`color`, `background`, `selectedColor`,
 `selectedBackground`, `errorColor`, `hintColor`,
@@ -1850,9 +1852,63 @@ String-returning function of state. Skins are token values
 computed in Laghu, not host constants; the checker still proves
 declared literal contrast pairs, and dynamic pairs need a
 declared representative pair. `visible = <Bool expression>`,
-`hideWhenEmpty = <String expression>`, `radius`, `elevation`,
-`padding`, dynamic `label = <String expression>`, and
-`haptic = <Bool expression>` apply across the flow controls.
+`hideWhenEmpty = <String expression>`, dynamic
+`label = <String expression>`, and `haptic = <Bool expression>`
+apply across the flow controls.
+
+Material tokens apply to every surface primitive (column, row,
+flow, text, button, switch, slider, segmented, chip, stepper,
+progress, textfield, imagePlaceholder, cover, list, engineView,
+sheet, dialog, canvas, pad, hostui): `radius`, `elevation`,
+`shadowColor`, `shadowAlpha` (0..1, default 0.32), `shadowDx`,
+`shadowDy`, `shadowSoftness` (0..1, default 0.5),
+`shadowDirection` ("none", "down", "downRight", "downLeft",
+"right", "left", "up", "upRight", "upLeft"; default "down"),
+`topEdgeColor`, `topEdgeWidth`, `borderColor`, `borderWidth`.
+Chip and segmented also take `selectedElevation`, which overrides
+`elevation` for the selected state only. Numeric token values are
+expressions: literals, `.dp`, Int/F64 state fields, numeric
+functions of state, and arithmetic over those. When elevation is
+positive and no top edge is declared, the host derives a lighter
+top edge from the surface colour, so dark-mode elevation reads as
+lift and light, not colour alone. Android owns the final shadow
+blur and theme shadow alphas: direction is approximated by
+offsetting the shadow-casting outline and softness by the
+ambient/spot balance, so the cast is directional and soft but not
+a free light source.
+
+Spacing scale: 4, 8, 12, 16, 24, 32 dp. `gap` spaces stack
+children (column/row/flow/segmented/stepper/slider/textfield/
+sheet/dialog/scene foreground); `rowGap` and `columnGap` split
+the axes, `flow(columnGap = 8, rowGap = 8)` wraps chips with real
+gaps instead of touching, and directional padding is `padding`,
+`paddingX`, `paddingY`, `paddingStart`, `paddingEnd`,
+`paddingTop`, `paddingBottom`. `weight` and
+`align = "start"|"center"|"end"|"fill"` place a child in its
+stack or flow. Containers, lists, rows, and the root scroll
+surface do not clip children or padding, so material shadows are
+not cut by a parent; reserve shadow room with gap/padding at the
+physical screen edge, which still clips. Lists never show a
+visible scrollbar: there is no opt-in, and `scrollbar = true` is
+E4012 (`scrollbar = false` states the contract).
+
+Switch colours come from skin tokens: `thumbColor`,
+`checkedThumbColor`, `trackColor`, `checkedTrackColor`, falling
+back to selected/background/color tokens so a skinned switch
+never falls back to platform teal. The window contract is
+`windowBackground = ground(state)` with
+`statusBarIcons = "auto"|"dark"|"light"` beside it: the token
+paints the decor, root, status bar, and navigation bar, and auto
+picks dark icons on a light bar and light icons on a dark bar by
+measured contrast, recomputed when the token changes. Android
+system-bar icons are dark-on-light or light-on-dark only, never
+an arbitrary colour; a literal dark/light pin against a literal
+window background must measure at least 3:1 (E4012), and dynamic
+pairs need a declared representative contrast pair.
+
+Unknown or duplicate primitive arguments are E4012, never
+silently ignored, as are closed-vocabulary and numeric-shape
+errors.
 
 Forms: `textfield(..., error = state.<String>, errorColor = ...)`
 presents the error inline under the field with a polite live
@@ -1862,15 +1918,30 @@ in the host. A textfield handler block runs on every change
 after the bind writes (live search); it refreshes without
 persisting per keystroke.
 
-Lists: row parts take style arguments bound to item fields —
-`text(item.title, color = item.ink, background = item.card,
-size = 17, bold = item.bold, header = item.isHeader, radius =
-14, hideWhenEmpty = true)`, `button(label = item.action, color =
-item.actionInk, background = item.actionBg, haptic = item.hap)`.
-Consecutive row buttons share one horizontal row.
-`list(..., sticky = true, stickyBackground, stickyColor)` pins
-the current `header = true` row at the top of the list viewport
-while scrolling. The row signature hashes every row, so a middle
+Lists: the row template itself takes the card material and
+spacing, and row parts take style arguments bound to item
+fields. Colour/string part values are literals or
+`item.<StringField>`, numeric material/spacing values are
+literals or `item.<Int/F64Field>`, Bool values are literals or
+`item.<BoolField>`; anything else is E4012 rather than dropped.
+`row(background = item.card, radius = 18, elevation = 3,
+shadowDirection = "downRight", shadowSoftness = 0.72,
+topEdgeColor = item.topEdge, borderColor = item.border,
+borderWidth = 1, paddingX = 16, paddingY = 12, gap = 8,
+actionGap = 8)` makes the card; `gap` spaces the parts
+vertically and `actionGap` spaces the shared action row, so a
+tag can never overlap the buttons. `text(item.tag, ...,
+tag = true, radius = 999)` wraps its content as a tag instead
+of stretching full width. A part painted in the card colour is
+not drawn as a slab over the card. Row switches take the same
+thumb/track token colours as screen switches. Consecutive row
+buttons and switches share one horizontal row.
+`list(..., sticky = true, stickyBackground, stickyColor,
+stickyRadius, stickyElevation, stickyShadowColor,
+stickyTopEdgeColor, stickyInset, stickyTopInset, rowGap,
+columnGap, dividerHeight)` pins the current `header = true`
+row at the top of the list viewport while scrolling, with its
+own material. The row signature hashes every row, so a middle
 row changing state rebinds.
 
 Lifecycle: `fun onLaunch(inout state: S)` runs once per process
@@ -1886,12 +1957,23 @@ app "Pantry Bench" package "app.example.pantry" version "0.1.0" code 1
 
 event appearance: Bool into systemDark
 
-record Row { title: String = "", ink: String = "#1C2438", header: Bool = false }
+record Row {
+    title: String = "", detail: String = "", tag: String = "",
+    action: String = "", edit: String = "", card: String = "#FFFDF8",
+    ink: String = "#1C2438", tagBg: String = "#B3261E",
+    tagInk: String = "#FFFFFF", topEdge: String = "#FFFFFF",
+    border: String = "#D8C3A5", header: Bool = false
+}
 
 state S {
     rows: List<Row> = [], segment: Int = 0, qty: Int = 1,
-    filter: Int = -1, systemDark: Bool = false,
+    filter: Int = -1, systemDark: Bool = false, haptics: Bool = true,
     name: String = "", nameError: String = "", got: Int = 3, total: Int = 10
+}
+
+fun ground(state: S) -> String {
+    if (state.systemDark) { return "#11182B" }
+    return "#EFE6D4"
 }
 
 fun ink(state: S) -> String {
@@ -1902,15 +1984,27 @@ fun ink(state: S) -> String {
 fun onLaunch(inout state: S) { state.got = 3 }
 
 screen Main(state: S) {
-    column(background = "#EFE6D4", windowBackground = "#EFE6D4") {
-        segmented(label = "View", bind = state.segment, options = "Need|Have|All", color = ink(state), background = "#D8C3A5", selectedColor = "#FFFFFF", selectedBackground = "#22356E") { state.got = state.segment }
-        progress(label = "Progress", value = state.got, max = state.total, color = "#E9B44C", background = "#D8C3A5")
-        chip(label = "Dairy", selected = state.filter == 1, color = ink(state), background = "#FFFDF8", selectedColor = "#FFFFFF", selectedBackground = "#22356E") { state.filter = 1 }
-        stepper(label = "Quantity", bind = state.qty, min = 0, max = 99)
-        textfield(hint = "Name", bind = state.name, error = state.nameError, errorColor = "#B3261E") { state.nameError = "" }
-        list(state.rows, height = 400, sticky = true, label = "Items", stickyBackground = "#D8C3A5") {
-            row {
-                text(item.title, color = item.ink, background = "#FFFDF8", size = 17, header = item.header, radius = 14)
+    column(background = ground(state), windowBackground = ground(state), statusBarIcons = "auto", paddingX = 16, paddingY = 12, gap = 12) {
+        row(gap = 12) {
+            text("Pantry", size = 28, color = ink(state), bold = true, weight = 1)
+            button(label = "Settings", color = ink(state), background = "#FFFDF8", radius = 14, elevation = 2, shadowDirection = "downRight", shadowSoftness = 0.65, topEdgeColor = "#FFFFFF") { state.filter = -1 }
+        }
+        segmented(label = "View", bind = state.segment, options = "Need|Have|All", color = ink(state), background = "#D8C3A5", selectedColor = "#FFFFFF", selectedBackground = "#22356E", radius = 16, elevation = 1, selectedElevation = 3, gap = 4, padding = 4) { state.got = state.segment }
+        progress(label = "Progress", value = state.got, max = state.total, color = "#E9B44C", background = "#D8C3A5", radius = 999, height = 12)
+        flow(columnGap = 8, rowGap = 8) {
+            chip(label = "Produce", selected = state.filter == 0, color = ink(state), background = "#FFFDF8", selectedColor = "#FFFFFF", selectedBackground = "#22356E", radius = 999, elevation = 1, selectedElevation = 3, shadowDirection = "downRight", shadowSoftness = 0.7) { state.filter = 0 }
+            chip(label = "Dairy", selected = state.filter == 1, color = ink(state), background = "#FFFDF8", selectedColor = "#FFFFFF", selectedBackground = "#22356E", radius = 999, elevation = 1, selectedElevation = 3, shadowDirection = "downRight", shadowSoftness = 0.7) { state.filter = 1 }
+        }
+        stepper(label = "Quantity", bind = state.qty, min = 0, max = 99, gap = 8)
+        switch(label = "Haptic feedback", bind = state.haptics, color = ink(state), background = "#FFFDF8", thumbColor = "#FFFDF8", checkedThumbColor = "#FFFFFF", trackColor = "#D8C3A5", checkedTrackColor = "#22356E", radius = 14, elevation = 2)
+        textfield(hint = "Name", bind = state.name, error = state.nameError, errorColor = "#B3261E", background = "#FFFDF8", radius = 14, elevation = 2, gap = 4) { state.nameError = "" }
+        list(state.rows, height = 400, sticky = true, label = "Items", background = ground(state), paddingX = 4, rowGap = 12, stickyBackground = "#22356E", stickyColor = "#FFFFFF", stickyRadius = 14, stickyElevation = 3, stickyInset = 4) {
+            row(background = item.card, radius = 18, elevation = 3, shadowAlpha = 0.28, shadowDirection = "downRight", shadowSoftness = 0.72, topEdgeColor = item.topEdge, borderColor = item.border, borderWidth = 1, paddingX = 16, paddingY = 12, gap = 8, actionGap = 8) {
+                text(item.title, color = item.ink, size = 17, bold = true, header = item.header)
+                text(item.detail, color = item.ink, size = 14, hideWhenEmpty = true)
+                text(item.tag, color = item.tagInk, background = item.tagBg, size = 13, bold = true, hideWhenEmpty = true, tag = true, radius = 999)
+                button(label = item.action, color = "#FFFFFF", background = "#22356E", hideWhenEmpty = true, radius = 12, elevation = 2) { state.got = itemIndex }
+                button(label = item.edit, color = item.ink, background = "#D8C3A5", hideWhenEmpty = true, radius = 12, elevation = 1) { state.got = itemIndex }
             }
         }
     }
@@ -1953,6 +2047,7 @@ state-field stubs). The repairs that matter most, by pillar:
 | E3907 | transient/onBack/onPause/orientation misuse | transient on state fields only; `fun onBack(inout state: S)` / `fun onPause(inout state: S)` exactly, or rename; `orientation "sensorLandscape"` (or landscape/sensorPortrait/portrait) |
 | E3908 | catalogue shape misuse | `catalogue: List<Entry>` with Entry exactly { title/kind/uri: String, sizeKb: Int, favourite: Bool, playCount/resumeMs: Int }, or rename the field |
 | E4001–E4008 | parallax layer / measured text / font role / scene / event / typed seam / sheet-dialog-switch / contrast | parallax on clipped background only; maxWidth for ellipsize/wrap; declared font role; scene background first; checked landing fields; typed records + requires; open Bool, no nesting; meet min or state a waiver |
+| E4012 | primitive argument / discrete-control shape | unknown and duplicate arguments refused; segmented/stepper Int bind, chip selected, progress value/max/style; material/spacing numeric tokens; closed shadowDirection/align/statusBarIcons vocabularies; no visible list scrollbar |
 
 A type error names both types and the position; there is no
 implicit conversion to hide behind (templates join strings, section

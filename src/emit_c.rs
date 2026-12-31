@@ -585,7 +585,7 @@ pub(crate) fn canvas_c(gen: &Gen) -> String {
 // splits it into one recycled TextView per part. laghu_it is the
 // element (Record*, LaghuStr*, or long long). Checker E3107 has
 // already validated every item/item.field reference.
-pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
+pub(crate) fn row_parts_c(gen: &Gen, elem: &str, template: Option<&UiNode>, parts: &[UiNode]) -> String {
     fn item_field_c(gen: &Gen, elem: &str, fname: &str) -> (String, String) {
         // (printf format, C argument) for item.<fname> / scalar item.
         if fname.is_empty() {
@@ -603,12 +603,13 @@ pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
             _ => ("%lld".into(), format!("(long long)laghu_it->{}", fname)),
         }
     }
-    // Styled rows (0.31.0): style args on a row part encode a
-    // semicolon spec the adapter parses (c/bg/s/b/h/r/e/hap).
-    // Colour values are token Strings computed in Laghu per row
-    // (item.<StringField>) or literals; bold/header/haptic are
-    // Bool item fields or literals.
-    fn style_spec(part: &UiNode) -> (String, Vec<String>) {
+    // Styled rows (0.31.0, material update): style args on the
+    // row template and on each part encode a semicolon spec the
+    // adapter parses. Colour/string values are token Strings
+    // computed in Laghu per row (item.<StringField>) or literals;
+    // numeric material/spacing values are literals or Int/F64
+    // item fields; Bool values are literals or Bool item fields.
+    fn style_spec(gen: &Gen, elem: &str, part: &UiNode) -> (String, Vec<String>) {
         let mut fmt = String::new();
         let mut cargs: Vec<String> = Vec::new();
         let mut push = |fmt: &mut String, key: &str, val_fmt: &str, carg: Option<String>| {
@@ -616,20 +617,59 @@ pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
             fmt.push_str(key); fmt.push('='); fmt.push_str(val_fmt);
             if let Some(c) = carg { cargs.push(c); }
         };
-        for (arg_name, key) in [("color", "c"), ("background", "bg"), ("bg", "bg")] {
+        let field_cat = |fname: &str| gen.record_fields(elem)
+            .and_then(|fs| fs.iter().find(|f| f.name == fname).map(|f| cat_of_type(&f.ty)));
+        for (arg_name, key) in [
+            ("color", "c"), ("background", "bg"), ("bg", "bg"),
+            ("selectedColor", "selc"), ("selectedBackground", "selbg"),
+            ("shadowColor", "sc"), ("topEdgeColor", "tc"), ("borderColor", "bc"),
+            ("thumbColor", "th"), ("checkedThumbColor", "cth"),
+            ("trackColor", "tr"), ("checkedTrackColor", "ctr"),
+            ("shadowDirection", "sd"), ("align", "al"),
+        ] {
             if let Some(a) = part.args.iter().find(|a| a.name.as_deref() == Some(arg_name)) {
                 match &a.expr {
-                    Expr::Str(s) => push(&mut fmt, key, &s.replace('%', "%%"), None),
-                    Expr::Field(base, f) if matches!(&**base, Expr::Ident(n, _, _) if n == "item") =>
+                    Expr::Str(v) => push(&mut fmt, key, &v.replace('%', "%%"), None),
+                    Expr::Field(base, f) if matches!(&**base, Expr::Ident(n, _, _) if n == "item")
+                        && field_cat(f) == Some(Cat::Str) =>
                         push(&mut fmt, key, "%s", Some(format!("laghu_str_cstr(laghu_it->{})", f))),
                     _ => {}
                 }
             }
         }
-        if let Some(a) = part.args.iter().find(|a| a.name.as_deref() == Some("size")) {
-            if let Expr::Int(n) = a.expr { push(&mut fmt, "s", &n.to_string(), None); }
+        for (arg_name, key) in [
+            ("size", "s"), ("radius", "r"), ("elevation", "el"),
+            ("shadowAlpha", "sa"), ("shadowDx", "sx"), ("shadowDy", "sy"),
+            ("shadowSoftness", "ss"), ("topEdgeWidth", "tw"), ("borderWidth", "bw"),
+            ("gap", "g"), ("rowGap", "rg"), ("columnGap", "cg"), ("actionGap", "ag"),
+            ("padding", "p"), ("paddingX", "px"), ("paddingY", "py"),
+            ("paddingStart", "ps"), ("paddingEnd", "pe"),
+            ("paddingTop", "pt"), ("paddingBottom", "pb"), ("weight", "wt"),
+        ] {
+            if let Some(a) = part.args.iter().find(|a| a.name.as_deref() == Some(arg_name)) {
+                match &a.expr {
+                    Expr::Int(n) => push(&mut fmt, key, &n.to_string(), None),
+                    Expr::Float(v) | Expr::Dp(v) => push(&mut fmt, key, &float_lit(*v), None),
+                    Expr::Unary(op, inner) if op == "-" => match &**inner {
+                        Expr::Int(n) => push(&mut fmt, key, &(-n).to_string(), None),
+                        Expr::Float(v) | Expr::Dp(v) => push(&mut fmt, key, &float_lit(-v), None),
+                        _ => {}
+                    },
+                    Expr::Field(base, f) if matches!(&**base, Expr::Ident(n, _, _) if n == "item") => {
+                        match field_cat(f) {
+                            Some(Cat::Float) => push(&mut fmt, key, "%g", Some(format!("laghu_it->{}", f))),
+                            Some(Cat::Int) => push(&mut fmt, key, "%lld", Some(format!("(long long)laghu_it->{}", f))),
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
-        for (arg_name, key) in [("bold", "b"), ("header", "h"), ("haptic", "hap")] {
+        for (arg_name, key) in [
+            ("bold", "b"), ("header", "h"), ("haptic", "hap"),
+            ("tag", "tag"), ("visible", "vis"),
+        ] {
             if let Some(a) = part.args.iter().find(|a| a.name.as_deref() == Some(arg_name)) {
                 match &a.expr {
                     Expr::Bool(b) => push(&mut fmt, key, if *b { "1" } else { "0" }, None),
@@ -639,20 +679,35 @@ pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
                 }
             }
         }
-        if let Some(a) = part.args.iter().find(|a| a.name.as_deref() == Some("radius")) {
-            if let Expr::Int(n) = a.expr { push(&mut fmt, "r", &n.to_string(), None); }
-        }
-        if matches!(part.args.iter().find(|a| a.name.as_deref() == Some("hideWhenEmpty")).map(|a| &a.expr), Some(Expr::Bool(true))) {
-            push(&mut fmt, "e", "1", None);
+        if let Some(a) = part.args.iter().find(|a| a.name.as_deref() == Some("hideWhenEmpty")) {
+            match &a.expr {
+                Expr::Bool(true) => push(&mut fmt, "e", "1", None),
+                Expr::Field(base, f) if matches!(&**base, Expr::Ident(n, _, _) if n == "item") =>
+                    push(&mut fmt, "e", "%d", Some(format!("laghu_it->{} ? 1 : 0", f))),
+                _ => {}
+            }
         }
         (fmt, cargs)
     }
     let mut out = String::new();
     let mut action_idx = 0usize;
-    for (pi, part) in parts.iter().enumerate() {
-        if pi > 0 {
+    let mut wrote_part = false;
+    if let Some(template) = template {
+        if !template.args.is_empty() {
+            let (spec_fmt, spec_cargs) = style_spec(gen, elem, template);
+            if !spec_fmt.is_empty() {
+                let _ = writeln!(out, "    laghu_off += snprintf(laghu_row + laghu_off, sizeof(laghu_row) - laghu_off, \"\\x02\" \"row:{}:\"{});",
+                    spec_fmt,
+                    if spec_cargs.is_empty() { String::new() } else { format!(", {}", spec_cargs.join(", ")) });
+                wrote_part = true;
+            }
+        }
+    }
+    for part in parts.iter() {
+        if wrote_part {
             out.push_str("    laghu_off += snprintf(laghu_row + laghu_off, sizeof(laghu_row) - laghu_off, \"%s\", \"\\x1f\");\n");
         }
+        wrote_part = true;
         if part.kind == "cover" {
             // Cover art (Phase 3.2): row part encodes the cover URI
             // with a \x02 + cover: marker; the host adapter decodes it
@@ -680,7 +735,7 @@ pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
                     ("%s".to_string(), Some(format!("laghu_str_cstr(laghu_it->{})", f))),
                 _ => (String::new(), None),
             };
-            let (spec_fmt, spec_cargs) = style_spec(part);
+            let (spec_fmt, spec_cargs) = style_spec(gen, elem, part);
             let styled = !spec_fmt.is_empty() || label_carg.is_some();
             if part.kind == "switch" {
                 let fname = part.args.iter().find(|a| a.name.as_deref() == Some("bind")).and_then(|a| {
@@ -718,7 +773,7 @@ pub(crate) fn row_parts_c(gen: &Gen, elem: &str, parts: &[UiNode]) -> String {
                 c_escape(&label));
             continue;
         }
-        let (spec_fmt, spec_cargs) = style_spec(part);
+        let (spec_fmt, spec_cargs) = style_spec(gen, elem, part);
         if !spec_fmt.is_empty() {
             let _ = writeln!(out, "    laghu_off += snprintf(laghu_row + laghu_off, sizeof(laghu_row) - laghu_off, \"\\x02\" \"text:{}:\"{});",
                 spec_fmt,
@@ -1877,9 +1932,9 @@ static void laghu_unescape_inplace(char* s) {
                 // keeps the legacy single-line row (weather hourly).
                 if let Some(parts) = gen.list_row_parts(&f.name) {
                     let it_ty = if elem == "String" { "LaghuStr*".to_string() } else { format!("{}*", elem) };
-                    let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz, jint i) {{ (void)thiz; LAGHU_JNI_GUARD; if (i < 0 || i >= g_state.{}.len) return (*env)->NewStringUTF(env, \"\"); char laghu_row[2048]; int laghu_off = 0; {} laghu_it = {}_get(&g_state.{}, i);",
+                    let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz, jint i) {{ (void)thiz; LAGHU_JNI_GUARD; if (i < 0 || i >= g_state.{}.len) return (*env)->NewStringUTF(env, \"\"); char laghu_row[8192]; int laghu_off = 0; {} laghu_it = {}_get(&g_state.{}, i);",
                         jni(&format!("nativeGet{}Row", cap)), f.name, it_ty, pv, f.name);
-                    out.push_str(&row_parts_c(gen, &elem, &parts));
+                    out.push_str(&row_parts_c(gen, &elem, gen.list_row_template(&f.name).as_ref(), &parts));
                     out.push_str("    return (*env)->NewStringUTF(env, laghu_row); }\n");
                 } else if elem == "String" {
                     let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz, jint i) {{ (void)thiz; LAGHU_JNI_GUARD; if (i < 0 || i >= g_state.{}.len) return (*env)->NewStringUTF(env, \"\"); return (*env)->NewStringUTF(env, laghu_str_cstr({}_get(&g_state.{}, i))); }}",
@@ -1905,9 +1960,9 @@ static void laghu_unescape_inplace(char* s) {
                 let _ = writeln!(out, "JNIEXPORT jint JNICALL {}(JNIEnv* env, jobject thiz) {{ (void)env; (void)thiz; LAGHU_JNI_GUARD; return g_state.{}.len; }}",
                     jni(&format!("nativeGet{}Count", cap)), f.name);
                 if let Some(parts) = gen.list_row_parts(&f.name) {
-                    let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz, jint i) {{ (void)thiz; LAGHU_JNI_GUARD; if (i < 0 || i >= g_state.{}.len) return (*env)->NewStringUTF(env, \"\"); char laghu_row[2048]; int laghu_off = 0; long long laghu_it = LaghuPVInt_get(&g_state.{}, i);",
+                    let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz, jint i) {{ (void)thiz; LAGHU_JNI_GUARD; if (i < 0 || i >= g_state.{}.len) return (*env)->NewStringUTF(env, \"\"); char laghu_row[8192]; int laghu_off = 0; long long laghu_it = LaghuPVInt_get(&g_state.{}, i);",
                         jni(&format!("nativeGet{}Row", cap)), f.name, f.name);
-                    out.push_str(&row_parts_c(gen, "Int", &parts));
+                    out.push_str(&row_parts_c(gen, "Int", gen.list_row_template(&f.name).as_ref(), &parts));
                     out.push_str("    return (*env)->NewStringUTF(env, laghu_row); }\n");
                 } else {
                     let _ = writeln!(out, "JNIEXPORT jstring JNICALL {}(JNIEnv* env, jobject thiz, jint i) {{ (void)thiz; LAGHU_JNI_GUARD; char laghu_row[64]; if (i < 0 || i >= g_state.{}.len) laghu_row[0] = 0; else snprintf(laghu_row, sizeof(laghu_row), \"%lld\", LaghuPVInt_get(&g_state.{}, i)); return (*env)->NewStringUTF(env, laghu_row); }}",

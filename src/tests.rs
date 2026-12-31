@@ -442,7 +442,7 @@ fn collections_ops_filter_map_sort_rows_and_lab_verdicts() {
     for code in ["E3104", "E3105", "E3106", "E3107"] {
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 100);
+    assert_eq!(ERROR_CODE_FIXES.len(), 101);
     // Misuse shapes: sort() on records, sortBy on scalars, impure
     // filter function, mutation in draw.
     let sort_rec = "record Item { id: Int = 0, title: String = \"\", value: Int = 0 } state S { items: List<Item> = [] } screen M(state: S) { column { button(label = \"G\") { state.items.sort() } } }";
@@ -1383,7 +1383,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     assert!(load_program_file("examples/lab.laghu").is_ok());
     // Gallery: every E-code literal in this file has a fix entry,
     // and every entry has non-empty fix text.
-    assert_eq!(ERROR_CODE_FIXES.len(), 100);
+    assert_eq!(ERROR_CODE_FIXES.len(), 101);
     for (code, fix) in ERROR_CODE_FIXES { assert!(!fix.is_empty(), "{}", code); }
     let own = include_str!("main.rs");
     let mut i = 0;
@@ -1409,7 +1409,7 @@ fn toolchain_slice_fix_context_preview_fmt_gallery() {
     let (c, kt, manifest) = generate(&lab).unwrap();
     assert!(kt.contains("toolchainInfo"));
     assert!(kt.contains("hostShrink=r8"), "Phase 1.4 host diet constant");
-    assert!(kt.contains("galleryCodes=100"));
+    assert!(kt.contains("galleryCodes=101"));
     assert!(kt.contains("toolchainVerdict()"));
     assert!(kt.contains("galleryVerdict()"));
     assert!(kt.contains("hotReloadVerdict()"));
@@ -1440,7 +1440,7 @@ fn checker_depth_phase13_expression_typing() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 100);
+    assert_eq!(ERROR_CODE_FIXES.len(), 101);
     // Previously-C-failing ill-typed snippets now get E-codes.
     let base = "state S { count: Int = 0, name: String = \"x\", flag: Bool = true, ratio: F64 = 1, items: List<Int> = [] } ";
     let screen = |body: &str| format!(
@@ -1580,7 +1580,7 @@ fn facade_extension_points_phase15() {
         assert!(codes(src).contains(&code), "expected {} in {:?}", code, codes(src));
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 100);
+    assert_eq!(ERROR_CODE_FIXES.len(), 101);
     let base = "state S { r: String = \"\", n: Int = 0 } ";
     for (src, code) in [
         // widget context
@@ -1622,7 +1622,7 @@ fn memory_startup_size_budgets_phase16_17() {
         "nativeSetRMemoryBudget", "nativeSetRStartupBudget"] {
         assert!(kt.contains(needle), "missing {}", needle);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 100);
+    assert_eq!(ERROR_CODE_FIXES.len(), 101);
     // Weather/hello declare no memory/size caps: constants -1.
     for src in [include_str!("../examples/weather.laghu"), include_str!("../examples/hello.laghu")] {
         let prog = check_source(src).expect("checks");
@@ -1725,7 +1725,7 @@ fn phase4_generics_result_modules_ime_security() {
             "{} expected {} got {:?}", file, code, diags.iter().map(|d| d.code).collect::<Vec<_>>());
         assert!(ERROR_CODE_FIXES.iter().any(|(c, _)| *c == code), "fix entry {}", code);
     }
-    assert_eq!(ERROR_CODE_FIXES.len(), 100);
+    assert_eq!(ERROR_CODE_FIXES.len(), 101);
 }
 
 
@@ -3240,4 +3240,74 @@ fn discrete_controls_0310() {
     ] {
         assert!(check_source(bad).is_err(), "bad discrete control accepted: {}", bad);
     }
+}
+
+#[test]
+fn material_spacing_0310() {
+    // Generic material/spacing update: token material on every
+    // surface, stack/flow gaps, no visible scrollbar, switch token
+    // colours, status-bar contract, row card + tag, E4012 whitelist.
+    let src = "app \"Material Bench\" package \"app.example.material\" version \"0.1.0\" code 1\n\
+        record Row { title: String = \"\", detail: String = \"\", tag: String = \"\", action: String = \"\", edit: String = \"\", card: String = \"#FFFDF8\", ink: String = \"#1C2438\", tagBg: String = \"#B3261E\", tagInk: String = \"#FFFFFF\", topEdge: String = \"#FFFFFF\", border: String = \"#D8C3A5\", lift: Int = 3 }\n\
+        state S { rows: List<Row> = [], segment: Int = 0, filter: Int = 0, haptics: Bool = true, dark: Bool = false, got: Int = 3, total: Int = 10, name: String = \"\", nameError: String = \"\" }\n\
+        fun ground(state: S) -> String { if (state.dark) { return \"#11182B\" } return \"#EFE6D4\" }\n\
+        fun lift(state: S) -> F64 { return 2.0 }\n\
+        screen Main(state: S) { column(background = ground(state), windowBackground = ground(state), statusBarIcons = \"auto\", paddingX = 16, paddingY = 12, gap = 12) { \
+        row(gap = 12) { text(\"Cupboard\", size = 28, weight = 1) button(label = \"Settings\", radius = 14, elevation = lift(state), shadowDirection = \"downRight\", shadowSoftness = 0.65, topEdgeColor = \"#FFFFFF\") { state.filter = 0 } } \
+        segmented(label = \"View\", bind = state.segment, options = \"Need|Have|All\", background = \"#D8C3A5\", selectedBackground = \"#22356E\", selectedColor = \"#FFFFFF\", radius = 16, elevation = 1, selectedElevation = 3, gap = 4, padding = 4) { state.got = state.segment } \
+        flow(columnGap = 8, rowGap = 8) { chip(label = \"Produce\", selected = state.filter == 0, background = \"#FFFDF8\", selectedBackground = \"#22356E\", selectedColor = \"#FFFFFF\", radius = 999, elevation = 1, selectedElevation = 3, shadowDirection = \"downRight\", shadowSoftness = 0.7) { state.filter = 0 } } \
+        switch(label = \"Haptic feedback\", bind = state.haptics, background = \"#FFFDF8\", thumbColor = \"#FFFDF8\", checkedThumbColor = \"#FFFFFF\", trackColor = \"#D8C3A5\", checkedTrackColor = \"#22356E\", radius = 14, elevation = 2) \
+        textfield(hint = \"Search\", bind = state.name, error = state.nameError, background = \"#FFFDF8\", radius = 14, elevation = 2, gap = 4) { state.nameError = \"\" } \
+        list(state.rows, height = 600, sticky = true, label = \"Items\", background = ground(state), paddingX = 4, rowGap = 12, scrollbar = false, stickyBackground = \"#22356E\", stickyColor = \"#FFFFFF\", stickyRadius = 14, stickyElevation = 3, stickyInset = 4) { \
+        row(background = item.card, radius = 18, elevation = item.lift, shadowAlpha = 0.28, shadowDirection = \"downRight\", shadowSoftness = 0.72, topEdgeColor = item.topEdge, borderColor = item.border, borderWidth = 1, paddingX = 16, paddingY = 12, gap = 8, actionGap = 8) { \
+        text(item.title, color = item.ink, size = 17, bold = true) \
+        text(item.detail, color = item.ink, size = 14, hideWhenEmpty = true) \
+        text(item.tag, color = item.tagInk, background = item.tagBg, size = 13, bold = true, hideWhenEmpty = true, tag = true, radius = 999) \
+        button(label = item.action, color = \"#FFFFFF\", background = \"#22356E\", hideWhenEmpty = true, radius = 12, elevation = 2) { state.got = itemIndex } \
+        button(label = item.edit, color = item.ink, background = \"#D8C3A5\", hideWhenEmpty = true, radius = 12, elevation = 1) { state.got = itemIndex } } } } }";
+    let prog = check_source(src).expect("material/spacing source checks clean");
+    let (c, kt, _m) = generate(&prog).unwrap();
+    for needle in ["row:bg=%s", "tag=1", "el=%lld", "ag=8", "tc=%s"] {
+        assert!(c.contains(needle), "generated C row spec missing {}: {}", needle, c);
+    }
+    for needle in ["LaghuMaterialDrawable", "LaghuFlowLayout", "setGaps",
+                   "isVerticalScrollBarEnabled = false", "isHorizontalScrollBarEnabled = false",
+                   "switchColors", "LaghuMaterial.window", "\"auto\"",
+                   "clipChildren = false", "clipToPadding = false",
+                   "shadowDirection", "topEdge", "selectedElevation"] {
+        // shadowDirection/topEdge/selectedElevation are source tokens;
+        // generated host carries their values, checked below.
+        if matches!(needle, "shadowDirection" | "topEdge" | "selectedElevation") { continue; }
+        assert!(kt.contains(needle), "generated host missing {}", needle);
+    }
+    assert!(kt.contains("\"downRight\""), "shadow direction value missing from host");
+    // Plain background / sheet / textfield still pull the helper in.
+    for plain in [
+        "state S { t: String = \"\" }\nscreen M(state: S) { column { text(state.t, background = \"#FFFDF8\", padding = 8) } }",
+        "state S { open: Bool = false, name: String = \"\" }\nscreen M(state: S) { column { textfield(hint = \"Name\", bind = state.name) sheet(label = \"S\", open = state.open) { text(\"x\") } } }",
+    ] {
+        let p = check_source(plain).expect("plain surface checks clean");
+        let (_c, kt, _m) = generate(&p).unwrap();
+        assert!(kt.contains("LaghuMaterial"), "material helper missing for plain surface");
+    }
+    // E4012: unknown/duplicate args, vocabularies, scrollbar,
+    // status contract, discrete shapes.
+    for bad in [
+        "state S { t: String = \"\" }\nscreen M(state: S) { column(sparkle = true) { text(state.t) } }",
+        "state S { t: String = \"\" }\nscreen M(state: S) { column(gap = 8, gap = 12) { text(state.t) } }",
+        "state S { t: String = \"\" }\nscreen M(state: S) { column { text(state.t, shadowDirection = \"sideways\") } }",
+        "state S { t: String = \"\" }\nscreen M(state: S) { column { text(state.t, radius = \"round\") } }",
+        "state S { t: String = \"\" }\nscreen M(state: S) { column { text(state.t, gap = -4) } }",
+        "state S { items: List<String> = [] }\nscreen M(state: S) { column { list(state.items, scrollbar = true) { text(item) } } }",
+        "state S { t: String = \"\" }\nscreen M(state: S) { column(statusBarIcons = \"auto\") { text(state.t) } }",
+        "state S { t: String = \"\" }\nscreen M(state: S) { column(windowBackground = \"#EFE6D4\", statusBarIcons = \"light\") { text(state.t) } }",
+        "state S { seg: Int = 0 }\nscreen M(state: S) { column { segmented(label = \"V\", bind = state.seg, options = \"Only\") } }",
+        "state S { f: Int = 0 }\nscreen M(state: S) { column { chip(label = \"C\") { state.f = 1 } } }",
+        "state S { got: Int = 0 }\nscreen M(state: S) { column { progress(label = \"P\", value = state.got, max = 10, style = \"pie\") } }",
+    ] {
+        let codes = codes(bad);
+        assert!(codes.contains(&"E4012"), "expected E4012 for {:?}, got {:?}", bad, codes);
+    }
+    // Sheet/dialog/switch shape stays E4007.
+    assert!(codes("state S { x: Bool = false }\nscreen M(state: S) { column { switch(label = \"s\") } }").contains(&"E4007"));
 }

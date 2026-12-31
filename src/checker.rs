@@ -804,10 +804,25 @@ pub(crate) fn library_diags(decls: &[Decl]) -> Vec<Diag> {
                                 n.line, n.col, "write sticky = true")); }
                         }
                         Some("label") | Some("background") | Some("bg")
-                        | Some("stickyBackground") | Some("stickyColor") => {}
+                        | Some("stickyBackground") | Some("stickyColor")
+                        | Some("radius") | Some("elevation") | Some("shadowColor")
+                        | Some("shadowAlpha") | Some("shadowDx") | Some("shadowDy")
+                        | Some("shadowSoftness") | Some("shadowDirection")
+                        | Some("topEdgeColor") | Some("topEdgeWidth")
+                        | Some("borderColor") | Some("borderWidth")
+                        | Some("padding") | Some("paddingX") | Some("paddingY")
+                        | Some("paddingStart") | Some("paddingEnd")
+                        | Some("paddingTop") | Some("paddingBottom")
+                        | Some("gap") | Some("rowGap") | Some("columnGap")
+                        | Some("dividerHeight") | Some("scrollbar")
+                        | Some("stickyRadius") | Some("stickyElevation")
+                        | Some("stickyShadowColor") | Some("stickyTopEdgeColor")
+                        | Some("stickyInset") | Some("stickyTopInset")
+                        | Some("visible") | Some("weight") | Some("align")
+                        | Some("liveRegion") | Some("focusOrder") => {}
                         Some(other) => diags.push(Diag::new("E3302",
                             format!("list argument '{}' is not known — list(state.field, height = 420, grid = true, select = state.selectedIndex, sticky = true)", other),
-                            n.line, n.col, "use height, grid, select, sticky, label, or background")),
+                            n.line, n.col, "use height, grid, select, sticky, label, background, material, or spacing arguments")),
                     }
                 }
             }
@@ -1010,7 +1025,8 @@ pub(crate) fn collection_effect_diags(decls: &[Decl], effects: &BTreeMap<String,
 // Error codes: E4001 parallax/layer, E4002 measured-text args,
 // E4003 font role, E4004 scene shape, E4005 event-into-state,
 // E4006 typed seam (facade record/requires, checked in program.rs),
-// E4007 sheet/dialog/switch shape, E4008 contrast.
+// E4007 sheet/dialog/switch shape, E4008 contrast, E4012
+// discrete-control shape + primitive argument whitelist/material.
 
 /// Named canvas palette (same values the GPU/HWUI hosts draw) plus
 /// #RGB/#RRGGBB/#AARRGGBB. Returns (r,g,b) 0..255, alpha composited
@@ -1239,15 +1255,379 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
         }
     }
 
+
+    // Primitive argument contract (0.31.0 generic update, E4012):
+    // unknown named arguments are loud, never silently ignored.
+    // Material/spacing token values are numeric expressions over
+    // state (or item fields in a row); vocabularies are closed.
+    let fun_ret: BTreeMap<String, Option<String>> = decls.iter().filter_map(|d| match d {
+        Decl::Fun { name, ret, .. } | Decl::Task { name, ret, .. }
+        | Decl::Extern { name, ret, .. } | Decl::Facade { name, ret, .. } =>
+            Some((name.clone(), ret.as_ref().map(|t| t.name.clone()))),
+        _ => None,
+    }).collect();
+    let app_field_types: BTreeMap<String, &TypeExpr> = app_fields
+        .map(|fs| fs.iter().map(|f| (f.name.clone(), &f.ty)).collect())
+        .unwrap_or_default();
+    fn numeric_expr(e: &Expr, app: &BTreeMap<String, &TypeExpr>,
+                    records: &BTreeMap<String, &Vec<Field>>,
+                    fun_ret: &BTreeMap<String, Option<String>>,
+                    row_elem: Option<&str>) -> bool {
+        match e {
+            Expr::Int(_) | Expr::Float(_) | Expr::Dp(_) => true,
+            Expr::Unary(op, inner) => (op == "-" || op == "+")
+                && numeric_expr(inner, app, records, fun_ret, row_elem),
+            Expr::Binary(a, op, b) => matches!(op.as_str(), "+" | "-" | "*" | "/" | "%")
+                && numeric_expr(a, app, records, fun_ret, row_elem)
+                && numeric_expr(b, app, records, fun_ret, row_elem),
+            Expr::Field(base, f) => match &**base {
+                Expr::Ident(n, _, _) if n == "state" =>
+                    app.get(f).map(|t| matches!(t.name.as_str(), "Int" | "F64") && !t.optional).unwrap_or(false),
+                Expr::Ident(n, _, _) if n == "item" => row_elem
+                    .and_then(|elem| records.get(elem))
+                    .and_then(|fs| fs.iter().find(|x| &x.name == f))
+                    .map(|x| matches!(x.ty.name.as_str(), "Int" | "F64") && !x.ty.optional)
+                    .unwrap_or(false),
+                _ => false,
+            },
+            Expr::Call(callee, _, _, _) => match &**callee {
+                Expr::Ident(name, _, _) => matches!(fun_ret.get(name),
+                    Some(Some(t)) if t == "Int" || t == "F64")
+                    || matches!(name.as_str(), "len" | "parseIntOr" | "parseF64Or" | "pow"
+                        | "codepointCount" | "indexOfText" | "fieldInt"),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+    fn literal_num(e: &Expr) -> Option<f64> {
+        match e {
+            Expr::Int(n) => Some(*n as f64),
+            Expr::Float(v) | Expr::Dp(v) => Some(*v),
+            Expr::Unary(op, inner) if op == "-" => literal_num(inner).map(|v| -v),
+            Expr::Unary(op, inner) if op == "+" => literal_num(inner),
+            _ => None,
+        }
+    }
+    fn allowed_args(kind: &str, in_row: bool) -> Option<&'static [&'static str]> {
+        // Shared groups are spelled out per primitive so an argument
+        // the host would ignore on that primitive is still E4012.
+        Some(match (kind, in_row) {
+            ("column" | "row", true) => &["background", "bg", "radius", "elevation",
+                "shadowColor", "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness",
+                "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth",
+                "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "gap", "rowGap", "columnGap", "actionGap"],
+            ("column" | "row", false) => &["background", "bg", "windowBackground", "statusBarIcons",
+                "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+                "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor",
+                "borderWidth", "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd",
+                "paddingTop", "paddingBottom", "gap", "rowGap", "columnGap", "visible",
+                "hideWhenEmpty", "weight", "align", "liveRegion", "focusOrder"],
+            ("flow", false) => &["label", "background", "bg", "windowBackground", "statusBarIcons",
+                "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+                "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor",
+                "borderWidth", "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd",
+                "paddingTop", "paddingBottom", "gap", "rowGap", "columnGap", "visible",
+                "hideWhenEmpty", "weight", "align", "liveRegion", "focusOrder"],
+            ("text", _) => &["color", "background", "bg", "size", "bold", "header", "tag",
+                "ellipsize", "maxLines", "maxWidth", "wrap", "font", "fontScale", "align",
+                "contrastWaiver", "minContrast", "radius", "elevation", "shadowColor",
+                "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness", "shadowDirection",
+                "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth", "padding",
+                "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "visible", "hideWhenEmpty", "weight", "liveRegion", "focusOrder"],
+            ("button", _) => &["label", "color", "background", "bg", "size", "font", "haptic",
+                "contrastWaiver", "minContrast", "radius", "elevation", "shadowColor",
+                "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness", "shadowDirection",
+                "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth", "padding",
+                "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "visible", "hideWhenEmpty", "weight", "align", "liveRegion",
+                "customAction", "focusOrder"],
+            ("switch", _) => &["label", "bind", "color", "background", "bg", "selectedColor",
+                "selectedBackground", "thumbColor", "checkedThumbColor", "trackColor",
+                "checkedTrackColor", "size", "font", "haptic", "radius", "elevation",
+                "shadowColor", "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness",
+                "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth",
+                "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "visible", "hideWhenEmpty", "weight", "align", "liveRegion",
+                "focusOrder"],
+            ("slider", false) => &["label", "bind", "min", "max", "color", "background", "bg",
+                "font", "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx",
+                "shadowDy", "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth",
+                "borderColor", "borderWidth", "padding", "paddingX", "paddingY", "paddingStart",
+                "paddingEnd", "paddingTop", "paddingBottom", "gap", "rowGap", "visible", "weight",
+                "align", "liveRegion", "focusOrder"],
+            ("segmented", false) => &["label", "bind", "options", "color", "background", "bg",
+                "selectedColor", "selectedBackground", "size", "font", "haptic", "radius",
+                "elevation", "selectedElevation", "shadowColor", "shadowAlpha", "shadowDx",
+                "shadowDy", "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth",
+                "borderColor", "borderWidth", "padding", "paddingX", "paddingY", "paddingStart",
+                "paddingEnd", "paddingTop", "paddingBottom", "gap", "columnGap", "visible",
+                "weight", "align", "liveRegion", "focusOrder"],
+            ("chip", false) => &["label", "selected", "color", "background", "bg", "selectedColor",
+                "selectedBackground", "size", "font", "haptic", "radius", "elevation",
+                "selectedElevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+                "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor",
+                "borderWidth", "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd",
+                "paddingTop", "paddingBottom", "visible", "hideWhenEmpty", "weight", "align",
+                "liveRegion", "focusOrder"],
+            ("stepper", false) => &["label", "bind", "min", "max", "step", "color", "background",
+                "bg", "selectedColor", "size", "font", "haptic", "radius", "elevation",
+                "shadowColor", "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness",
+                "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth",
+                "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "gap", "columnGap", "visible", "weight", "align", "liveRegion",
+                "focusOrder"],
+            ("progress", false) => &["label", "value", "max", "style", "height", "color",
+                "background", "bg", "font", "radius", "elevation", "shadowColor", "shadowAlpha",
+                "shadowDx", "shadowDy", "shadowSoftness", "shadowDirection", "topEdgeColor",
+                "topEdgeWidth", "borderColor", "borderWidth", "padding", "paddingX", "paddingY",
+                "paddingStart", "paddingEnd", "paddingTop", "paddingBottom", "visible", "weight",
+                "align", "liveRegion", "focusOrder"],
+            ("textfield", false) => &["label", "hint", "bind", "error", "errorColor", "hintColor",
+                "color", "background", "bg", "inputType", "autofill", "imeAction", "font", "radius",
+                "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness",
+                "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth",
+                "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "gap", "rowGap", "visible", "hideWhenEmpty", "weight", "align",
+                "liveRegion", "focusOrder"],
+            ("imagePlaceholder" | "cover", _) => &["label", "color", "background", "bg", "height",
+                "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+                "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor",
+                "borderWidth", "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd",
+                "paddingTop", "paddingBottom", "visible", "hideWhenEmpty", "weight", "align",
+                "liveRegion", "focusOrder"],
+            ("list", false) => &["label", "height", "grid", "select", "sticky", "stickyBackground",
+                "stickyColor", "stickyRadius", "stickyElevation", "stickyShadowColor",
+                "stickyTopEdgeColor", "stickyInset", "stickyTopInset", "background", "bg", "radius",
+                "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness",
+                "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth",
+                "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "gap", "rowGap", "columnGap", "dividerHeight", "scrollbar",
+                "visible", "weight", "align", "liveRegion", "focusOrder"],
+            ("engineView", false) => &["label", "height", "color", "background", "bg", "radius",
+                "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness",
+                "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor", "borderWidth",
+                "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                "paddingBottom", "visible", "weight", "align", "liveRegion", "focusOrder"],
+            ("scene", false) => &["label", "height", "parallax", "renderer", "padding", "paddingX",
+                "paddingY", "paddingStart", "paddingEnd", "paddingTop", "paddingBottom", "gap",
+                "rowGap", "visible", "weight", "align", "liveRegion", "focusOrder"],
+            ("sheet" | "dialog", false) => &["label", "open", "cancelable", "background", "bg",
+                "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+                "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor",
+                "borderWidth", "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd",
+                "paddingTop", "paddingBottom", "gap", "rowGap", "liveRegion", "focusOrder"],
+            ("canvas", false) => &["label", "height", "cover", "renderer", "color", "background",
+                "bg", "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx", "shadowDy",
+                "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth", "borderColor",
+                "borderWidth", "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd",
+                "paddingTop", "paddingBottom", "visible", "weight", "align", "liveRegion",
+                "focusOrder"],
+            ("pad" | "hostui", false) => &["label", "bind", "height", "overlay", "color",
+                "background", "bg", "radius", "elevation", "shadowColor", "shadowAlpha", "shadowDx",
+                "shadowDy", "shadowSoftness", "shadowDirection", "topEdgeColor", "topEdgeWidth",
+                "borderColor", "borderWidth", "padding", "paddingX", "paddingY", "paddingStart",
+                "paddingEnd", "paddingTop", "paddingBottom", "visible", "hideWhenEmpty",
+                "liveRegion", "focusOrder"],
+            ("background", _) => &[],
+            ("rect", _) => &["x", "y", "w", "h", "color", "color2", "gradient", "radius", "alpha"],
+            ("circle", _) => &["cx", "cy", "r", "color", "color2", "gradient", "stroke", "alpha"],
+            ("line", _) => &["x1", "y1", "x2", "y2", "color", "width", "alpha"],
+            ("drawText", _) => &["text", "x", "y", "size", "color", "background", "bg", "maxWidth",
+                "ellipsize", "wrap", "maxLines", "font", "fontScale", "align", "contrastWaiver",
+                "minContrast", "alpha"],
+            ("crt", _) => &["scanlines", "aperture", "vignette", "curvature"],
+            ("extFrame", _) => &["slot", "producer", "x", "y", "w", "h", "frameW", "frameH", "crop",
+                "scanlines", "curvature", "vignette", "continuous"],
+            ("image", _) => &["asset", "x", "y", "w", "h", "alpha"],
+            ("layer", _) => &["parallax", "scroll"],
+            ("hit", _) => &["label", "x", "y", "w", "h"],
+            _ => return None,
+        })
+    }
+
     // UI walk. Context flags: inside a canvas/scene background (draw
     // commands), inside a list row template (item bindings), inside
     // an overlay (sheet/dialog; nesting rejected).
-    #[derive(Clone, Copy, PartialEq)]
-    enum Ctx { Flow, Draw, Row, Overlay }
-    fn walk(nodes: &[UiNode], ctx: Ctx, fonts: &BTreeSet<String>,
-            field_ty: &dyn Fn(&str) -> Option<String>, diags: &mut Vec<Diag>) {
+    #[derive(Clone, PartialEq)]
+    enum Ctx { Flow, Draw, Row(Option<String>), Overlay }
+    fn walk(nodes: &[UiNode], ctx: &Ctx, fonts: &BTreeSet<String>,
+            field_ty: &dyn Fn(&str) -> Option<String>,
+            app: &BTreeMap<String, &TypeExpr>,
+            records: &BTreeMap<String, &Vec<Field>>,
+            fun_ret: &BTreeMap<String, Option<String>>,
+            diags: &mut Vec<Diag>) {
         for node in nodes {
             let kind = node.kind.as_str();
+            // E4012: primitive argument whitelist + material/spacing
+            // token shapes. Unknown arguments used to be silently
+            // ignored, which shipped skins that did nothing.
+            {
+                let in_row = matches!(ctx, Ctx::Row(_));
+                let row_elem = match ctx { Ctx::Row(e) => e.as_deref(), _ => None };
+                if let Some(allowed) = allowed_args(kind, in_row) {
+                    let mut seen: BTreeSet<&str> = BTreeSet::new();
+                    for a in &node.args {
+                        let Some(name) = a.name.as_deref() else { continue };
+                        if !seen.insert(name) {
+                            diags.push(Diag::new("E4012",
+                                format!("{} argument '{}' is given twice — the host would have to guess which token wins", kind, name),
+                                node.line, node.col, format!("keep one {} = ...", name)));
+                            continue;
+                        }
+                        // List unknown arguments keep their older
+                        // E3302 diagnostic; do not double-report.
+                        if kind != "list" && !allowed.contains(&name) {
+                            diags.push(Diag::new("E4012",
+                                format!("{} argument '{}' is not known — unknown primitive arguments are never silently ignored", kind, name),
+                                node.line, node.col,
+                                format!("use one of: {}", allowed.join(", "))));
+                        }
+                    }
+                }
+                const NUMERIC: &[&str] = &["size", "radius", "elevation", "selectedElevation",
+                    "shadowAlpha", "shadowDx", "shadowDy", "shadowSoftness", "topEdgeWidth",
+                    "borderWidth", "gap", "rowGap", "columnGap", "actionGap", "padding",
+                    "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                    "paddingBottom", "weight", "height", "dividerHeight", "stickyRadius",
+                    "stickyElevation", "stickyInset", "stickyTopInset", "maxWidth"];
+                const NONNEG: &[&str] = &["size", "radius", "elevation", "selectedElevation",
+                    "topEdgeWidth", "borderWidth", "gap", "rowGap", "columnGap", "actionGap",
+                    "padding", "paddingX", "paddingY", "paddingStart", "paddingEnd", "paddingTop",
+                    "paddingBottom", "weight", "height", "dividerHeight", "stickyRadius",
+                    "stickyElevation", "stickyInset", "stickyTopInset", "maxWidth"];
+                for a in &node.args {
+                    let Some(name) = a.name.as_deref() else { continue };
+                    if NUMERIC.contains(&name) && *ctx != Ctx::Draw {
+                        if in_row {
+                            // Row specs encode literals or item fields
+                            // only; anything else would be dropped by
+                            // the row encoder, so it is loud here.
+                            let ok = literal_num(&a.expr).is_some() || matches!(&a.expr,
+                                Expr::Field(base, f) if matches!(&**base, Expr::Ident(n, _, _) if n == "item")
+                                    && row_elem.and_then(|e| records.get(e))
+                                        .and_then(|fs| fs.iter().find(|x| &x.name == f))
+                                        .map(|x| matches!(x.ty.name.as_str(), "Int" | "F64"))
+                                        .unwrap_or(false));
+                            if !ok {
+                                diags.push(Diag::new("E4012",
+                                    format!("row {} {} = ... must be a number literal or item.<Int/F64 field> — row material/spacing tokens are computed per row into the row spec", kind, name),
+                                    node.line, node.col, format!("write {} = 12, or add an Int/F64 field to the row record and write {} = item.<field>", name, name)));
+                            }
+                        } else if !numeric_expr(&a.expr, app, records, fun_ret, row_elem) {
+                            diags.push(Diag::new("E4012",
+                                format!("{} {} = ... is not a numeric token expression — material/spacing values are numbers, state Int/F64 fields, numeric functions of state, or arithmetic over those", kind, name),
+                                node.line, node.col, format!("write {} = 12, {} = state.<Int/F64 field>, or {} = token(state)", name, name, name)));
+                        }
+                        if let Some(v) = literal_num(&a.expr) {
+                            if NONNEG.contains(&name) && v < 0.0 {
+                                diags.push(Diag::new("E4012",
+                                    format!("{} {} = {} is negative — radii, elevations, gaps and padding reserve real space and cannot be negative", kind, name, v),
+                                    node.line, node.col, format!("use {} = 0 or a positive spacing-scale value (4, 8, 12, 16, 24, 32)", name)));
+                            }
+                            if matches!(name, "shadowAlpha" | "shadowSoftness") && !(0.0..=1.0).contains(&v) {
+                                diags.push(Diag::new("E4012",
+                                    format!("{} {} = {} is outside 0..1", kind, name, v),
+                                    node.line, node.col, format!("write {} = 0.5 (0 = hard/none, 1 = soft/full)", name)));
+                            }
+                        }
+                    }
+                    if name == "shadowDirection" {
+                        let ok = matches!(&a.expr, Expr::Str(v) if matches!(v.as_str(),
+                            "none" | "down" | "downRight" | "downLeft" | "right" | "left" | "up" | "upRight" | "upLeft"))
+                            || (in_row && matches!(&a.expr, Expr::Field(base, f)
+                                if matches!(&**base, Expr::Ident(n, _, _) if n == "item")
+                                    && row_elem.and_then(|e| records.get(e))
+                                        .and_then(|fs| fs.iter().find(|x| &x.name == f))
+                                        .map(|x| x.ty.name == "String").unwrap_or(false)));
+                        if !ok {
+                            diags.push(Diag::new("E4012",
+                                format!("{} shadowDirection must be \"none\", \"down\", \"downRight\", \"downLeft\", \"right\", \"left\", \"up\", \"upRight\", or \"upLeft\"", kind),
+                                node.line, node.col, "write shadowDirection = \"downRight\" for a lower-right cast shadow"));
+                        }
+                    }
+                    if name == "align" && kind != "text" && kind != "drawText" {
+                        let ok = matches!(&a.expr, Expr::Str(v) if matches!(v.as_str(), "start" | "center" | "end" | "fill"))
+                            || (in_row && matches!(&a.expr, Expr::Field(base, f)
+                                if matches!(&**base, Expr::Ident(n, _, _) if n == "item")
+                                    && row_elem.and_then(|e| records.get(e))
+                                        .and_then(|fs| fs.iter().find(|x| &x.name == f))
+                                        .map(|x| x.ty.name == "String").unwrap_or(false)));
+                        if !ok {
+                            diags.push(Diag::new("E4012",
+                                format!("{} align must be \"start\", \"center\", \"end\", or \"fill\"", kind),
+                                node.line, node.col, "write align = \"start\""));
+                        }
+                    }
+                    if name == "tag" && !matches!(a.expr, Expr::Bool(_))
+                        && !(in_row && matches!(&a.expr, Expr::Field(base, f)
+                            if matches!(&**base, Expr::Ident(n, _, _) if n == "item")
+                                && row_elem.and_then(|e| records.get(e))
+                                    .and_then(|fs| fs.iter().find(|x| &x.name == f))
+                                    .map(|x| x.ty.name == "Bool").unwrap_or(false))) {
+                        diags.push(Diag::new("E4012",
+                            "text tag = ... takes true or false — a tag wraps its content and never stretches over the row actions".to_string(),
+                            node.line, node.col, "write tag = true"));
+                    }
+                    if name == "scrollbar" && !matches!(a.expr, Expr::Bool(false)) {
+                        diags.push(Diag::new("E4012",
+                            "lists never show a visible scrollbar — scrollbar = true is refused by construction".to_string(),
+                            node.line, node.col, "remove scrollbar = ..., or write scrollbar = false to state the contract"));
+                    }
+                    if name == "statusBarIcons" {
+                        let mode = match &a.expr { Expr::Str(v) => Some(v.as_str()), _ => None };
+                        if !matches!(mode, Some("auto" | "dark" | "light")) {
+                            diags.push(Diag::new("E4012",
+                                "statusBarIcons must be \"auto\", \"dark\", or \"light\" — Android system-bar icons are dark-on-light or light-on-dark, never an arbitrary colour".to_string(),
+                                node.line, node.col, "write statusBarIcons = \"auto\" beside windowBackground"));
+                        } else if ui_arg(node, "windowBackground").is_none() {
+                            diags.push(Diag::new("E4012",
+                                "statusBarIcons without windowBackground — icon contrast is a contract with the window background token, so the two are declared together".to_string(),
+                                node.line, node.col, "add windowBackground = ground(state) beside statusBarIcons = \"auto\""));
+                        } else if matches!(mode, Some("dark" | "light")) {
+                            if let Some(bg) = ui_arg_str(node, "windowBackground") {
+                                let icon = if mode == Some("dark") { "#000000" } else { "#FFFFFF" };
+                                if let Some(ratio) = contrast_ratio(icon, &bg) {
+                                    if ratio < 3.0 {
+                                        diags.push(Diag::new("E4012",
+                                            format!("statusBarIcons = \"{}\" on windowBackground \"{}\" measures {:.2}:1, below 3.00:1 — the system icons would wash out", mode.unwrap(), bg, ratio),
+                                            node.line, node.col, "use statusBarIcons = \"auto\", or pin the opposite icon tone"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if kind == "progress" {
+                    if let Some(a) = ui_arg(node, "style") {
+                        if !matches!(&a.expr, Expr::Str(v) if v == "bar" || v == "ring") {
+                            diags.push(Diag::new("E4012",
+                                "progress style must be \"bar\" or \"ring\"".to_string(),
+                                node.line, node.col, "write style = \"bar\" or style = \"ring\""));
+                        }
+                    }
+                    for req in ["value", "max"] {
+                        match ui_arg(node, req) {
+                            None => diags.push(Diag::new("E4012",
+                                format!("progress has no {} = ... — a progress value is an Int expression over state with a declared maximum", req),
+                                node.line, node.col, "write progress(label = \"Done\", value = state.done, max = state.total)")),
+                            Some(a) if !numeric_expr(&a.expr, app, records, fun_ret, row_elem) =>
+                                diags.push(Diag::new("E4012",
+                                    format!("progress {} = ... is not a numeric expression over state", req),
+                                    node.line, node.col, format!("write {} = state.<Int field>", req))),
+                            _ => {}
+                        }
+                    }
+                }
+                if kind == "chip" && ui_arg(node, "selected").is_none() {
+                    diags.push(Diag::new("E4012",
+                        "chip has no selected = ... — chip selection is a Bool expression over state, so the app owns the truth".to_string(),
+                        node.line, node.col, "write chip(label = \"Produce\", selected = state.filterCat == 0) { state.filterCat = 0 }"));
+                }
+            }
+
             // F1: parallax only on a clipped background layer.
             if ui_arg(node, "parallax").is_some() && !matches!(kind, "scene" | "layer") {
                 diags.push(Diag::new("E4001",
@@ -1372,7 +1752,7 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
             // pills bypassed the 48dp checker; hit(...) declares the
             // region so label + minimum size are compile-checked.
             if kind == "hit" {
-                if ctx != Ctx::Draw {
+                if *ctx != Ctx::Draw {
                     diags.push(Diag::new("E4011", "hit region outside a canvas — hit(label, x, y, w, h) declares a canvas tap region".to_string(),
                         node.line, node.col, "put hit(...) inside canvas(...) { ... }"));
                 }
@@ -1396,7 +1776,7 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
             }
             match kind {
                 "scene" => {
-                    if ctx != Ctx::Flow {
+                    if *ctx != Ctx::Flow {
                         diags.push(Diag::new("E4004", "scene inside a canvas, row, or overlay — a background scene layer is a flow-level container: clipped background behind foreground content".to_string(),
                             node.line, node.col, "put scene(...) at screen flow level"));
                     }
@@ -1416,9 +1796,9 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                     }
                     for (i, child) in node.children.iter().enumerate() {
                         if i == 0 && child.kind == "background" {
-                            walk(&child.children, Ctx::Draw, fonts, field_ty, diags);
+                            walk(&child.children, &Ctx::Draw, fonts, field_ty, app, records, fun_ret, diags);
                         } else {
-                            walk(std::slice::from_ref(child), Ctx::Flow, fonts, field_ty, diags);
+                            walk(std::slice::from_ref(child), &Ctx::Flow, fonts, field_ty, app, records, fun_ret, diags);
                         }
                     }
                 }
@@ -1426,10 +1806,10 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                     diags.push(Diag::new("E4004",
                         "background layer outside scene — the clipped background layer only exists as scene's first child".to_string(),
                         node.line, node.col, "wrap it: scene(label = \"...\", height = 320) { background { ... } column { ... } }"));
-                    walk(&node.children, Ctx::Draw, fonts, field_ty, diags);
+                    walk(&node.children, &Ctx::Draw, fonts, field_ty, app, records, fun_ret, diags);
                 }
                 "layer" => {
-                    if ctx != Ctx::Draw {
+                    if *ctx != Ctx::Draw {
                         diags.push(Diag::new("E4001",
                             "layer outside a canvas/scene background — a parallax layer is a clipped draw layer, not a flow container".to_string(),
                             node.line, node.col, "put layer(parallax = 0.35, scroll = state.scrollY) { rect(...) } inside canvas(...) or scene background { ... }"));
@@ -1441,15 +1821,15 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                                 child.line, child.col, "draw shapes/text in the layer; put controls in the foreground column"));
                         }
                     }
-                    walk(&node.children, Ctx::Draw, fonts, field_ty, diags);
+                    walk(&node.children, &Ctx::Draw, fonts, field_ty, app, records, fun_ret, diags);
                 }
-                "canvas" => walk(&node.children, Ctx::Draw, fonts, field_ty, diags),
+                "canvas" => walk(&node.children, &Ctx::Draw, fonts, field_ty, app, records, fun_ret, diags),
                 "sheet" | "dialog" => {
-                    if ctx == Ctx::Overlay {
+                    if *ctx == Ctx::Overlay {
                         diags.push(Diag::new("E4007", format!("{} inside a sheet/dialog — overlays do not nest in this slice; one state-driven overlay at a time keeps dismissal and focus unambiguous", kind),
                             node.line, node.col, "close this overlay and open the next from state"));
                     }
-                    if ctx == Ctx::Draw || ctx == Ctx::Row {
+                    if *ctx == Ctx::Draw || matches!(ctx, Ctx::Row(_)) {
                         diags.push(Diag::new("E4007", format!("{} inside a canvas or list row — an overlay is screen-level UI driven by state", kind),
                             node.line, node.col, "put sheet/dialog at screen flow level"));
                     }
@@ -1471,9 +1851,9 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                         diags.push(Diag::new("E4007", format!("{} is empty — an overlay with no content traps focus on nothing", kind),
                             node.line, node.col, "add text/button content, including a way to close it"));
                     }
-                    walk(&node.children, Ctx::Overlay, fonts, field_ty, diags);
+                    walk(&node.children, &Ctx::Overlay, fonts, field_ty, app, records, fun_ret, diags);
                 }
-                "switch" if ctx != Ctx::Row => {
+                "switch" if !matches!(ctx, Ctx::Row(_)) => {
                     match ui_state_field(node, "bind") {
                         Some(f) => match field_ty(&f).as_deref() {
                             Some("Bool") => {}
@@ -1503,21 +1883,21 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                         } }
                     }
                 }
-                "segmented" | "stepper" if ctx != Ctx::Row => {
+                "segmented" | "stepper" if !matches!(ctx, Ctx::Row(_)) => {
                     // Discrete Int controls (0.31.0): bind is an Int
                     // state field the host writes before the handler
                     // runs; segmented needs pipe-separated options.
                     match ui_state_field(node, "bind") {
                         Some(f) => match field_ty(&f).as_deref() {
                             Some("Int") => {}
-                            Some(t) => diags.push(Diag::new("E4007",
+                            Some(t) => diags.push(Diag::new("E4012",
                                 format!("{} bind = state.{} is {}, not Int", kind, f, t),
                                 node.line, node.col, format!("bind the {} to an Int state field", kind))),
-                            None => diags.push(Diag::new("E4007",
+                            None => diags.push(Diag::new("E4012",
                                 format!("{} bind = state.{} names no state field", kind, f),
                                 node.line, node.col, format!("add {}: Int = 0 to the state declaration", f))),
                         },
-                        None => diags.push(Diag::new("E4007",
+                        None => diags.push(Diag::new("E4012",
                             format!("{} has no bind = state.<IntField> — its value is a state value, so process death and dismissal stay consistent", kind),
                             node.line, node.col, format!("write {}(label = \"...\", bind = state.value{})", kind,
                                 if kind == "segmented" { ", options = \"One|Two\"" } else { ", min = 0, max = 99" }))),
@@ -1525,7 +1905,7 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                     if kind == "segmented" {
                         match ui_arg_str(node, "options") {
                             Some(o) if o.split('|').filter(|s| !s.trim().is_empty()).count() >= 2 => {}
-                            _ => diags.push(Diag::new("E4007",
+                            _ => diags.push(Diag::new("E4012",
                                 "segmented needs options = \"One|Two|Three\" with at least two pipe-separated options".to_string(),
                                 node.line, node.col, "write options = \"Need|Have|All\"")),
                         }
@@ -1540,20 +1920,24 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                 "list" => {
                     // Row template parts bind item.*; measured-text and
                     // parallax rules still apply inside.
+                    let elem = node.args.first()
+                        .and_then(|a| coll_state_field(&a.expr))
+                        .and_then(|f| app.get(&f).copied())
+                        .and_then(|t| t.args.first().map(|a| a.name.clone()));
                     for child in &node.children {
-                        walk(std::slice::from_ref(child), Ctx::Row, fonts, field_ty, diags);
+                        walk(std::slice::from_ref(child), &Ctx::Row(elem.clone()), fonts, field_ty, app, records, fun_ret, diags);
                     }
                 }
-                _ => walk(&node.children, ctx, fonts, field_ty, diags),
+                _ => walk(&node.children, ctx, fonts, field_ty, app, records, fun_ret, diags),
             }
         }
     }
     for d in decls {
         if let Decl::Screen { body, .. } = d {
-            walk(body, Ctx::Flow, &fonts, &field_ty, &mut diags);
+            walk(body, &Ctx::Flow, &fonts, &field_ty, &app_field_types, &records, &fun_ret, &mut diags);
         }
         if let Decl::Widget { body, .. } = d {
-            walk(body, Ctx::Flow, &fonts, &field_ty, &mut diags);
+            walk(body, &Ctx::Flow, &fonts, &field_ty, &app_field_types, &records, &fun_ret, &mut diags);
         }
     }
     diags
