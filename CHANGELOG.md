@@ -2,6 +2,16 @@
 
 This file records shipped versions and the device evidence attached to them. Failed runs stay in the record with their causes. Host and CI results are labelled as host and CI results. Nothing here calls a feature device-proven unless a saved device report or a recorded device verdict supports it.
 
+## 0.31.0, 2026-12-31
+
+Added discrete controls driven by the Cupboard & Cart pantry bench: `segmented` and `stepper` bound to Int state fields (host writes the bind before the handler, like `switch`), `chip` with a Bool selected expression, and `progress` bar/ring over Int expressions. All four carry the E1001 label contract; segmented/stepper bind and options shapes are E4007.
+
+Colour arguments now accept String expressions over state (token fields or String-returning functions), so skins are semantic token values computed in Laghu rather than host constants. `visible`, `hideWhenEmpty`, `radius`, `elevation`, `padding`, dynamic labels, and state-driven `haptic` apply across flow controls. `textfield` gained an inline error contract (`error = state.<String>`, empty means valid, polite live region) and a change handler for live search. List rows take per-item style arguments (colour, background, size, bold, header flag, radius, hide-when-empty, haptic), consecutive row buttons share one horizontal row, `sticky = true` pins the current header row while scrolling, and the row signature hashes every row so a middle row changing state rebinds.
+
+`fun onLaunch(inout state: S)` runs once per process start after restore, before the first frame, for versioned first-launch seeding. `event appearance: Bool into <field>` delivers the system night mode on process start. Fixed negative Int/F64 defaults (`filter: Int = -1`) silently defaulting to 0 in state and record constructors, and XML-escaped the manifest label so names with `&` package correctly.
+
+Host and CI results only at this entry: compiler tests 89 passed, cookbook snippets verified, tracker/weather/lab examples check clean. The new primitives are not device-proven until the Cupboard & Cart device gate passes.
+
 ## 0.30.5, 2026-12-22
 
 Fixed whole-number `F64` literals in generated code. Rust formatting had printed `7.0` as `7`, so generated C evaluated `7 / 2` as integer division. The compiler now emits a decimal point for floating literals in C, generated Kotlin, state and record defaults, and formatted Laghu output. A regression test pins `(7.0 / 2.0)` in generated C and rejects `(7 / 2)`.

@@ -1708,6 +1708,30 @@ impl<'a> TyCtx<'a> {
                         self.expect(&got, &Ty::Float, "E3201",
                             "the F64 field this slider adjusts (bind = state.<F64>)", span, diags);
                     }
+                    ("segmented", Some("bind")) | ("stepper", Some("bind")) => {
+                        self.expect(&got, &Ty::Int, "E3201",
+                            "the Int field this control writes (bind = state.<Int>)", span, diags);
+                    }
+                    (_, Some("background")) | (_, Some("bg")) | (_, Some("selectedColor"))
+                    | (_, Some("selectedBackground")) | (_, Some("errorColor"))
+                    | (_, Some("hintColor")) | (_, Some("options")) | (_, Some("error"))
+                    | (_, Some("stickyColor")) | (_, Some("stickyBackground")) | (_, Some("windowBackground")) => {
+                        self.expect(&got, &Ty::Str, "E3201",
+                            &format!("the {} argument (a colour or text String)", a.name.as_deref().unwrap_or("")), span, diags);
+                    }
+                    (_, Some("selected")) | (_, Some("visible")) | (_, Some("haptic"))
+                    | (_, Some("bold")) | (_, Some("header")) | (_, Some("sticky")) | (_, Some("hideWhenEmpty")) => {
+                        self.expect(&got, &Ty::Bool, "E3204",
+                            &format!("the {} argument", a.name.as_deref().unwrap_or("")), span, diags);
+                    }
+                    ("progress", Some("value")) | ("progress", Some("max"))
+                    | ("stepper", Some("min")) | ("stepper", Some("max")) | ("stepper", Some("step"))
+                    | (_, Some("radius")) | (_, Some("padding")) | (_, Some("elevation")) => {
+                        if !matches!(got, Ty::Int | Ty::Float | Ty::Dp | Ty::Unknown) {
+                            self.expect(&got, &Ty::Int, "E3201",
+                                &format!("the {} argument (a number)", a.name.as_deref().unwrap_or("")), span, diags);
+                        }
+                    }
                     ("slider", Some("min")) | ("slider", Some("max"))
                     | ("extFrame", Some("slot")) | ("extFrame", Some("producer"))
                     | ("extFrame", Some("frameW")) | ("extFrame", Some("frameH"))

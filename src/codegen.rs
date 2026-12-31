@@ -114,10 +114,10 @@ impl<'a> Gen<'a> {
         let (package, version_name, version_code) = prog.decls.iter().find_map(|d| match d {
             Decl::App { package, version_name, version_code, .. } => Some((
                 package.clone().unwrap_or_else(|| "app.laghu.proto".into()),
-                version_name.clone().unwrap_or_else(|| "0.30.5".into()),
-                version_code.unwrap_or(57),
+                version_name.clone().unwrap_or_else(|| "0.31.0".into()),
+                version_code.unwrap_or(58),
             )), _ => None,
-        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.30.5".into(), 57));
+        }).unwrap_or_else(|| ("app.laghu.proto".into(), "0.31.0".into(), 58));
         let theme = prog.decls.iter().find_map(|d| match d {
             Decl::Theme { name, .. } => Some(name.clone()), _ => None,
         });
@@ -388,7 +388,9 @@ impl<'a> Gen<'a> {
     pub(crate) fn buttons(&self) -> Vec<&UiNode> {
         fn walk<'b>(nodes: &'b [UiNode], out: &mut Vec<&'b UiNode>) {
             for n in nodes {
-                if n.kind == "button" || n.kind == "switch" || n.kind == "pad" || n.kind == "hostui" { out.push(n); }
+                if n.kind == "button" || n.kind == "switch" || n.kind == "pad" || n.kind == "hostui"
+                    || n.kind == "segmented" || n.kind == "chip" || n.kind == "stepper"
+                    || (n.kind == "textfield" && !n.handler.is_empty()) { out.push(n); }
                 // Row-template switch/button are row actions, not
                 // screen events; do not descend into list templates
                 // or draw layers. Sheet/dialog/scene foreground
@@ -709,6 +711,12 @@ impl<'a> Gen<'a> {
     // queued on background commits before process death with no
     // poll. Shape checked E3907 like onBack.
     pub(crate) fn has_on_pause(&self) -> bool { self.has_hook("onPause") }
+    // `fun onLaunch(inout state: S)` (0.31.0): host calls it once
+    // per process start, after state restore and the appearance
+    // event, before the first frame; the host persists after it.
+    // First-launch seeding belongs here behind a versioned
+    // seedVersion field, so updates never overwrite user edits.
+    pub(crate) fn has_on_launch(&self) -> bool { self.has_hook("onLaunch") }
     fn has_hook(&self, hook: &str) -> bool {
         self.prog.decls.iter().any(|d| matches!(d,
             Decl::Fun { name, params, ret, .. }
@@ -1631,6 +1639,11 @@ impl<'a> CCtx<'a> {
                 None => vals.push(match (&f.default, cat_of_type(&f.ty)) {
                     (Some(Expr::Str(s)), _) => format!("\"{}\"", c_escape(&strip_templates(s))),
                     (Some(Expr::Int(n)), _) => n.to_string(),
+                    (Some(Expr::Unary(op, inner)), _) if op == "-" => match &**inner {
+                        Expr::Int(n) => format!("-{}", n),
+                        Expr::Float(v) => format!("-{}", float_lit(*v)),
+                        _ => "0".into(),
+                    },
                     (Some(Expr::Bool(b)), _) => if *b { "1".into() } else { "0".into() },
                     (Some(Expr::Float(v)), _) => float_lit(*v),
                     (_, Cat::Str) => "\"\"".into(),

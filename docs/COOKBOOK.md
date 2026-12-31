@@ -1820,6 +1820,92 @@ screen Main(state: S) {
 }
 ```
 
+### Discrete controls, token colours, styled rows (0.31.0)
+
+`segmented(label, bind = state.<Int>, options = "Need|Have|All")`
+and `stepper(label, bind = state.<Int>, min, max, step)` write
+their bind in the host before the handler runs, like `switch`.
+`chip(label, selected = <Bool expression>)` is a toggle-shaped
+button; the app owns the truth. `progress(label, value, max,
+style = "bar"|"ring")` renders Int expressions over state; show
+the same numbers as text beside it. All four need a label
+(E1001); segmented/stepper binds and options are checked (E4007).
+
+Colour arguments (`color`, `background`, `selectedColor`,
+`selectedBackground`, `errorColor`, `hintColor`,
+`stickyColor`, `stickyBackground`, `windowBackground`) accept a
+literal or any String expression over state — a token field or a
+String-returning function of state. Skins are token values
+computed in Laghu, not host constants; the checker still proves
+declared literal contrast pairs, and dynamic pairs need a
+declared representative pair. `visible = <Bool expression>`,
+`hideWhenEmpty = <String expression>`, `radius`, `elevation`,
+`padding`, dynamic `label = <String expression>`, and
+`haptic = <Bool expression>` apply across the flow controls.
+
+Forms: `textfield(..., error = state.<String>, errorColor = ...)`
+presents the error inline under the field with a polite live
+region; empty means valid. The save handler sets the error field
+and keeps the sheet open — validation lives in Laghu, presentation
+in the host. A textfield handler block runs on every change
+after the bind writes (live search); it refreshes without
+persisting per keystroke.
+
+Lists: row parts take style arguments bound to item fields —
+`text(item.title, color = item.ink, background = item.card,
+size = 17, bold = item.bold, header = item.isHeader, radius =
+14, hideWhenEmpty = true)`, `button(label = item.action, color =
+item.actionInk, background = item.actionBg, haptic = item.hap)`.
+Consecutive row buttons share one horizontal row.
+`list(..., sticky = true, stickyBackground, stickyColor)` pins
+the current `header = true` row at the top of the list viewport
+while scrolling. The row signature hashes every row, so a middle
+row changing state rebinds.
+
+Lifecycle: `fun onLaunch(inout state: S)` runs once per process
+start after state restore, before the first frame; the host
+persists after it. First-launch seeding belongs there behind a
+versioned seed field. `event appearance: Bool into <field>`
+delivers the system night mode on every process start (a
+dark-mode toggle recreates the activity). Negative Int/F64
+defaults (`filter: Int = -1`) are honoured in state and records.
+
+```laghu
+app "Pantry Bench" package "app.example.pantry" version "0.1.0" code 1
+
+event appearance: Bool into systemDark
+
+record Row { title: String = "", ink: String = "#1C2438", header: Bool = false }
+
+state S {
+    rows: List<Row> = [], segment: Int = 0, qty: Int = 1,
+    filter: Int = -1, systemDark: Bool = false,
+    name: String = "", nameError: String = "", got: Int = 3, total: Int = 10
+}
+
+fun ink(state: S) -> String {
+    if (state.systemDark) { return "#F2EAD8" }
+    return "#1C2438"
+}
+
+fun onLaunch(inout state: S) { state.got = 3 }
+
+screen Main(state: S) {
+    column(background = "#EFE6D4", windowBackground = "#EFE6D4") {
+        segmented(label = "View", bind = state.segment, options = "Need|Have|All", color = ink(state), background = "#D8C3A5", selectedColor = "#FFFFFF", selectedBackground = "#22356E") { state.got = state.segment }
+        progress(label = "Progress", value = state.got, max = state.total, color = "#E9B44C", background = "#D8C3A5")
+        chip(label = "Dairy", selected = state.filter == 1, color = ink(state), background = "#FFFDF8", selectedColor = "#FFFFFF", selectedBackground = "#22356E") { state.filter = 1 }
+        stepper(label = "Quantity", bind = state.qty, min = 0, max = 99)
+        textfield(hint = "Name", bind = state.name, error = state.nameError, errorColor = "#B3261E") { state.nameError = "" }
+        list(state.rows, height = 400, sticky = true, label = "Items", stickyBackground = "#D8C3A5") {
+            row {
+                text(item.title, color = item.ink, background = "#FFFDF8", size = 17, header = item.header, radius = 14)
+            }
+        }
+    }
+}
+```
+
 ## 21. Errors and repairs
 
 Every diagnostic has a stable E-code and a fix suggestion; codes

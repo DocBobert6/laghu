@@ -278,6 +278,20 @@ pub(crate) fn check_ui(
                     } },
                 }
             }
+            // Discrete controls (0.31.0): segmented/chip/stepper are
+            // touch targets, progress is a labelled value; all four
+            // carry the same E1001 label contract as switch/slider.
+            "segmented" | "chip" | "stepper" | "progress" => {
+                match arg("label") {
+                    None => diags.push(Diag::new("E1001",
+                        format!("this {} has no label — TalkBack users will hear only \"{}\"", node.kind, node.kind),
+                        node.line, node.col, "add label = \"...\" describing what it controls")),
+                    Some(a) => if let Expr::Str(s) = &a.expr { if s.trim().is_empty() {
+                        diags.push(Diag::new("E1001", format!("this {}'s label is empty", node.kind),
+                            node.line, node.col, "give it a descriptive label"));
+                    } },
+                }
+            }
             "pad" | "hostui" => {
                 // Pointer pad (seam 0.4): the label is the
                 // accessibility contract (E1001); every gesture-only
@@ -307,7 +321,7 @@ pub(crate) fn check_ui(
             "rect" | "circle" | "line" | "drawText" | "crt" | "extFrame" | "image" | "layer" | "hit" => {}
             other => {
                 diags.push(Diag::new("E1304", format!("'{}' is not a known UI element", other),
-                    node.line, node.col, "use column, row, text, button, switch, slider, pad, hostui, textfield, list, imagePlaceholder, cover, canvas, scene, sheet, dialog, or engineView"));
+                    node.line, node.col, "use column, row, text, button, switch, slider, segmented, chip, stepper, progress, pad, hostui, textfield, list, imagePlaceholder, cover, canvas, scene, sheet, dialog, or engineView"));
             }
         }
         // UI argument expressions are draw code (pillar 2).

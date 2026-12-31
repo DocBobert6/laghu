@@ -797,9 +797,17 @@ pub(crate) fn library_diags(decls: &[Decl]) -> Vec<Diag> {
                                 n.line, n.col, "write grid = true or grid = false")); }
                         }
                         Some("height") | None => {}
+                        // Styled/sticky list (0.31.0).
+                        Some("sticky") => {
+                            if !matches!(a.expr, Expr::Bool(_)) { diags.push(Diag::new("E3302",
+                                "list sticky = ... takes true or false — header rows flagged header = item.<Bool> pin at the top while scrolling".to_string(),
+                                n.line, n.col, "write sticky = true")); }
+                        }
+                        Some("label") | Some("background") | Some("bg")
+                        | Some("stickyBackground") | Some("stickyColor") => {}
                         Some(other) => diags.push(Diag::new("E3302",
-                            format!("list argument '{}' is not known — list(state.field, height = 420, grid = true, select = state.selectedIndex)", other),
-                            n.line, n.col, "use height, grid, or select")),
+                            format!("list argument '{}' is not known — list(state.field, height = 420, grid = true, select = state.selectedIndex, sticky = true)", other),
+                            n.line, n.col, "use height, grid, select, sticky, label, or background")),
                     }
                 }
             }
@@ -1259,7 +1267,7 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                 }
             }
             // Font role on any label-bearing node (F3).
-            if matches!(kind, "button" | "switch" | "slider" | "textfield") {
+            if matches!(kind, "button" | "switch" | "slider" | "textfield" | "segmented" | "chip" | "stepper" | "progress") {
                 if let Some(role) = ui_arg_str(node, "font") {
                     if !fonts.contains(&role) {
                         diags.push(Diag::new("E4003",
@@ -1491,6 +1499,40 @@ pub(crate) fn ui030_diags(decls: &[Decl]) -> Vec<Diag> {
                     if let Some(a) = ui_arg(node, "size") {
                         if let Expr::Dp(v) = a.expr { if v < 48.0 {
                             diags.push(Diag::new("E1002", format!("this switch is {}dp — below the 48dp minimum touch target", v as i64),
+                                node.line, node.col, "make the touch target at least 48.dp"));
+                        } }
+                    }
+                }
+                "segmented" | "stepper" if ctx != Ctx::Row => {
+                    // Discrete Int controls (0.31.0): bind is an Int
+                    // state field the host writes before the handler
+                    // runs; segmented needs pipe-separated options.
+                    match ui_state_field(node, "bind") {
+                        Some(f) => match field_ty(&f).as_deref() {
+                            Some("Int") => {}
+                            Some(t) => diags.push(Diag::new("E4007",
+                                format!("{} bind = state.{} is {}, not Int", kind, f, t),
+                                node.line, node.col, format!("bind the {} to an Int state field", kind))),
+                            None => diags.push(Diag::new("E4007",
+                                format!("{} bind = state.{} names no state field", kind, f),
+                                node.line, node.col, format!("add {}: Int = 0 to the state declaration", f))),
+                        },
+                        None => diags.push(Diag::new("E4007",
+                            format!("{} has no bind = state.<IntField> — its value is a state value, so process death and dismissal stay consistent", kind),
+                            node.line, node.col, format!("write {}(label = \"...\", bind = state.value{})", kind,
+                                if kind == "segmented" { ", options = \"One|Two\"" } else { ", min = 0, max = 99" }))),
+                    }
+                    if kind == "segmented" {
+                        match ui_arg_str(node, "options") {
+                            Some(o) if o.split('|').filter(|s| !s.trim().is_empty()).count() >= 2 => {}
+                            _ => diags.push(Diag::new("E4007",
+                                "segmented needs options = \"One|Two|Three\" with at least two pipe-separated options".to_string(),
+                                node.line, node.col, "write options = \"Need|Have|All\"")),
+                        }
+                    }
+                    if let Some(a) = ui_arg(node, "size") {
+                        if let Expr::Dp(v) = a.expr { if v < 48.0 {
+                            diags.push(Diag::new("E1002", format!("this {} is {}dp — below the 48dp minimum touch target", kind, v as i64),
                                 node.line, node.col, "make the touch target at least 48.dp"));
                         } }
                     }

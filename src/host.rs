@@ -105,6 +105,91 @@ impl<'a> KGen<'a> {
         node.args.iter().find(|a| a.name.as_deref() == Some(name))
             .and_then(|a| match &a.expr { Expr::Str(v) => Some(v.clone()), _ => None })
     }
+
+    /// Dynamic style (0.31.0): a colour argument is a literal
+    /// (named/hex, compile-time) or any String expression over
+    /// state (a token field or a String-returning fun of state),
+    /// parsed at runtime with a labelled fallback. This is the
+    /// semantic-token seam: skins are token values computed in
+    /// Laghu, never host constants.
+    pub(crate) fn color_expr(&self, node: &UiNode, name: &str) -> Option<String> {
+        let a = node.args.iter().find(|a| a.name.as_deref() == Some(name))?;
+        match &a.expr {
+            Expr::Str(v) => Some(self.color_kotlin(v)),
+            e => Some(format!("(try {{ android.graphics.Color.parseColor({}.toString()) }} catch (e: Exception) {{ 0xFF000000.toInt() }})",
+                kotlin_expr(self.gen, e))),
+        }
+    }
+    pub(crate) fn arg_int(&self, node: &UiNode, name: &str) -> Option<i64> {
+        node.args.iter().find(|a| a.name.as_deref() == Some(name)).and_then(|a| match &a.expr {
+            Expr::Int(n) => Some(*n), Expr::Dp(v) => Some(*v as i64), _ => None,
+        })
+    }
+    /// Apply color/background/radius/elevation/visible/hideWhenEmpty
+    /// to a generated view, with retained updaters for dynamic
+    /// values. `text_color` false for containers (no setTextColor).
+    pub(crate) fn apply_style(&mut self, node: &UiNode, v: &str, out: &mut String, indent: &str, text_color: bool) {
+        if text_color {
+            if let Some(c) = self.color_expr(node, "color") {
+                let _ = writeln!(out, "{}{}.setTextColor({})", indent, v, c);
+                let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setTextColor({}) }}", indent, v, c);
+            }
+        }
+        let bg = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg"));
+        if let Some(c) = bg {
+            if let Some(r) = self.arg_int(node, "radius") {
+                let bv = self.fresh();
+                let _ = writeln!(out, "{}val {} = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}",
+                    indent, bv, r, c);
+                let _ = writeln!(out, "{}{}.background = {}", indent, v, bv);
+                let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setColor({}) }}", indent, bv, c);
+            } else {
+                let _ = writeln!(out, "{}{}.setBackgroundColor({})", indent, v, c);
+                let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setBackgroundColor({}) }}", indent, v, c);
+            }
+        }
+        // Window background (0.31.0): token colour for the
+        // activity window + root, so a themed screen has no
+        // unthemed margins. Declared once on the screen column.
+        if let Some(c) = self.color_expr(node, "windowBackground") {
+            let _ = writeln!(out, "{}window.decorView.setBackgroundColor({}); rootView?.setBackgroundColor({})", indent, c, c);
+            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; window.decorView.setBackgroundColor({}); rootView?.setBackgroundColor({}) }}", indent, c, c);
+        }
+        if let Some(e) = self.arg_int(node, "elevation") {
+            let _ = writeln!(out, "{}{}.elevation = dp({}).toFloat()", indent, v, e);
+        }
+        if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("visible")) {
+            let e = kotlin_expr(self.gen, &a.expr);
+            let _ = writeln!(out, "{}{}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE", indent, v, e);
+            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = if ({}) android.view.View.VISIBLE else android.view.View.GONE; if ({}.visibility != nv) {{ {}.visibility = nv; viewUpdates++ }} }}",
+                indent, e, v, v);
+        }
+        if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("hideWhenEmpty")) {
+            let e = kotlin_expr(self.gen, &a.expr);
+            let _ = writeln!(out, "{}{}.visibility = if ({}.toString().isEmpty()) android.view.View.GONE else android.view.View.VISIBLE", indent, v, e);
+            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = if ({}.toString().isEmpty()) android.view.View.GONE else android.view.View.VISIBLE; if ({}.visibility != nv) {{ {}.visibility = nv; viewUpdates++ }} }}",
+                indent, e, v, v);
+        }
+    }
+    /// Haptic tap (0.31.0): haptic = true, or a Bool expression
+    /// over state so the app can offer a settings toggle. Returns
+    /// a Kotlin statement prefix for a click listener body.
+    pub(crate) fn haptic_stmt(&self, node: &UiNode, v: &str) -> String {
+        match node.args.iter().find(|a| a.name.as_deref() == Some("haptic")) {
+            Some(a) => format!("if ({}) {}.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); ",
+                kotlin_expr(self.gen, &a.expr), v),
+            None => String::new(),
+        }
+    }
+    /// Dynamic label (0.31.0): label may be a String expression
+    /// over state; returns (initial Kotlin expr, is_dynamic).
+    pub(crate) fn label_expr(&self, node: &UiNode) -> (String, bool) {
+        match node.args.iter().find(|a| a.name.as_deref() == Some("label")).map(|a| &a.expr) {
+            Some(Expr::Str(s)) => (format!("\"{}\"", c_escape(s)), false),
+            Some(e) => (format!("{}.toString()", kotlin_expr(self.gen, e)), true),
+            None => ("\"Button\"".into(), false),
+        }
+    }
     /// Font role (0.30.0 F3): apply the declared per-role axes/
     /// weight/features/tabular/opsz to a TextView/Button/Switch.
     pub(crate) fn apply_font(&self, node: &UiNode, v: &str, out: &mut String, indent: &str) {
@@ -152,6 +237,10 @@ impl<'a> KGen<'a> {
                 "column" | "row" => {
                     let orient = if node.kind == "column" { "VERTICAL" } else { "HORIZONTAL" };
                     let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.{} }}", indent, v, orient);
+                    if let Some(p) = self.arg_int(node, "padding") {
+                        let _ = writeln!(out, "{}{}.setPadding(dp({}), dp({}), dp({}), dp({}))", indent, v, p, p, p, p);
+                    }
+                    self.apply_style(node, &v, out, indent, false);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
                     self.ui(&node.children, &v, out, indent);
                 }
@@ -171,11 +260,9 @@ impl<'a> KGen<'a> {
                         let _ = writeln!(out, "{}val {} = TextView(this).apply {{ text = {}.toString(); textSize = {}f; setPadding(16, 8, 16, 8) }}", indent, v, expr, size);
                     }
                     self.apply_font(node, &v, out, indent);
-                    if let Some(c) = self.arg_str(node, "color") {
-                        let _ = writeln!(out, "{}{}.setTextColor({})", indent, v, self.color_kotlin(&c));
-                    }
-                    if let Some(c) = self.arg_str(node, "background").or_else(|| self.arg_str(node, "bg")) {
-                        let _ = writeln!(out, "{}{}.setBackgroundColor({})", indent, v, self.color_kotlin(&c));
+                    self.apply_style(node, &v, out, indent, true);
+                    if matches!(node.args.iter().find(|a| a.name.as_deref() == Some("bold")).map(|a| &a.expr), Some(Expr::Bool(true))) {
+                        let _ = writeln!(out, "{}{}.setTypeface({}.typeface, android.graphics.Typeface.BOLD)", indent, v, v);
                     }
                     // Measured text (0.30.0 F2): ellipsize/maxLines on
                     // the retained TextView; the platform measures
@@ -201,21 +288,24 @@ impl<'a> KGen<'a> {
                         indent, expr, v, v, v);
                 }
                 "button" => {
-                    let label = match arg("label").map(|a| &a.expr) {
-                        Some(Expr::Str(s)) => s.clone(),
-                        _ => "Button".into(),
-                    };
+                    let (label_expr, label_dynamic) = self.label_expr(node);
                     let idx = self.event_idx; self.event_idx += 1;
-                    let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true; isFocusableInTouchMode = false; setOnFocusChangeListener {{ _, f -> alpha = if (f) 0.75f else 1f; scaleX = if (f) 1.02f else 1f; scaleY = if (f) 1.02f else 1f }} }}",
-                        indent, v, c_escape(&label), c_escape(&label));
+                    let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = {}; contentDescription = {}; minHeight = dp(48); isFocusable = true; isFocusableInTouchMode = false; isAllCaps = false; setOnFocusChangeListener {{ _, f -> alpha = if (f) 0.75f else 1f; scaleX = if (f) 1.02f else 1f; scaleY = if (f) 1.02f else 1f }} }}",
+                        indent, v, label_expr, label_expr);
+                    if label_dynamic {
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = {}; if ({}.text.toString() != nv) {{ {}.text = nv; {}.contentDescription = nv; viewUpdates++ }} }}",
+                            indent, label_expr, v, v, v);
+                    }
                     if self.gen.theme.as_deref() == Some("material") {
                         // Material preset: filled button, primary
                         // container, fully rounded shape, label type.
                         let _ = writeln!(out, "{}{}.apply {{ background = android.graphics.drawable.GradientDrawable().apply {{ setColor(0xFF6750A4.toInt()); cornerRadius = dp(20).toFloat() }}; setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; letterSpacing = 0.01f; isAllCaps = false; stateListAnimator = null; elevation = dp(1).toFloat(); setPadding(dp(24), dp(10), dp(24), dp(10)) }}", indent, v);
                     }
                     self.apply_font(node, &v, out, indent);
+                    self.apply_style(node, &v, out, indent, true);
                     self.apply_a11y(node, &v, out, indent);
-                    let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
+                    let hap = self.haptic_stmt(node, &v);
+                    let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeEvent{}(); afterEvent() }}", indent, v, hap, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
                 }
                 "switch" => {
@@ -237,8 +327,10 @@ impl<'a> KGen<'a> {
                             indent, cap, v, v);
                     }
                     self.apply_font(node, &v, out, indent);
+                    self.apply_style(node, &v, out, indent, true);
                     self.apply_a11y(node, &v, out, indent);
-                    let _ = writeln!(out, "{}{}.setOnClickListener {{ nativeEvent{}(); afterEvent() }}", indent, v, idx);
+                    let hap = self.haptic_stmt(node, &v);
+                    let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeEvent{}(); afterEvent() }}", indent, v, hap, idx);
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
                 }
                 "slider" => {
@@ -288,6 +380,210 @@ impl<'a> KGen<'a> {
                             indent, dv, cap, mn, mx - mn, sv, sv);
                     }
                     let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "segmented" => {
+                    // Segmented control (0.31.0): pipe-separated
+                    // options bound to an Int state field. The host
+                    // writes the bind, then the handler runs (the
+                    // switch contract). Selected styling comes from
+                    // selectedColor/selectedBackground token
+                    // expressions, reapplied by the retained updater.
+                    let label = self.arg_str(node, "label").unwrap_or_else(|| "Segmented".into());
+                    let options: Vec<String> = self.arg_str(node, "options").unwrap_or_default()
+                        .split('|').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                    let bind_field = match arg("bind").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()), _ => None,
+                    };
+                    let idx = self.event_idx; self.event_idx += 1;
+                    let ov = self.fresh();
+                    let radius = self.arg_int(node, "radius").unwrap_or(12);
+                    let sel_bg = self.color_expr(node, "selectedBackground")
+                        .unwrap_or_else(|| "0xFF22356E.toInt()".into());
+                    let sel_fg = self.color_expr(node, "selectedColor")
+                        .unwrap_or_else(|| "0xFFFFFFFF.toInt()".into());
+                    // Unselected options are transparent over the
+                    // track (background token on the container).
+                    let bg = "0x00000000".to_string();
+                    let fg = self.color_expr(node, "color")
+                        .unwrap_or_else(|| "0xFF1C2438.toInt()".into());
+                    let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.HORIZONTAL; contentDescription = \"{}\"; setPadding(dp(4), dp(4), dp(4), dp(4)) }}",
+                        indent, v, c_escape(&label));
+                    // Track background/radius via apply_style on the
+                    // container would fight the option colours, so
+                    // the track uses background only when no
+                    // selectedBackground token pair is declared.
+                    self.apply_style(node, &v, out, indent, false);
+                    let _ = writeln!(out, "{}val {} = mutableListOf<Button>()", indent, ov);
+                    let hap = self.haptic_stmt(node, &v);
+                    for (i, opt) in options.iter().enumerate() {
+                        let bv = self.fresh();
+                        let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isAllCaps = false; isFocusable = true }}",
+                            indent, bv, c_escape(opt), c_escape(opt));
+                        self.apply_font(node, &bv, out, indent);
+                        if let Some(field) = &bind_field {
+                            let cap = cap_first(field);
+                            let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeSet{}({}L); nativeEvent{}(); afterEvent() }}",
+                                indent, bv, hap, cap, i, idx);
+                        }
+                        let _ = writeln!(out, "{}{}.add({}); {}.addView({}, LinearLayout.LayoutParams(0, -2, 1f))",
+                            indent, ov, bv, v, bv);
+                    }
+                    if let Some(field) = &bind_field {
+                        let cap = cap_first(field);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val sel = nativeGet{}().toInt(); for ((i, b) in {}.withIndex()) {{ val on = i == sel; b.isSelected = on; b.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; b.setTextColor(if (on) {} else {}) }} }}",
+                            indent, cap, ov, radius, sel_bg, bg, sel_fg, fg);
+                        // Initial paint before first refresh diff.
+                        let _ = writeln!(out, "run {{ val sel = nativeGet{}().toInt(); for ((i, b) in {}.withIndex()) {{ val on = i == sel; b.isSelected = on; b.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; b.setTextColor(if (on) {} else {}) }} }}",
+                            cap, ov, radius, sel_bg, bg, sel_fg, fg);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "chip" => {
+                    // Chip (0.31.0): a toggle-shaped button. Selected
+                    // state is a Bool expression over state (the app
+                    // owns the truth); the handler runs on tap.
+                    let (label_expr, label_dynamic) = self.label_expr(node);
+                    let idx = self.event_idx; self.event_idx += 1;
+                    let sel_expr = arg("selected").map(|a| kotlin_expr(self.gen, &a.expr))
+                        .unwrap_or_else(|| "false".into());
+                    let sel_bg = self.color_expr(node, "selectedBackground")
+                        .unwrap_or_else(|| "0xFF22356E.toInt()".into());
+                    let sel_fg = self.color_expr(node, "selectedColor")
+                        .unwrap_or_else(|| "0xFFFFFFFF.toInt()".into());
+                    let bg = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg"))
+                        .unwrap_or_else(|| "0x00000000".into());
+                    let fg = self.color_expr(node, "color")
+                        .unwrap_or_else(|| "0xFF1C2438.toInt()".into());
+                    let radius = self.arg_int(node, "radius").unwrap_or(24);
+                    let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = {}; contentDescription = {}; minHeight = dp(48); isAllCaps = false; isFocusable = true; setPadding(dp(16), dp(8), dp(16), dp(8)) }}",
+                        indent, v, label_expr, label_expr);
+                    self.apply_font(node, &v, out, indent);
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val on = {}; {}.isSelected = on; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; {}.setTextColor(if (on) {} else {}); {} }}",
+                        indent, sel_expr, v, v, radius, sel_bg, bg, v, sel_fg, fg,
+                        if label_dynamic { format!("val nv = {}; if ({}.text.toString() != nv) {{ {}.text = nv; {}.contentDescription = nv }}", label_expr, v, v, v) } else { String::new() });
+                    let _ = writeln!(out, "run {{ val on = {}; {}.isSelected = on; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor(if (on) {} else {}) }}; {}.setTextColor(if (on) {} else {}) }}",
+                        sel_expr, v, v, radius, sel_bg, bg, v, sel_fg, fg);
+                    if let Some(e) = self.arg_int(node, "elevation") {
+                        let _ = writeln!(out, "{}{}.elevation = dp({}).toFloat()", indent, v, e);
+                    }
+                    // visible/hideWhenEmpty without colour fight.
+                    if let Some(a) = node.args.iter().find(|a| a.name.as_deref() == Some("visible")) {
+                        let e = kotlin_expr(self.gen, &a.expr);
+                        let _ = writeln!(out, "{}{}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE", indent, v, e);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.visibility = if ({}) android.view.View.VISIBLE else android.view.View.GONE }}", indent, v, e);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    let hap = self.haptic_stmt(node, &v);
+                    let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeEvent{}(); afterEvent() }}", indent, v, hap, idx);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "stepper" => {
+                    // Stepper (0.31.0): minus/value/plus bound to an
+                    // Int state field, clamped to min..max by the
+                    // host before the handler runs.
+                    let label = self.arg_str(node, "label").unwrap_or_else(|| "Quantity".into());
+                    let bind_field = match arg("bind").map(|a| &a.expr) {
+                        Some(Expr::Field(_, f)) => Some(f.clone()), _ => None,
+                    };
+                    let mn = self.arg_int(node, "min").unwrap_or(0);
+                    let mx = self.arg_int(node, "max").unwrap_or(999);
+                    let step = self.arg_int(node, "step").unwrap_or(1).max(1);
+                    let idx = self.event_idx; self.event_idx += 1;
+                    let mv = self.fresh(); let tv = self.fresh(); let pv = self.fresh();
+                    let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.HORIZONTAL; contentDescription = \"{}\" }}",
+                        indent, v, c_escape(&label));
+                    let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = \"\\u2212\"; contentDescription = \"Decrease {}\"; minHeight = dp(48); minWidth = dp(56); isAllCaps = false }}",
+                        indent, mv, c_escape(&label));
+                    let _ = writeln!(out, "{}val {} = TextView(this).apply {{ textSize = 18f; gravity = android.view.Gravity.CENTER; setPadding(dp(16), dp(8), dp(16), dp(8)); contentDescription = \"{}\" }}",
+                        indent, tv, c_escape(&label));
+                    let _ = writeln!(out, "{}val {} = Button(this).apply {{ text = \"+\"; contentDescription = \"Increase {}\"; minHeight = dp(48); minWidth = dp(56); isAllCaps = false }}",
+                        indent, pv, c_escape(&label));
+                    self.apply_font(node, &tv, out, indent);
+                    // Token colours: color = value ink,
+                    // background = button fill, selectedColor =
+                    // button ink.
+                    if let Some(c) = self.color_expr(node, "color") {
+                        let _ = writeln!(out, "{}{}.setTextColor({})", indent, tv, c);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setTextColor({}) }}", indent, tv, c);
+                    }
+                    if let Some(c) = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg")) {
+                        let radius = self.arg_int(node, "radius").unwrap_or(12);
+                        for b in [&mv, &pv] {
+                            let _ = writeln!(out, "{}{}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}",
+                                indent, b, radius, c);
+                            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; ({}.background as? android.graphics.drawable.GradientDrawable)?.setColor({}) }}",
+                                indent, b, c);
+                        }
+                    }
+                    if let Some(c) = self.color_expr(node, "selectedColor") {
+                        for b in [&mv, &pv] {
+                            let _ = writeln!(out, "{}{}.setTextColor({})", indent, b, c);
+                            let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setTextColor({}) }}", indent, b, c);
+                        }
+                    }
+                    let hap = self.haptic_stmt(node, &v);
+                    if let Some(field) = &bind_field {
+                        let cap = cap_first(field);
+                        let _ = writeln!(out, "{}{}.text = nativeGet{}().toString()", indent, tv, cap);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nv = nativeGet{}().toString(); if ({}.text.toString() != nv) {{ {}.text = nv; viewUpdates++ }} }}",
+                            indent, cap, tv, tv);
+                        let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeSet{}((nativeGet{}() - {}L).coerceIn({}L, {}L)); nativeEvent{}(); afterEvent() }}",
+                            indent, mv, hap, cap, cap, step, mn, mx, idx);
+                        let _ = writeln!(out, "{}{}.setOnClickListener {{ {}nativeSet{}((nativeGet{}() + {}L).coerceIn({}L, {}L)); nativeEvent{}(); afterEvent() }}",
+                            indent, pv, hap, cap, cap, step, mn, mx, idx);
+                    }
+                    self.apply_a11y(node, &v, out, indent);
+                    let _ = writeln!(out, "{}{}.addView({}); {}.addView({}); {}.addView({})", indent, v, mv, v, tv, v, pv);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                }
+                "progress" => {
+                    // Progress (0.31.0): bar (default) or ring.
+                    // value/max are Int expressions over state;
+                    // color = fill, background = track. The label
+                    // is the accessibility contract; the app shows
+                    // the same numbers as text beside it.
+                    let label = self.arg_str(node, "label").unwrap_or_else(|| "Progress".into());
+                    let value_expr = arg("value").map(|a| kotlin_expr(self.gen, &a.expr))
+                        .unwrap_or_else(|| "0L".into());
+                    let max_expr = arg("max").map(|a| kotlin_expr(self.gen, &a.expr))
+                        .unwrap_or_else(|| "1L".into());
+                    let fill = self.color_expr(node, "color")
+                        .unwrap_or_else(|| "0xFFE9B44C.toInt()".into());
+                    let track = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg"))
+                        .unwrap_or_else(|| "0xFFD8C3A5.toInt()".into());
+                    let style = self.arg_str(node, "style").unwrap_or_else(|| "bar".into());
+                    if style == "ring" {
+                        let size = self.arg_int(node, "height").unwrap_or(72);
+                        let fv = self.fresh(); let tv2 = self.fresh(); let bv2 = self.fresh();
+                        let _ = writeln!(out, "{}var {} = 0f; var {} = {}; var {} = {}",
+                            indent, fv, tv2, track, bv2, fill);
+                        let _ = writeln!(out, "{}val {} = object : View(this) {{ override fun onDraw(canvas: android.graphics.Canvas) {{ super.onDraw(canvas); val p = android.graphics.Paint().apply {{ isAntiAlias = true; style = android.graphics.Paint.Style.STROKE; strokeWidth = dp(8).toFloat(); strokeCap = android.graphics.Paint.Cap.ROUND }}; val r = android.graphics.RectF(dp(6).toFloat(), dp(6).toFloat(), width - dp(6).toFloat(), height - dp(6).toFloat()); p.color = {}; canvas.drawArc(r, -90f, 360f, false, p); p.color = {}; canvas.drawArc(r, -90f, 360f * {}, false, p) }} }}.apply {{ contentDescription = \"{}\" }}",
+                            indent, v, tv2, bv2, fv, c_escape(&label));
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val mx = ({}).toFloat().coerceAtLeast(1f); {} = (({}).toFloat() / mx).coerceIn(0f, 1f); {} = {}; {} = {}; {}.invalidate() }}",
+                            indent, max_expr, fv, value_expr, tv2, track, bv2, fill, v);
+                        let _ = writeln!(out, "run {{ val mx = ({}).toFloat().coerceAtLeast(1f); {} = (({}).toFloat() / mx).coerceIn(0f, 1f) }}",
+                            max_expr, fv, value_expr);
+                        self.apply_a11y(node, &v, out, indent);
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(dp({}), dp({})))",
+                            indent, parent, v, size, size);
+                    } else {
+                        let height = self.arg_int(node, "height").unwrap_or(10);
+                        let radius = self.arg_int(node, "radius").unwrap_or(5);
+                        let fv = self.fresh(); let sv = self.fresh();
+                        let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.HORIZONTAL; contentDescription = \"{}\" }}",
+                            indent, v, c_escape(&label));
+                        let _ = writeln!(out, "{}val {} = View(this)", indent, fv);
+                        let _ = writeln!(out, "{}val {} = View(this)", indent, sv);
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(0, dp({}), 0f)); {}.addView({}, LinearLayout.LayoutParams(0, dp({}), 1f))",
+                            indent, v, fv, height, v, sv, height);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val mx = ({}).toFloat().coerceAtLeast(1f); val frac = (({}).toFloat() / mx).coerceIn(0f, 1f); ({}.layoutParams as LinearLayout.LayoutParams).weight = frac; ({}.layoutParams as LinearLayout.LayoutParams).weight = 1f - frac; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}; {}.requestLayout() }}",
+                            indent, max_expr, value_expr, fv, sv, fv, radius, fill, v, radius, track, v);
+                        let _ = writeln!(out, "run {{ val mx = ({}).toFloat().coerceAtLeast(1f); val frac = (({}).toFloat() / mx).coerceIn(0f, 1f); ({}.layoutParams as LinearLayout.LayoutParams).weight = frac; ({}.layoutParams as LinearLayout.LayoutParams).weight = 1f - frac; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}; {}.background = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }} }}",
+                            max_expr, value_expr, fv, sv, fv, radius, fill, v, radius, track);
+                        self.apply_a11y(node, &v, out, indent);
+                        let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    }
                 }
                 "pad" => {
                     // Pointer pad (seam 0.4): batched multi-touch
@@ -394,8 +690,47 @@ impl<'a> KGen<'a> {
                         Some(Expr::Field(_, f)) => Some(f.clone()),
                         _ => None,
                     };
-                    let _ = writeln!(out, "{}val {} = EditText(this).apply {{ hint = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true }}",
-                        indent, v, c_escape(&hint), c_escape(&hint));
+                    let ev = self.fresh();
+                    let container_v = v.clone();
+                    // Event index allocated in traversal order
+                    // whether or not a bind is present (buttons()
+                    // counts every textfield with a handler).
+                    let change_idx = if node.handler.is_empty() { None } else { let i = self.event_idx; self.event_idx += 1; Some(i) };
+                    let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL }}", indent, v);
+                    let _ = writeln!(out, "{}val {} = EditText(this).apply {{ hint = \"{}\"; contentDescription = \"{}\"; minHeight = dp(48); isFocusable = true; setPadding(dp(16), dp(12), dp(16), dp(12)) }}",
+                        indent, ev, c_escape(&hint), c_escape(&hint));
+                    let _ = writeln!(out, "{}{}.addView({})", indent, v, ev);
+                    // Token style on the field itself.
+                    if let Some(c) = self.color_expr(node, "color") {
+                        let _ = writeln!(out, "{}{}.setTextColor({})", indent, ev, c);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setTextColor({}) }}", indent, ev, c);
+                    }
+                    if let Some(c) = self.color_expr(node, "hintColor") {
+                        let _ = writeln!(out, "{}{}.setHintTextColor({})", indent, ev, c);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setHintTextColor({}) }}", indent, ev, c);
+                    }
+                    if let Some(c) = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg")) {
+                        let radius = self.arg_int(node, "radius").unwrap_or(12);
+                        let bv = self.fresh();
+                        let _ = writeln!(out, "{}val {} = android.graphics.drawable.GradientDrawable().apply {{ cornerRadius = dp({}).toFloat(); setColor({}) }}",
+                            indent, bv, radius, c);
+                        let _ = writeln!(out, "{}{}.background = {}", indent, ev, bv);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setColor({}) }}", indent, bv, c);
+                    }
+                    if let Some(err_arg) = node.args.iter().find(|a| a.name.as_deref() == Some("error")) {
+                        let err_expr = format!("{}.toString()", kotlin_expr(self.gen, &err_arg.expr));
+                        let err_color = self.color_expr(node, "errorColor")
+                            .unwrap_or_else(|| "0xFFB3261E.toInt()".into());
+                        let rv = self.fresh();
+                        let _ = writeln!(out, "{}val {} = TextView(this).apply {{ textSize = 14f; setPadding(dp(16), dp(4), dp(16), dp(4)); accessibilityLiveRegion = 1 }}",
+                            indent, rv);
+                        let _ = writeln!(out, "{}{}.addView({})", indent, v, rv);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val e = {}; if ({}.text.toString() != e) {{ {}.text = e; {}.contentDescription = e; viewUpdates++ }}; {}.visibility = if (e.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE; {}.setTextColor({}) }}",
+                            indent, err_expr, rv, rv, rv, rv, rv, err_color);
+                        let _ = writeln!(out, "run {{ val e = {}; {}.text = e; {}.contentDescription = e; {}.visibility = if (e.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE; {}.setTextColor({}) }}",
+                            err_expr, rv, rv, rv, rv, err_color);
+                    }
+                    let v = ev;
                     if self.gen.theme.as_deref() == Some("material") {
                         // Material preset: outlined text field shape,
                         // surface fill, outline stroke, body type.
@@ -444,7 +779,17 @@ impl<'a> KGen<'a> {
                         let cap = cap_first(&field);
                         let _ = writeln!(out, "{}{}.setText(nativeGet{}())", indent, v, cap);
                         let _ = writeln!(out, "{}{}.addTextChangedListener(object : TextWatcher {{", indent, v);
-                        let _ = writeln!(out, "{}    override fun afterTextChanged(s: Editable?) {{ nativeSet{}(s?.toString() ?: \"\") }}", indent, cap);
+                        if node.handler.is_empty() {
+                            let _ = writeln!(out, "{}    override fun afterTextChanged(s: Editable?) {{ nativeSet{}(s?.toString() ?: \"\") }}", indent, cap);
+                        } else {
+                            // Change handler (0.31.0): live search /
+                            // validation. Bind writes first, handler
+                            // runs, host refreshes (no persist per
+                            // keystroke; afterEvent on the next
+                            // ordinary event persists).
+                            let idx = change_idx.unwrap_or(0);
+                            let _ = writeln!(out, "{}    override fun afterTextChanged(s: Editable?) {{ nativeSet{}(s?.toString() ?: \"\"); nativeEvent{}(); refresh() }}", indent, cap, idx);
+                        }
                         let _ = writeln!(out, "{}    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {{}}", indent);
                         let _ = writeln!(out, "{}    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {{ if (s != null && ((s as? android.text.Spannable)?.let {{ BaseInputConnection.getComposingSpanStart(it) }} ?: -1) >= 0) imeComposingEvents++ }}", indent);
                         let _ = writeln!(out, "{}}})", indent);
@@ -452,7 +797,7 @@ impl<'a> KGen<'a> {
                         let _ = writeln!(out, "{}updaters.add {{ viewChecks++; if (!{}.hasFocus()) {{ val nv = nativeGet{}(); if ({}.text.toString() != nv) {{ {}.setText(nv); viewUpdates++ }} }} }}",
                             indent, v, cap, v, v);
                     }
-                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, v);
+                    let _ = writeln!(out, "{}{}.addView({})", indent, parent, container_v);
                 }
                 "imagePlaceholder" => {
                     // Labelled text slot; real image pipeline Phase 3.
@@ -538,12 +883,53 @@ impl<'a> KGen<'a> {
                             indent, v, cap_first(sel));
                     }
                     let _ = writeln!(out, "{}{}.setOnTouchListener {{ view, event -> view.parent?.requestDisallowInterceptTouchEvent(true); false }}", indent, v);
-                    let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    if let Some(lbl) = self.arg_str(node, "label") {
+                        let _ = writeln!(out, "{}{}.contentDescription = \"{}\"", indent, v, c_escape(&lbl));
+                    }
+                    // Token background + divider (0.31.0).
+                    if let Some(c) = self.color_expr(node, "background").or_else(|| self.color_expr(node, "bg")) {
+                        let _ = writeln!(out, "{}{}.setBackgroundColor({}); {}.divider = android.graphics.drawable.ColorDrawable({}); {}.dividerHeight = dp(6)",
+                            indent, v, c, v, c, v);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setBackgroundColor({}); {}.divider = android.graphics.drawable.ColorDrawable({}) }}",
+                            indent, v, c, v, c);
+                    }
+                    let sticky = matches!(arg("sticky").map(|a| &a.expr), Some(Expr::Bool(true))) && !grid;
+                    if sticky {
+                        // Sticky headers (0.31.0): header rows are
+                        // flagged in the row string (text part
+                        // header = item.<Bool>); an overlay pins
+                        // the current section header at the top of
+                        // the list viewport while scrolling.
+                        let fv = self.fresh(); let ov = self.fresh();
+                        let sbg = self.color_expr(node, "stickyBackground")
+                            .or_else(|| self.color_expr(node, "background"))
+                            .unwrap_or_else(|| "0xFFD8C3A5.toInt()".into());
+                        let sfg = self.color_expr(node, "stickyColor")
+                            .unwrap_or_else(|| "0xFF22356E.toInt()".into());
+                        let _ = writeln!(out, "{}val {} = android.widget.FrameLayout(this)", indent, fv);
+                        let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, -1))", indent, fv, v);
+                        let _ = writeln!(out, "{}val {} = TextView(this).apply {{ textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(dp(16), dp(8), dp(16), dp(8)); visibility = android.view.View.GONE }}",
+                            indent, ov);
+                        let _ = writeln!(out, "{}{}.addView({}, android.widget.FrameLayout.LayoutParams(-1, -2))", indent, fv, ov);
+                        let _ = writeln!(out, "{}updaters.add {{ viewChecks++; {}.setBackgroundColor({}); {}.setTextColor({}) }}",
+                            indent, ov, sbg, ov, sfg);
+                        let _ = writeln!(out, "{}{}.setBackgroundColor({}); {}.setTextColor({})", indent, ov, sbg, ov, sfg);
+                        let _ = writeln!(out, "{}{}.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {{ override fun onScrollStateChanged(view: android.widget.AbsListView?, s: Int) {{}}; override fun onScroll(view: android.widget.AbsListView?, first: Int, visible: Int, total: Int) {{ val h = {}.stickyHeaderFor(first); if (h.isEmpty() || {}.isHeaderRow(first)) {{ {}.visibility = android.view.View.GONE }} else {{ {}.text = h; {}.contentDescription = h; {}.visibility = android.view.View.VISIBLE }} }} }})",
+                            indent, v, av, av, ov, ov, ov, ov);
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, fv, height);
+                    } else {
+                        let _ = writeln!(out, "{}{}.addView({}, LinearLayout.LayoutParams(-1, dp({})))", indent, parent, v, height);
+                    }
                     let _ = writeln!(out, "{}virtualLists.add({}); listAdapters.add({})", indent, v, av);
-                    let _ = writeln!(out, "{}var {} = nativeGet{}Count().toString() + \"|\" + nativeGet{}Row(0) + \"|\" + nativeGet{}Row(nativeGet{}Count() - 1)",
-                        indent, sv, cap, cap, cap, cap);
-                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; val nsig = nativeGet{}Count().toString() + \"|\" + nativeGet{}Row(0) + \"|\" + nativeGet{}Row(nativeGet{}Count() - 1); if (nsig != {}) {{ {} = nsig; {}.notifyDataSetChanged(); viewUpdates++ }} }}",
-                        indent, cap, cap, cap, cap, sv, sv, av);
+                    // Row signature (0.31.0): hash every row, not
+                    // just first/last — a middle row flipping
+                    // state must rebind. O(rows) JNI reads per
+                    // refresh; measured ceiling, fine at bench
+                    // scale (500-row stress list included).
+                    let _ = writeln!(out, "{}var {} = {{ var h = nativeGet{}Count(); for (i in 0 until nativeGet{}Count()) h = h * 31 + nativeGet{}Row(i).hashCode(); h }}()",
+                        indent, sv, cap, cap, cap);
+                    let _ = writeln!(out, "{}updaters.add {{ viewChecks++; var nsig = nativeGet{}Count(); for (i in 0 until nativeGet{}Count()) nsig = nsig * 31 + nativeGet{}Row(i).hashCode(); if (nsig != {}) {{ {} = nsig; {}.notifyDataSetChanged(); viewUpdates++ }} }}",
+                        indent, cap, cap, cap, sv, sv, av);
                 }
                 "engineView" => {
                     let label = match arg("label").map(|a| &a.expr) {
@@ -634,6 +1020,7 @@ impl<'a> KGen<'a> {
                     let gv = self.fresh();
                     let _ = writeln!(out, "{}val {} = LinearLayout(this).apply {{ orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)) }}",
                         indent, cv);
+                    self.apply_style(node, &cv, out, indent, false);
                     let _ = writeln!(out, "{}val {} = android.app.Dialog(this).apply {{ setContentView({}); setCancelable({}); setCanceledOnTouchOutside({}) }}",
                         indent, dv, cv, cancelable, cancelable);
                     if node.kind == "dialog" {
@@ -2216,6 +2603,49 @@ class LaghuListAdapter(
             } catch (e: Exception) { null }
         }
     }
+    // Styled rows (0.31.0): a part may carry a style spec
+    // (\u0002text:<spec>:<content>, \u0002button2:<rel>:<spec>:<label>,
+    // \u0002switch2:<rel>:<0|1>:<spec>:<label>) where spec is
+    // semicolon k=v: c=color bg=background s=size b=bold h=header
+    // r=radius e=hideWhenEmpty hap=haptic. Colours are token
+    // values computed in Laghu per row; the adapter only parses.
+    private fun laghuColor(s: String?): Int? =
+        if (s.isNullOrEmpty()) null else try { android.graphics.Color.parseColor(s) } catch (e: Exception) { null }
+    private fun laghuSpec(spec: String): Map<String, String> =
+        spec.split(";").mapNotNull { kv ->
+            val i = kv.indexOf('='); if (i <= 0) null else kv.substring(0, i) to kv.substring(i + 1)
+        }.toMap()
+    private fun laghuApplyBg(view: View, spec: Map<String, String>) {
+        val bg = laghuColor(spec["bg"]) ?: return
+        val r = spec["r"]?.toFloatOrNull()
+        if (r != null && r > 0f) {
+            view.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = r * view.resources.displayMetrics.density; setColor(bg)
+            }
+        } else view.setBackgroundColor(bg)
+    }
+    fun isHeaderRow(position: Int): Boolean {
+        if (position < 0 || position >= countFn()) return false
+        return rowFn(position).split("\u001F").any { part ->
+            part.startsWith("\u0002text:") &&
+                laghuSpec(part.removePrefix("\u0002text:").substringBefore(":"))["h"] == "1"
+        }
+    }
+    fun stickyHeaderFor(position: Int): String {
+        var i = minOf(position, countFn() - 1)
+        while (i >= 0) {
+            for (part in rowFn(i).split("\u001F")) {
+                if (part.startsWith("\u0002text:")) {
+                    val rest = part.removePrefix("\u0002text:")
+                    if (laghuSpec(rest.substringBefore(":"))["h"] == "1") {
+                        return rest.substringAfter(":", "")
+                    }
+                }
+            }
+            i--
+        }
+        return ""
+    }
     // Multi-field rows (Phase 1.2): the native row string joins the
     // declared template parts with U+001F; each part binds its own
     // recycled TextView in a vertical row layout. A single-part row
@@ -2236,9 +2666,14 @@ class LaghuListAdapter(
         // Children rebuild per bind so recycled rows never show the
         // previous game's cover; the row layout itself is recycled.
         rowLayout.removeAllViews()
+        rowLayout.background = null
+        // Consecutive action parts share one horizontal row
+        // (0.31.0): Got it / Edit sit side by side, not stacked.
+        var actionRow: LinearLayout? = null
         for (i in parts.indices) {
             val part = parts[i]
             if (part.startsWith("\u0002cover:")) {
+                actionRow = null
                 val uri = part.removePrefix("\u0002cover:")
                 if (uri.isNotEmpty()) {
                     val iv = ImageView(parent.context)
@@ -2254,30 +2689,88 @@ class LaghuListAdapter(
                     tv.contentDescription = "Cover art placeholder"
                     rowLayout.addView(tv)
                 }
-            } else if (part.startsWith("\u0002switch:") || part.startsWith("\u0002button:")) {
-                // Inline row action (0.29.0): switch:<rel>:<0|1>:<label>
-                // or button:<rel>:<label>; tap forwards (rel, position)
-                // to the generated nativeRowEvent handler.
-                val fields = part.substring(1).split(":", limit = 4)
+            } else if (part.startsWith("\u0002switch:") || part.startsWith("\u0002button:")
+                || part.startsWith("\u0002switch2:") || part.startsWith("\u0002button2:")) {
+                // Inline row action (0.29.0, styled 0.31.0):
+                // switch:<rel>:<0|1>:<label>, button:<rel>:<label>,
+                // switch2:<rel>:<0|1>:<spec>:<label>,
+                // button2:<rel>:<spec>:<label>; tap forwards
+                // (rel, position) to nativeRowEvent.
+                val styled = part.startsWith("\u0002switch2:") || part.startsWith("\u0002button2:")
+                val fields = part.substring(1).split(":", limit = 5)
                 val rel = fields.getOrNull(1)?.toIntOrNull() ?: -1
-                if (fields[0] == "switch") {
+                val isSwitch = fields[0].startsWith("switch")
+                val spec = if (styled) laghuSpec(fields.getOrNull(if (isSwitch) 3 else 2) ?: "") else emptyMap()
+                val label = fields.getOrNull(when {
+                    styled && isSwitch -> 4
+                    styled -> 3
+                    isSwitch -> 3
+                    else -> 2
+                }) ?: ""
+                if (spec["e"] == "1" && label.isEmpty()) {
+                    // hideWhenEmpty: an empty action label is no action.
+                } else if (isSwitch) {
                     val sw = android.widget.Switch(parent.context)
-                    sw.text = fields.getOrNull(3) ?: ""
-                    sw.contentDescription = sw.text
+                    sw.text = label
+                    sw.contentDescription = label
                     sw.isChecked = fields.getOrNull(2) == "1"
                     sw.minHeight = (48 * parent.resources.displayMetrics.density).toInt()
-                    sw.setOnClickListener { if (rel >= 0) onRowAction(rel, position) }
-                    rowLayout.addView(sw)
+                    laghuColor(spec["c"])?.let { sw.setTextColor(it) }
+                    laghuApplyBg(sw, spec)
+                    sw.setOnClickListener {
+                        if (spec["hap"] == "1") sw.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (rel >= 0) onRowAction(rel, position)
+                    }
+                    if (actionRow == null) {
+                        actionRow = LinearLayout(parent.context).apply { orientation = LinearLayout.HORIZONTAL }
+                        rowLayout.addView(actionRow)
+                    }
+                    actionRow?.addView(sw, LinearLayout.LayoutParams(0, -2, 1f))
                 } else {
                     val btn = Button(parent.context)
-                    btn.text = fields.getOrNull(2) ?: ""
-                    btn.contentDescription = btn.text
+                    btn.text = label
+                    btn.contentDescription = label
                     btn.minHeight = (48 * parent.resources.displayMetrics.density).toInt()
                     btn.isAllCaps = false
-                    btn.setOnClickListener { if (rel >= 0) onRowAction(rel, position) }
-                    rowLayout.addView(btn)
+                    laghuColor(spec["c"])?.let { btn.setTextColor(it) }
+                    laghuApplyBg(btn, spec)
+                    btn.setOnClickListener {
+                        if (spec["hap"] == "1") btn.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (rel >= 0) onRowAction(rel, position)
+                    }
+                    if (actionRow == null) {
+                        actionRow = LinearLayout(parent.context).apply { orientation = LinearLayout.HORIZONTAL }
+                        rowLayout.addView(actionRow)
+                    }
+                    actionRow?.addView(btn, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+            } else if (part.startsWith("\u0002text:")) {
+                actionRow = null
+                // Styled row text (0.31.0): text:<spec>:<content>.
+                val rest = part.removePrefix("\u0002text:")
+                val spec = laghuSpec(rest.substringBefore(":"))
+                val content = rest.substringAfter(":", "")
+                if (!(spec["e"] == "1" && content.isEmpty())) {
+                    val tv = TextView(parent.context)
+                    tv.text = content
+                    tv.textSize = spec["s"]?.toFloatOrNull() ?: if (i == 0) 16f else 14f
+                    if (spec["b"] == "1" || spec["h"] == "1") {
+                        tv.setTypeface(tv.typeface, android.graphics.Typeface.BOLD)
+                    }
+                    laghuColor(spec["c"])?.let { tv.setTextColor(it) }
+                    laghuApplyBg(tv, spec)
+                    if (spec["bg"] != null) {
+                        val pad = (8 * parent.resources.displayMetrics.density).toInt()
+                        tv.setPadding(pad, pad / 2, pad, pad / 2)
+                    }
+                    tv.contentDescription = content
+                    rowLayout.addView(tv)
+                    // First styled background paints the whole row
+                    // card (header band / label-white card).
+                    if (i == 0) laghuApplyBg(rowLayout, spec)
                 }
             } else {
+                actionRow = null
                 val tv = TextView(parent.context)
                 tv.text = part
                 tv.textSize = if (i == 0) 16f else 14f
@@ -2285,7 +2778,13 @@ class LaghuListAdapter(
                 rowLayout.addView(tv)
             }
         }
-        rowLayout.contentDescription = parts.filter { !it.startsWith("\u0002") }.joinToString(" ")
+        rowLayout.contentDescription = parts.map { part ->
+            when {
+                part.startsWith("\u0002text:") -> part.removePrefix("\u0002text:").substringAfter(":", "")
+                part.startsWith("\u0002") -> ""
+                else -> part
+            }
+        }.filter { it.isNotEmpty() }.joinToString(" ")
         onBind(System.nanoTime() - t0, recycled)
         return rowLayout
     }
@@ -2780,6 +3279,17 @@ import org.json.JSONObject
         host = host.replace("__TICK_STOP__", "");
         host = host.replace("__TICK_HOST__", "");
     }
+    // Appearance event (0.31.0): `event appearance: Bool into
+    // <field>` receives the system night mode on every process
+    // start (dark-mode toggles recreate the activity, so onCreate
+    // is the delivery point; no poll, no listener held).
+    host = host.replace("__APPEARANCE_ONCREATE__",
+        if gen.events.iter().any(|(n, ty, _)| n == "appearance" && ty.name == "Bool") {
+            "        emitAppearance((resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)\n"
+        } else { "" });
+    host = host.replace("__ON_LAUNCH__", if gen.has_on_launch() {
+        "        nativeOnLaunch(); persist()\n"
+    } else { "" });
     host = host.replace("__EVENT_REGISTER__",
         if gen.has_events() { "        LaghuEvents.attach(this)\n" } else { "" });
     host = host.replace("__EVENT_DETACH__",
@@ -2949,6 +3459,9 @@ pub(crate) fn gen_manifest(gen: &Gen) -> String {
         }
     }
     let label = gen.app_label.clone().unwrap_or_else(|| format!("{} (Laghu)", gen.screen_name));
+    // XML-escape the label (0.31.0): "Cupboard & Cart" must not
+    // break the manifest.
+    let label = label.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let cleartext = if gen.prog.decls.iter().any(|d| matches!(d, Decl::AllowCleartext { .. })) { "true" } else { "false" };
     let _ = writeln!(out, "    <application android:label=\"{}\" android:usesCleartextTraffic=\"{}\" android:theme=\"@android:style/Theme.Material.Light.NoActionBar\">", label, cleartext);
     // singleTop when share/deep-link intents can arrive while running,
